@@ -469,34 +469,79 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   }
 
   // ---- summit viewpoint on the pass: car park, parapet, chalet ----
+  // A terrace at the road's own height on its crest (the hillside drops steeply there, so a car
+  // park laid on the ground would tilt): strips that follow the road's profile, stone down to the
+  // slope, a parapet along the edge.
   {
     const b = new StaticBatch(physics);
     const pass = road('touge');
     const v = PLACES.pass;
-    const i = pass.nearest(v.x, v.z).i;
+    // The crest: the road's highest point within 600 m of the pass.
+    const i0 = pass.nearest(v.x, v.z).i;
+    let i = i0;
+    for (let k = Math.max(0, i0 - 300); k < Math.min(pass.n, i0 + 300); k++) if (pass.y[k]! > pass.y[i]!) i = k;
     const yaw = Math.atan2(pass.tx[i]!, pass.tz[i]!);
     const y = pass.y[i]!;
-    // Car park on the downhill (south) side of the road.
-    const side = pass.leftZ(i) < 0 ? 1 : -1;
-    // From the road's verge (5.6 m off its centre) out to 26 m.
-    const px = pass.x[i]! + pass.leftX(i) * 15.8 * side;
-    const pz = pass.z[i]! + pass.leftZ(i) * 15.8 * side;
-    const gy = ground(px, pz);
-    // 18 m deep (across the road), 34 m long (along it).
-    groundDecal(b, hm, m.asphalt, px, pz, 20.4, 34, yaw);
-    surface.fillRect(px - 17, pz - 17, px + 17, pz + 17, ASPHALT);
-    for (let k = -14; k <= 14; k += 3.5) {
-      groundDecal(b, hm, m.paint, px + Math.sin(yaw) * k + pass.leftX(i) * side * 3, pz + Math.cos(yaw) * k + pass.leftZ(i) * side * 3, 5, 0.15, yaw, 0.045);
+    // On the side where the ground falls away (the view), the chalet on the other.
+    const fall = (sd: number): number => {
+      let sum = 0;
+      for (let d = 8; d <= 24; d += 4) sum += ground(pass.x[i]! + pass.leftX(i) * d * sd, pass.z[i]! + pass.leftZ(i) * d * sd) - y;
+      return sum;
+    };
+    const side = fall(1) < fall(-1) ? 1 : -1;
+    const inner = pass.def.width / 2 + 0.4;
+    const depth = 16;
+    const half = Math.round(13 / pass.ds);
+    // The terrace runs on past the car park to carry the chalet.
+    const ext = Math.round(16 / pass.ds);
+    let chaletFloor = Infinity;
+    for (let j = i - half; j <= i + half + ext; j++) {
+      const lx = pass.leftX(j) * side;
+      const lz = pass.leftZ(j) * side;
+      const sy = Math.atan2(pass.tx[j]!, pass.tz[j]!);
+      const top = pass.y[j]! - 0.02;
+      if (j > i + half) chaletFloor = Math.min(chaletFloor, top);
+      const len = pass.ds + 0.4;
+      const cx = pass.x[j]! + lx * (inner + depth / 2);
+      const cz = pass.z[j]! + lz * (inner + depth / 2);
+      let lo = top - 1;
+      for (let d = inner; d <= inner + depth + 0.6; d += 2) lo = Math.min(lo, ground(pass.x[j]! + lx * d, pass.z[j]! + lz * d) - 0.6);
+      // Stone down to the slope, asphalt on top (one collider for both).
+      b.box(cx, (top - 0.1 + lo) / 2, cz, depth, top - 0.1 - lo, len, m.stone, sy, 2, false);
+      b.box(cx, top - 0.05, cz, depth, 0.1, len, m.asphalt, sy, 0, false);
+      b.collideBox(cx, (top + lo) / 2, cz, depth / 2, (top - lo) / 2, len / 2, sy);
+      // The parapet on the edge.
+      const ex = pass.x[j]! + lx * (inner + depth + 0.3);
+      const ez = pass.z[j]! + lz * (inner + depth + 0.3);
+      b.box(ex, top + 0.45, ez, 0.6, 0.9, len, m.stone, sy, 1);
+      // Bays: lines square to the road, every 3.5 m, along the parapet side.
+      if ((j - i) % Math.round(3.5 / pass.ds) === 0 && Math.abs(j - i) < half) {
+        const bx = pass.x[j]! + lx * (inner + depth - 2.6);
+        const bz = pass.z[j]! + lz * (inner + depth - 2.6);
+        b.box(bx, top + 0.006, bz, 5, 0.01, 0.15, m.paint, sy, 0, false);
+      }
     }
-    const wx = px + pass.leftX(i) * side * 10.8;
-    const wz = pz + pass.leftZ(i) * side * 10.8;
-    b.box(wx, gy + 0.45, wz, 0.6, 0.9, 34, m.stone, yaw, 1);
-    b.box(wx - pass.leftX(i) * side * 1.2, gy + 0.6, wz - pass.leftZ(i) * side * 1.2, 0.15, 1.2, 0.15, m.metal);
-    b.add(new THREE.CylinderGeometry(0.15, 0.2, 0.8, 8).rotateX(-0.6), m.metal, wx - pass.leftX(i) * side * 1.2, gy + 1.3, wz - pass.leftZ(i) * side * 1.2, yaw);
-    // Chalet across the road.
-    const hx = pass.x[i]! - pass.leftX(i) * 20 * side;
-    const hz = pass.z[i]! - pass.leftZ(i) * 20 * side;
-    house(b, m, hx, ground(hx, hz) - 0.3, hz, 12, 9, 5, Math.atan2(pass.leftX(i) * side, pass.leftZ(i) * side), m.wood, m.slate);
+    {
+      // On the map, and kept clear of trees.
+      const ax = pass.leftX(i) * side;
+      const az = pass.leftZ(i) * side;
+      const l = (half + 1) * pass.ds;
+      const l2 = (half + ext + 1) * pass.ds;
+      footprints.push(([[inner, -l], [inner + depth + 0.6, -l], [inner + depth + 0.6, l2], [inner, l2]] as const).map(([d, t]) => [pass.x[i]! + ax * d + pass.tx[i]! * t, pass.z[i]! + az * d + pass.tz[i]! * t]));
+    }
+    surface.fillRect(pass.x[i]! + pass.leftX(i) * side * (inner + depth / 2) - 15, pass.z[i]! + pass.leftZ(i) * side * (inner + depth / 2) - 15, pass.x[i]! + pass.leftX(i) * side * (inner + depth / 2) + 15, pass.z[i]! + pass.leftZ(i) * side * (inner + depth / 2) + 15, ASPHALT);
+    // A telescope at the parapet.
+    const tx = pass.x[i]! + pass.leftX(i) * side * (inner + depth - 0.9);
+    const tz = pass.z[i]! + pass.leftZ(i) * side * (inner + depth - 0.9);
+    b.box(tx, y + 0.6, tz, 0.15, 1.2, 0.15, m.metal);
+    b.add(new THREE.CylinderGeometry(0.15, 0.2, 0.8, 8).rotateX(-0.6), m.metal, tx, y + 1.3, tz, Math.atan2(pass.leftX(i) * side, pass.leftZ(i) * side));
+    // The chalet on the end of the terrace, facing the road.
+    {
+      const j = Math.min(pass.n - 1, i + half + Math.round(ext / 2));
+      const hx = pass.x[j]! + pass.leftX(j) * side * (inner + depth / 2 + 1);
+      const hz = pass.z[j]! + pass.leftZ(j) * side * (inner + depth / 2 + 1);
+      house(b, m, hx, chaletFloor - 0.05, hz, 12, 9, 5, Math.atan2(-pass.leftX(j) * side, -pass.leftZ(j) * side), m.wood, m.slate);
+    }
     spots.push({ name: 'Touge summit', x: pass.x[i]!, y, z: pass.z[i]!, yaw });
     b.build(group);
   }

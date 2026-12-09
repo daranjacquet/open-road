@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Physics } from '../core/physics';
 import { createCity, type City } from './city';
+import { TREE_STRIDE } from './vegetation-scatter';
 import { corners } from './cityplan';
 import { noiseFill, surfaceLookup, tileTexture } from './ground';
 import { DRIFT, LIMIT, RACE, STUNT_PARK, WORLD_SIZE } from './layout';
@@ -125,7 +126,8 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   const stages = buildStages(physics, world.roads, places.group);
   lap('roads+places');
 
-  const vegetation = createVegetation(physics, data.trees);
+  // No tree in a building or a car park laid out after the trees were scattered.
+  const vegetation = createVegetation(physics, clearOf(data.trees, places.footprints, 2));
   group.add(vegetation.group);
   const water = createWater();
   group.add(water.mesh);
@@ -245,4 +247,44 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     },
     inWater: (x, y, z) => water.isUnder(x, y, z),
   };
+}
+
+/** The trees (packed, TREE_STRIDE floats each) not within `margin` of any of these convex footprints. */
+function clearOf(trees: Float32Array, footprints: [number, number][][], margin: number): Float32Array {
+  const boxes = footprints.map((f) => {
+    let x0 = Infinity;
+    let z0 = Infinity;
+    let x1 = -Infinity;
+    let z1 = -Infinity;
+    for (const [x, z] of f) {
+      x0 = Math.min(x0, x);
+      z0 = Math.min(z0, z);
+      x1 = Math.max(x1, x);
+      z1 = Math.max(z1, z);
+    }
+    return { f, x0: x0 - margin, z0: z0 - margin, x1: x1 + margin, z1: z1 + margin };
+  });
+  // Inside a convex polygon grown by margin: on the inner side of (or within margin of) every edge.
+  const inside = (f: [number, number][], x: number, z: number): boolean => {
+    let sign = 0;
+    for (let k = 0; k < f.length; k++) {
+      const [ax, az] = f[k]!;
+      const [bx, bz] = f[(k + 1) % f.length]!;
+      const ex = bx - ax;
+      const ez = bz - az;
+      const len = Math.hypot(ex, ez) || 1;
+      const cross = (ex * (z - az) - ez * (x - ax)) / len;
+      if (!sign) sign = Math.sign(cross) || 1;
+      if (cross * sign < -margin) return false;
+    }
+    return true;
+  };
+  const keep: number[] = [];
+  for (let t = 0; t < trees.length; t += TREE_STRIDE) {
+    const x = trees[t]!;
+    const z = trees[t + 2]!;
+    const hit = boxes.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && inside(b.f, x, z));
+    if (!hit) for (let q = 0; q < TREE_STRIDE; q++) keep.push(trees[t + q]!);
+  }
+  return Float32Array.from(keep);
 }
