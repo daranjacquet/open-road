@@ -139,7 +139,7 @@ describe('driving the new roads', () => {
       car.afterPhysicsStep();
     }
     const p = car.body.translation();
-    console.log('pass grade', (best * 100).toFixed(1), '% climbed', (p.y - pass.y[start]!).toFixed(1), 'm at', car.speedKmh.toFixed(0), 'km/h');
+    console.log('at', at, pass.n, pass.x[at]!.toFixed(0), pass.z[at]!.toFixed(0), 'end', p.x.toFixed(0), p.z.toFixed(0), 'pass grade', (best * 100).toFixed(1), '% climbed', (p.y - pass.y[start]!).toFixed(1), 'm at', car.speedKmh.toFixed(0), 'km/h');
     expect(best).toBeGreaterThan(0.07);
     expect(p.y - pass.y[start]!).toBeGreaterThan(1.5);
     // 11 % at 70 % throttle: a family car pulls away up it.

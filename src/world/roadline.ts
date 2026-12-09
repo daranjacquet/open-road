@@ -24,6 +24,10 @@ export interface RoadDef {
   dryAbove?: { x: number; z: number; r: number; y: number };
   /** Centre dashes and edge lines (default: yes; gravel tracks never have them). */
   lines?: boolean;
+  /** Guard rails wherever the ground falls away even a little (mountain roads). */
+  guardrails?: boolean;
+  /** Street lamps on the outside of hairpins and along the valley side (a lit mountain pass). */
+  lamps?: boolean;
   /** Surface: asphalt (default) or a gravel track (no markings, dirt grip). */
   surface?: RoadSurface;
   /**
@@ -115,6 +119,12 @@ export class RoadLine {
       this.closed,
       'centripetal',
     );
+    // Arc length is looked up in a table of chords (200 by default): over a long, winding road
+    // that spaced the samples unevenly (bunched up near tight bends, and the grade limit, which
+    // assumes `ds` between samples, let the road climb a wall there). One chord per 0.5 m.
+    let chord = 0;
+    for (let k = 1; k < def.points.length; k++) chord += Math.hypot(def.points[k]![0] - def.points[k - 1]![0], def.points[k]![1] - def.points[k - 1]![1]);
+    curve.arcLengthDivisions = Math.max(200, Math.ceil((chord * 1.3) / 0.5));
     this.length = curve.getLength();
     const segments = Math.max(1, Math.round(this.length / step));
     // A loop's last spaced point repeats the first: drop it.
@@ -278,6 +288,24 @@ export class RoadLine {
   nearest(x: number, z: number): { i: number; dist: number } {
     let best = 0;
     let bd = Infinity;
+    // Samples bucketed by 32 m cells: a sample within 32 m is in the 3 x 3 cells around (x, z).
+    const grid = (this.grid ??= this.buildGrid());
+    const bx = Math.floor(x / NEAR_CELL);
+    const bz = Math.floor(z / NEAR_CELL);
+    for (let a = -1; a <= 1; a++) {
+      for (let b = -1; b <= 1; b++) {
+        const list = grid.get((bx + a) * 65536 + (bz + b));
+        if (!list) continue;
+        for (const i of list) {
+          const d = (this.x[i]! - x) ** 2 + (this.z[i]! - z) ** 2;
+          if (d < bd) {
+            bd = d;
+            best = i;
+          }
+        }
+      }
+    }
+    if (bd <= NEAR_CELL * NEAR_CELL) return { i: best, dist: Math.sqrt(bd) };
     for (let i = 0; i < this.n; i++) {
       const d = (this.x[i]! - x) ** 2 + (this.z[i]! - z) ** 2;
       if (d < bd) {
@@ -286,6 +314,19 @@ export class RoadLine {
       }
     }
     return { i: best, dist: Math.sqrt(bd) };
+  }
+
+  private grid?: Map<number, number[]>;
+
+  private buildGrid(): Map<number, number[]> {
+    const grid = new Map<number, number[]>();
+    for (let i = 0; i < this.n; i++) {
+      const key = Math.floor(this.x[i]! / NEAR_CELL) * 65536 + Math.floor(this.z[i]! / NEAR_CELL);
+      const list = grid.get(key);
+      if (list) list.push(i);
+      else grid.set(key, [i]);
+    }
+    return grid;
   }
 
   /** Pose at arc length s (wrapped on a loop, clamped otherwise): position and yaw along it. */
@@ -339,11 +380,16 @@ export function roadSurfaces(roads: RoadLine[]): SurfaceY[] {
   return roads.map((road, r) => junctionSurface(road, roads.slice(0, r)));
 }
 
+/** Bucket size of the nearest-sample lookup (m). */
+const NEAR_CELL = 32;
+
 /** Depth of the terrain under the asphalt (keeps the terrain out of the road at every LOD). */
 export const ROAD_SINK = 0.08;
 
 /** Slopes of the earthworks beside a road (rise over run): cuttings and embankments. */
 const CUT_SLOPE = 1.0;
+/** One road sample in this many shapes the earthworks' far slopes. */
+const COARSE = 4;
 const FILL_SLOPE = 0.65;
 /** Flat ground beside the asphalt before the earthworks start (verge, ditch; m). */
 const BERM = 4.5;
@@ -374,14 +420,19 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
     const ds = road.ds;
     const every = Math.max(1, Math.round(2 / ds));
     const span = ds * every;
+    // Near the road every sample counts; further out (the slopes of the earthworks) one sample
+    // in COARSE, its slab run on to meet the next one: a quarter of the work.
+    const near = BERM + 12;
     for (let i = 0; i < road.n; i += every) {
+      const coarse = (i / every) % COARSE === 0;
       const rx = road.x[i]!;
       const rz = road.z[i]!;
       const isBridge = road.bridge[i] === 1;
       const diff = Math.abs(road.ground[i]! - road.y[i]!);
       // Far enough for the earthworks to meet the hillside (the steeper the ground across, the
       // further), then they fade out.
-      const reach = isBridge ? hw + 12 : hw + BERM + Math.min(90, 14 + diff * 2.2);
+      const full = isBridge ? hw + 12 : hw + BERM + Math.min(90, 14 + diff * 2.2);
+      const reach = coarse ? full : Math.min(full, hw + near + 4);
       const ix0 = Math.max(0, Math.floor((rx - reach + hm.half) / hm.cell));
       const ix1 = Math.min(verts - 1, Math.ceil((rx + reach + hm.half) / hm.cell));
       const iz0 = Math.max(0, Math.floor((rz - reach + hm.half) / hm.cell));
@@ -397,10 +448,19 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
           const latSigned = dx * road.leftX(i) + dz * road.leftZ(i);
           const alongSigned = dx * road.tx[i]! + dz * road.tz[i]!;
           // Past an open road's end the slab runs on 10 m, so a dead end meets the ground cleanly.
-          const run = (first && alongSigned < 0) || (lastS && alongSigned > 0) ? 10 : span;
-          const alongEx = Math.max(0, Math.abs(alongSigned) - run);
+          const end = (first && alongSigned < 0) || (lastS && alongSigned > 0);
           const lat = Math.abs(latSigned);
-          const dist = Math.hypot(alongEx, Math.max(0, lat - hw));
+          let run = end ? 10 : span;
+          let dist = Math.hypot(Math.max(0, Math.abs(alongSigned) - run), Math.max(0, lat - hw));
+          if (dist > near) {
+            // Out on the slopes: the coarse samples' business.
+            if (!coarse) {
+              if (dist > near + 4) continue;
+            } else if (!end) {
+              run = span * COARSE;
+              dist = Math.hypot(Math.max(0, Math.abs(alongSigned) - run), Math.max(0, lat - hw));
+            }
+          }
           if (dist > reach - hw) continue;
           const k = hm.index(ix, iz);
           if (dist < edge[k]!) edge[k] = dist;

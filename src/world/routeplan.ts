@@ -292,34 +292,51 @@ function thin(pts: [number, number][], tol: number): [number, number][] {
 }
 
 /**
- * Opens each sharp turn (a switchback, where the planner turns round on one grid node) into a
- * teardrop loop of the given radius that bulges out beyond the apex, so the hairpin has a
- * drivable radius and its two legs come in well apart.
+ * Hairpins: wherever the route turns back on itself (by more than ~110 degrees) within a short
+ * stretch, the corner or the cluster of corners is replaced by a loop of at least `radius`,
+ * a teardrop between close legs and a half circle between legs further apart.
  */
 function openHairpins(pts: [number, number][], radius: number): [number, number][] {
   const out: [number, number][] = [pts[0]!];
-  for (let i = 1; i + 1 < pts.length; i++) {
-    const [ax, az] = pts[i - 1]!;
-    const [px, pz] = pts[i]!;
-    const [bx, bz] = pts[i + 1]!;
-    let ux = px - ax;
-    let uz = pz - az;
-    let vx = bx - px;
-    let vz = bz - pz;
-    const lu = Math.hypot(ux, uz) || 1;
-    const lv = Math.hypot(vx, vz) || 1;
-    ux /= lu;
-    uz /= lu;
-    vx /= lv;
-    vz /= lv;
-    // Turning by more than ~110 degrees here (not right at a junction: the loop would reach it).
-    const [x0, z0] = pts[0]!;
-    const [x1, z1] = pts[pts.length - 1]!;
-    const nearEnd = Math.min(Math.hypot(px - x0, pz - z0), Math.hypot(px - x1, pz - z1)) < radius * 2.5;
-    if (ux * vx + uz * vz > -0.35 || nearEnd) {
+  const R = radius;
+  const [x0, z0] = pts[0]!;
+  const [x1, z1] = pts[pts.length - 1]!;
+  const dir = (a: [number, number], b: [number, number]): [number, number] => {
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const l = Math.hypot(dx, dz) || 1;
+    return [dx / l, dz / l];
+  };
+  let i = 1;
+  while (i + 1 < pts.length) {
+    const [ux, uz] = dir(pts[i - 1]!, pts[i]!);
+    // The shortest run of corners i..j that turns back, no longer than 2.2 R.
+    let j = -1;
+    let run = 0;
+    for (let k = i; k + 1 < pts.length; k++) {
+      if (k > i) run += Math.hypot(pts[k]![0] - pts[k - 1]![0], pts[k]![1] - pts[k - 1]![1]);
+      if (run > R * 2.2) break;
+      const [vx, vz] = dir(pts[k]!, pts[k + 1]!);
+      if (ux * vx + uz * vz < -0.35) {
+        j = k;
+        break;
+      }
+    }
+    // Its middle; not right at a junction (the loop would reach it).
+    let px = 0;
+    let pz = 0;
+    if (j >= 0) {
+      for (let k = i; k <= j; k++) {
+        px += pts[k]![0] / (j - i + 1);
+        pz += pts[k]![1] / (j - i + 1);
+      }
+    }
+    if (j < 0 || Math.min(Math.hypot(px - x0, pz - z0), Math.hypot(px - x1, pz - z1)) < R * 2.5) {
       out.push(pts[i]!);
+      i++;
       continue;
     }
+    const [vx, vz] = dir(pts[j]!, pts[j + 1]!);
     // Forward (beyond the apex) and across (from the incoming leg towards the outgoing one).
     let fx = ux - vx;
     let fz = uz - vz;
@@ -328,19 +345,25 @@ function openHairpins(pts: [number, number][], radius: number): [number, number]
     fz /= lf;
     let sx = -fz;
     let sz = fx;
+    const [ax, az] = pts[i - 1]!;
+    const [bx, bz] = pts[j + 1]!;
     if (sx * (bx - ax) + sz * (bz - az) < 0) {
       sx = -sx;
       sz = -sz;
     }
-    const R = radius;
+    // Half the distance between the legs, at least 0.75 R: the loop's half width.
+    const legs = Math.abs((pts[j]![0] - pts[i]![0]) * sx + (pts[j]![1] - pts[i]![1]) * sz);
+    const h = Math.max(R * 0.75, legs / 2);
+    const k = h / 0.75;
     const loop: [number, number][] = [
-      [px - fx * R * 0.2 - sx * R * 0.75, pz - fz * R * 0.2 - sz * R * 0.75],
-      [px + fx * R * 0.55 - sx * R * 0.7, pz + fz * R * 0.55 - sz * R * 0.7],
-      [px + fx * R * 1.05, pz + fz * R * 1.05],
-      [px + fx * R * 0.55 + sx * R * 0.7, pz + fz * R * 0.55 + sz * R * 0.7],
-      [px - fx * R * 0.2 + sx * R * 0.75, pz - fz * R * 0.2 + sz * R * 0.75],
+      [px - fx * k * 0.2 - sx * h, pz - fz * k * 0.2 - sz * h],
+      [px + fx * k * 0.55 - sx * h * 0.93, pz + fz * k * 0.55 - sz * h * 0.93],
+      [px + fx * k * 1.05, pz + fz * k * 1.05],
+      [px + fx * k * 0.55 + sx * h * 0.93, pz + fz * k * 0.55 + sz * h * 0.93],
+      [px - fx * k * 0.2 + sx * h, pz - fz * k * 0.2 + sz * h],
     ];
     out.push(...loop);
+    i = j + 1;
   }
   out.push(pts[pts.length - 1]!);
   return out;

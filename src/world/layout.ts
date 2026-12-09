@@ -136,7 +136,8 @@ export const ROADS: RoadDef[] = [
     // valleys, two lanes each way.
     id: 'ring',
     name: 'Island highway',
-    width: 16,
+    // Two carriageways of two 3.5 m lanes, a hard shoulder each side, a 2 m central reserve.
+    width: 24,
     lanes: 2,
     maxGrade: 0.06,
     smoothing: 60,
@@ -182,6 +183,7 @@ export const ROADS: RoadDef[] = [
     // starts (which carries on over the top and down to the dam).
     id: 'mountain',
     name: 'Mountain road',
+    guardrails: true,
     width: 9,
     maxGrade: 0.08,
     smoothing: 30,
@@ -195,6 +197,8 @@ export const ROADS: RoadDef[] = [
     // Narrow, guardrails, lanterns; the timed run is the climb and the descent to the lake.
     id: 'touge',
     name: 'Touge pass',
+    guardrails: true,
+    lamps: true,
     width: 7,
     maxGrade: 0.11,
     smoothing: 14,

@@ -5,6 +5,7 @@ import type { Heightmap } from './heightmap';
 import { junctionSurface, ROAD_SINK, surfaceOf, type RoadLine, type SurfaceY } from './roadline';
 import { DIRT, type SurfaceMap } from './surface';
 import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
+import { buildBarriers, rangesWhere, type BarrierRun } from './barriers';
 
 /** Gravel verge on each side of the asphalt (m). */
 const SHOULDER = 1.3;
@@ -73,6 +74,87 @@ function roadTexture(painted: boolean): THREE.CanvasTexture {
   return t;
 }
 
+/** Width of a highway's asphalt (m): two carriageways and the central reserve. */
+export const HIGHWAY_WIDTH = 24;
+/**
+ * Highway cross-section, from the centre line outwards (m): central reserve to 1.5 (its barrier
+ * on the centre line), inner strip to 2.5, lanes 2.5-6 and 6-9.5, hard shoulder 9.5-12.
+ */
+export const HIGHWAY = { reserve: 1.5, inner: 2.5, lane: 3.5, shoulder: 9.5 };
+
+/** Highway asphalt: darker, smoother, a solid line at each carriageway's edges, dashed lanes. */
+function highwayTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(w, h);
+  const total = HIGHWAY_WIDTH + 2 * SHOULDER;
+  const px = (m: number): number => Math.round((m / total) * w);
+  // Offset from the centre line (m) of a column.
+  const offAt = (x: number): number => Math.abs(((x + 0.5) / w) * total - total / 2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const off = offAt(x);
+      const n = Math.random();
+      let r: number;
+      let gg: number;
+      let b: number;
+      if (off > HIGHWAY_WIDTH / 2) {
+        const v = 92 + n * 60;
+        r = v * 1.05;
+        gg = v * 0.95;
+        b = v * 0.8;
+      } else {
+        // The central reserve is an older, coarser asphalt (the barrier on it stands out pale),
+        // the carriageways a darker, finer one.
+        const reserve = off < HIGHWAY.reserve;
+        const v = (reserve ? 58 : 66) + n * (reserve ? 34 : 20) + (Math.random() < 0.015 ? 26 : 0);
+        r = v * (reserve ? 1.03 : 1);
+        gg = v;
+        b = v * (reserve ? 0.95 : 1.05);
+      }
+      const o = (y * w + x) * 4;
+      img.data[o] = r;
+      img.data[o + 1] = gg;
+      img.data[o + 2] = b;
+      img.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  // Tyre tracks: darker and polished in the middle of each lane.
+  g.fillStyle = 'rgba(0, 0, 0, 0.09)';
+  for (const side of [-1, 1]) {
+    for (const lane of [0, 1]) {
+      const mid = HIGHWAY.inner + HIGHWAY.lane * (lane + 0.5);
+      for (const k of [-0.85, 0.85]) {
+        const at = total / 2 + side * (mid + k);
+        g.fillRect(px(at - 0.35), 0, px(0.7), h);
+      }
+    }
+  }
+  g.fillStyle = 'rgba(240, 238, 228, 0.95)';
+  const line = (at: number, width: number, dash?: number): void => {
+    for (const side of [-1, 1]) {
+      const x = px(total / 2 + side * at - width / 2);
+      const lw = Math.max(2, px(width));
+      // Dashes: `dash` m painted out of PERIOD.
+      g.fillRect(x, 0, lw, dash ? (h * dash) / PERIOD : h);
+    }
+  };
+  line(HIGHWAY.inner, 0.2);
+  line(HIGHWAY.inner + HIGHWAY.lane, 0.15, 3);
+  line(HIGHWAY.shoulder, 0.25);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 16;
+  return t;
+}
+
 export interface RoadMaterials {
   asphalt: THREE.MeshStandardMaterial;
   /** Asphalt without markings (aprons, access lanes). */
@@ -80,6 +162,13 @@ export interface RoadMaterials {
   gravel: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
   rail: THREE.MeshStandardMaterial;
+  /** Two-carriageway asphalt and markings. */
+  highway: THREE.MeshStandardMaterial;
+  /** Guard rail posts, and the concrete safety barrier. */
+  post: THREE.MeshStandardMaterial;
+  barrier: THREE.MeshStandardMaterial;
+  /** A street lamp's glowing head (sodium orange). */
+  lamp: THREE.MeshStandardMaterial;
 }
 
 /**
@@ -150,7 +239,11 @@ export function roadMaterials(): RoadMaterials {
     plain: new THREE.MeshStandardMaterial({ map: roadTexture(false), roughness: 0.9 }),
     gravel: dirtRoadMaterial(),
     concrete: new THREE.MeshStandardMaterial({ color: 0xa3a19b, roughness: 0.9 }),
-    rail: new THREE.MeshStandardMaterial({ color: 0xb7bcc2, roughness: 0.35, metalness: 0.7 }),
+    rail: new THREE.MeshStandardMaterial({ color: 0xc4c9ce, roughness: 0.32, metalness: 0.75, side: THREE.DoubleSide }),
+    highway: new THREE.MeshStandardMaterial({ map: highwayTexture(), roughness: 0.82 }),
+    post: new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }),
+    barrier: new THREE.MeshStandardMaterial({ color: 0xd6d2c6, roughness: 0.75, vertexColors: true }),
+    lamp: new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }),
   };
 }
 
@@ -254,6 +347,8 @@ export interface BuiltRoads {
   group: THREE.Group;
   /** Guard rail and bridge segment count (stats). */
   rails: number;
+  /** Street lamps: where their light hangs (for night lighting). */
+  lamps: Lamp[];
 }
 
 /**
@@ -265,7 +360,8 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   const group = new THREE.Group();
   group.name = 'roads';
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-  const rails: { x: number; y: number; z: number; len: number; yaw: number }[] = [];
+  const barriers: BarrierRun[] = [];
+  const lamps: Lamp[] = [];
   const pillars: THREE.Matrix4[] = [];
   const decks: THREE.BufferGeometry[] = [];
 
@@ -274,13 +370,13 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   const junctions: [number, number][] = [];
   for (const road of roads) if (!road.closed) junctions.push([road.x[0]!, road.z[0]!], [road.x[road.n - 1]!, road.z[road.n - 1]!]);
   const surfaces: SurfaceY[] = [];
-  const nearJunction = (x: number, z: number): boolean => junctions.some(([jx, jz]) => (x - jx) ** 2 + (z - jz) ** 2 < 20 * 20);
 
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r]!;
     const ds = road.ds;
     const surfaceY = junctionSurface(road, roads.filter((_, k) => k < r));
     surfaces.push(surfaceY);
+    const highway = (road.def.lanes ?? 1) >= 2;
     // A loop's last piece runs back to its first sample. Pieces also break where the surface
     // changes (mixed asphalt and gravel roads).
     const last = road.closed ? road.n : road.n - 1;
@@ -295,7 +391,8 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
         }
       }
       const gravel = kind === 'gravel';
-      const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY), gravel ? mats.gravel : road.def.lines === false ? mats.plain : mats.asphalt);
+      const paved = highway ? mats.highway : road.def.lines === false ? mats.plain : mats.asphalt;
+      const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY), gravel ? mats.gravel : paved);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
@@ -306,25 +403,23 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     }
     for (let i = 0; i < road.n; i++) if (surfaceOf(road, i) === 'gravel') surface.fillDisc(road.x[i]!, road.z[i]!, road.def.width / 2 + 1, DIRT);
 
-    // Guard rails: both sides of bridges, and the side where the ground falls away steeply; never
-    // across a junction.
+    // Guard rails: both sides of bridges, and the side where the ground falls away; never across a
+    // junction. A highway has them all along, and a concrete barrier on its central reserve.
     const hw = road.def.width / 2;
+    const clearOf = (i: number, r0: number): boolean => !junctions.some(([jx, jz]) => (road.x[i]! - jx) ** 2 + (road.z[i]! - jz) ** 2 < r0 * r0);
+    const gap = 20 + (highway ? hw : 0);
     for (const side of [1, -1]) {
-      for (let i = 0; i + 2 < last + 1; i += 2) {
-        const j = road.wrap(i + 2);
-        if (nearJunction(road.x[i]!, road.z[i]!) || nearJunction(road.x[j]!, road.z[j]!)) continue;
-        const off = (hw + 0.6) * side;
-        const px = road.x[i]! + road.leftX(i) * off;
-        const pz = road.z[i]! + road.leftZ(i) * off;
+      const off = (hw + 0.7) * side;
+      const need = (i: number): boolean => {
+        if (!clearOf(i, gap)) return false;
+        if (highway || road.bridge[i] === 1) return true;
         const drop = road.y[i]! - hm.heightAt(road.x[i]! + road.leftX(i) * (hw + 5) * side, road.z[i]! + road.leftZ(i) * (hw + 5) * side);
-        const need = road.bridge[i] === 1 || drop > 2.2;
-        if (!need) continue;
-        const qx = road.x[j]! + road.leftX(j) * off;
-        const qz = road.z[j]! + road.leftZ(j) * off;
-        const len = Math.hypot(qx - px, qz - pz);
-        rails.push({ x: (px + qx) / 2, y: (road.y[i]! + road.y[j]!) / 2, z: (pz + qz) / 2, len: len + 0.1, yaw: Math.atan2(qx - px, qz - pz) });
-      }
+        return drop > (road.def.guardrails ? 1.2 : 2.2);
+      };
+      barriers.push({ road, surface: surfaceY, ranges: rangesWhere(road, need), off, kind: 'rail' });
     }
+    if (highway) barriers.push({ road, surface: surfaceY, ranges: rangesWhere(road, (i) => clearOf(i, gap)), off: 0, kind: 'concrete' });
+    if (road.def.lamps) lamps.push(...placeLamps(road, hm, (i) => clearOf(i, 24)));
 
     // Bridges: a concrete deck under the road and pillars down to the ground.
     let i = 0;
@@ -377,30 +472,11 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     pm.receiveShadow = true;
     group.add(pm);
   }
-  if (rails.length) {
-    const rm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mats.rail, rails.length);
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    const m = new THREE.Matrix4();
-    const p = new THREE.Vector3();
-    const s = new THREE.Vector3();
-    rails.forEach((r, k) => {
-      q.setFromAxisAngle(up, r.yaw);
-      m.compose(p.set(r.x, r.y + 0.6, r.z), q, s.set(0.2, 0.32, r.len));
-      rm.setMatrixAt(k, m);
-      world.createCollider(
-        RAPIER.ColliderDesc.cuboid(0.12, 0.45, r.len / 2)
-          .setTranslation(r.x, r.y + 0.45, r.z)
-          .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-          .setFriction(0.4)
-          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-        body,
-      );
-    });
-    rm.computeBoundingSphere();
-    group.add(rm);
-  }
-  return { group, rails: rails.length };
+  if (lamps.length) group.add(buildLamps(physics, body, lamps, mats));
+  const built = buildBarriers(physics, barriers, { rail: mats.rail, post: mats.post, concrete: mats.barrier });
+  group.add(built);
+  const rails = barriers.reduce((sum, b) => sum + b.ranges.reduce((t, [a, c]) => t + c - a, 0), 0);
+  return { group, rails, lamps };
 }
 
 /**
@@ -542,4 +618,99 @@ function deckGeometry(road: RoadLine, a: number, b: number): THREE.BufferGeometr
   g.computeVertexNormals();
   g.computeBoundingSphere();
   return g;
+}
+
+/** A street lamp: the foot of its pole, and its head hanging over the road. */
+export interface Lamp {
+  x: number;
+  y: number;
+  z: number;
+  /** Head position. */
+  hx: number;
+  hy: number;
+  hz: number;
+  yaw: number;
+}
+
+const LAMP_HEIGHT = 7;
+
+/**
+ * Lamps along a mountain road: on the outside of every hairpin, and every ~70 m on the side
+ * where the ground falls away (behind the guard rail), the arm reaching over the asphalt.
+ */
+function placeLamps(road: RoadLine, hm: Heightmap, ok: (i: number) => boolean): Lamp[] {
+  const out: Lamp[] = [];
+  const hw = road.def.width / 2;
+  const k = Math.round(10 / road.ds);
+  const spacing = Math.round(70 / road.ds);
+  let last = -Infinity;
+  const add = (i: number, side: number): void => {
+    const off = (hw + 1.7) * side;
+    const x = road.x[i]! + road.leftX(i) * off;
+    const z = road.z[i]! + road.leftZ(i) * off;
+    const reach = 1.9;
+    out.push({
+      x,
+      y: Math.min(road.y[i]!, hm.heightAt(x, z)) - 0.3,
+      z,
+      hx: x - road.leftX(i) * reach * side,
+      hy: road.y[i]! + LAMP_HEIGHT - 0.2,
+      hz: z - road.leftZ(i) * reach * side,
+      yaw: Math.atan2(-road.leftX(i) * side, -road.leftZ(i) * side),
+    });
+    last = i;
+  };
+  for (let i = k; i + k < road.n; i++) {
+    if (!ok(i) || i - last < Math.round(25 / road.ds)) continue;
+    const a = i - k;
+    const b = i + k;
+    const turn = Math.atan2(road.tx[a]! * road.tz[b]! - road.tz[a]! * road.tx[b]!, road.tx[a]! * road.tx[b]! + road.tz[a]! * road.tz[b]!);
+    if (Math.abs(turn) > 1.6) {
+      // turn < 0 bends left (towards leftX, leftZ): its outside is on the right (-1), and vice versa.
+      add(i, turn > 0 ? 1 : -1);
+      // Past the apex before looking again.
+      i += k * 2;
+      continue;
+    }
+    if (i - last >= spacing) {
+      const drop = (side: number): number => road.y[i]! - hm.heightAt(road.x[i]! + road.leftX(i) * (hw + 6) * side, road.z[i]! + road.leftZ(i) * (hw + 6) * side);
+      add(i, drop(1) > drop(-1) ? 1 : -1);
+    }
+  }
+  return out;
+}
+
+/** Poles, arms and sodium heads, instanced; a collider per pole. */
+function buildLamps(physics: Physics, body: RAPIER.RigidBody, lamps: Lamp[], mats: RoadMaterials): THREE.Group {
+  const { RAPIER, world } = physics;
+  const group = new THREE.Group();
+  group.name = 'lamps';
+  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.11, 1, 8).translate(0, 0.5, 0), mats.post, lamps.length);
+  const arm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), mats.post, lamps.length);
+  const head = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.12, 0.62), mats.lamp, lamps.length);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  lamps.forEach((l, k) => {
+    q.setFromAxisAngle(up, l.yaw);
+    const h = l.hy + 0.15 - l.y;
+    pole.setMatrixAt(k, m.compose(v.set(l.x, l.y, l.z), q, sc.set(1, h, 1)));
+    const reach = Math.hypot(l.hx - l.x, l.hz - l.z);
+    arm.setMatrixAt(k, m.compose(v.set(l.x, l.hy + 0.15, l.z), q, sc.set(1, 1, reach + 0.1)));
+    head.setMatrixAt(k, m.compose(v.set(l.hx, l.hy, l.hz), q, sc.set(1, 1, 1)));
+    world.createCollider(
+      RAPIER.ColliderDesc.cylinder(h / 2, 0.12)
+        .setTranslation(l.x, l.y + h / 2, l.z)
+        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
+      body,
+    );
+  });
+  for (const im of [pole, arm, head]) {
+    im.computeBoundingSphere();
+    im.castShadow = im !== head;
+    group.add(im);
+  }
+  return group;
 }

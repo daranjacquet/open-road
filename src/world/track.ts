@@ -216,6 +216,10 @@ export function buildTrack(physics: Physics, def: TrackDef, surface: SurfaceMap,
   const line = new TrackLine(def);
   const group = new THREE.Group();
   group.name = `track-${def.id}`;
+  // The circuit sits on ground flattened to its height: everything is built at y = 0 in the
+  // group, which is raised to it (and the colliders with it).
+  const Y = def.y ?? 0;
+  group.position.y = Y;
   const hw = def.width / 2;
 
   // Surface: asphalt plus curbs.
@@ -266,7 +270,7 @@ export function buildTrack(physics: Physics, def: TrackDef, surface: SurfaceMap,
   const h = armco ? 0.75 : 0.9;
   const t = armco ? 0.25 : 0.6;
   const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armco ? mats.armco : mats.blocks, segs.length);
-  const wallBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+  const wallBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, Y, 0));
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -308,7 +312,7 @@ export function buildTrack(physics: Physics, def: TrackDef, surface: SurfaceMap,
     post.position.set(s0.x + lx, 3.5, s0.z + lz);
     post.castShadow = true;
     group.add(post);
-    const pb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(s0.x + lx, 3.5, s0.z + lz));
+    const pb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(s0.x + lx, Y + 3.5, s0.z + lz));
     world.createCollider(RAPIER.ColliderDesc.cuboid(0.3, 3.5, 0.3).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), pb);
   }
   const beam = new THREE.Mesh(new THREE.BoxGeometry(postOff * 2 + 0.6, 1.2, 0.5), [mats.post, mats.post, mats.post, mats.post, mats.checker, mats.checker]);
