@@ -84,6 +84,32 @@ Engine notes learnt on the way:
 - Dirt tracks: their loose edges go under the ground, which banks up a few centimetres beside
   them, and the ground round them is dusty; no ribbon lying on the grass.
 
+## Fourth review (slip roads, a touge for drifting, longer rally stages)
+
+- Slip roads (`edge`) get the same treatment as a `merge` fork, at both ends: their profile
+  keeps to the highway's height while their edges are close (the reference height interpolated
+  between the stretches beside it), and their ribbon stops at the highway's asphalt; no wall stub
+  or skirt in the gore.
+- Relief: the massifs have spurs and gullies (a warped spoke pattern, deepest halfway up, none on
+  the last slopes down to the lowlands nor over the tunnel's south portal, `FOLD_FREE`). A road
+  following the contours now winds round them instead of running straight along a smooth flank.
+- Planner: `meander` puts bends into every straight longer than about 110 m (alternate sides,
+  eased in and out, smaller where the slope across is steep or another stretch is near);
+  `untangle` cuts the short loops where a line crosses itself; `relax` pushes apart stretches
+  that come close further along (hairpin legs), and keeps the line as it was only where that
+  would move it far (a local blend, not the whole road). Hairpin waypoints: a leg sets off in
+  line with the one before, and the clearance to the line already laid shrinks to nothing at a
+  waypoint where the road turns back.
+- Laid roads are no-go for the planner except a tunnel deep underground (the hillside over it is
+  free); the ground over the buried towers is no-go too (no more knots pushed round them).
+- Touge (village to highway over the pass): 10.3 km, about 105 corners under 70 m radius, 18
+  hairpins, no straight over about 120 m. A stack of seven legs on the north-east face, the ridge
+  west over the pass, then the hairpins down the north face. The tunnel's tail joins it from the
+  south, square and climbing steadily; the summit trail leaves it from a straight leg on the
+  ridge.
+- Rally stages: longer, with `meander` and more waypoints through the hills. Foothills about
+  4.1 km and 46 corners, Forest about 4.5 km and 57 corners; no straight over about 100 m.
+
 ## Temporary during the review
 
 - The old grid city (left from the pre-island map) is still built, buried in the mountains east of

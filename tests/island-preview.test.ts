@@ -93,15 +93,18 @@ describe.runIf(process.env.PREVIEW)('island preview', () => {
         for (let c = 0; c < 3; c++) rgb[o + c] = rgb[o + c]! * Math.min(k, zero === 1 ? k : zero);
       }
     }
+    // PREVIEW_HIGHLIGHT="touge,rally-west": those roads in yellow, the others in red.
+    const highlight = (process.env.PREVIEW_HIGHLIGHT ?? '').split(',');
     for (const r of world.roads) {
+      const lit = highlight.includes(r.def.id);
       for (let k = 0; k < r.n; k++) {
         const i = Math.floor((r.x[k]! - cx0) / px);
         const j = Math.floor((r.z[k]! - cz0) / px);
         if (i < 0 || j < 0 || i >= w || j >= w) continue;
         const o = (j * w + i) * 3;
-        rgb[o] = 230;
-        rgb[o + 1] = 60;
-        rgb[o + 2] = 40;
+        rgb[o] = lit ? 255 : 230;
+        rgb[o + 1] = lit ? 230 : 60;
+        rgb[o + 2] = lit ? 0 : 40;
       }
     }
     writeFileSync(process.env.PREVIEW!, png(w, w, rgb));

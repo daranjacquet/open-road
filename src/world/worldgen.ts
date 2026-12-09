@@ -139,9 +139,11 @@ function routeCost(roads: RoadLine[]): (x: number, z: number) => number {
   const n = Math.ceil(WORLD_SIZE / C);
   const half = WORLD_SIZE / 2;
   const cost = new Float32Array(n * n);
-  const mark = (xs: Float64Array, zs: Float64Array, count: number, reach: number, value: number): void => {
+  const mark = (xs: Float64Array, zs: Float64Array, count: number, reach: number, value: number, under?: [number, number] | null, ds = 0): void => {
     const r = Math.ceil(reach / C);
     for (let i = 0; i < count; i += 2) {
+      // Deep underground (more than 40 m in from a portal) a tunnel leaves the hillside free.
+      if (under && Math.min(i - under[0], under[1] - i) * ds > 40) continue;
       const x = xs[i]!;
       const z = zs[i]!;
       const ci = Math.round((x + half) / C);
@@ -158,8 +160,8 @@ function routeCost(roads: RoadLine[]): (x: number, z: number) => number {
     }
   };
   for (const r of roads) {
-    mark(r.x, r.z, r.n, 32, 3);
-    mark(r.x, r.z, r.n, r.def.width / 2 + 4, Infinity);
+    mark(r.x, r.z, r.n, 32, 3, r.tunnel, r.ds);
+    mark(r.x, r.z, r.n, r.def.width / 2 + 4, Infinity, r.tunnel, r.ds);
   }
   for (const def of [RACE, DRIFT]) {
     const t = new TrackLine(def);
@@ -172,6 +174,11 @@ function routeCost(roads: RoadLine[]): (x: number, z: number) => number {
       const k = i * n + j;
       if (cost[k] === Infinity) continue;
       if (reservoirDistance(x, z) < 12) {
+        cost[k] = Infinity;
+        continue;
+      }
+      // Where nothing is built (the ground over the buried towers), with room for the bank.
+      if (NO_ROADS.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r + 24)) {
         cost[k] = Infinity;
         continue;
       }
@@ -435,7 +442,6 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
       const shore = reservoirDistance(x, z) < 25 ? RESERVOIR.y + 1.8 : -Infinity;
       return Math.max(padFloor(x, z), over, shore);
     };
-    // A road forking off at a slant keeps beside the one it runs into (the last end's road).
     // A road forking off at a slant keeps beside the one it runs into (the last end's road); a slip
     // road beside the highway it leaves and rejoins.
     const host = def.merge

@@ -229,6 +229,9 @@ export function bluff(x: number, z: number): number {
   return smoothstep(0.05, 0.4, fbm(x / 1300, z / 1300, 2, 7));
 }
 
+/** Circles (x, z, radius) kept clear of the spurs and gullies on the mountainsides. */
+const FOLD_FREE: [number, number, number][] = [[-250, -260, 260]];
+
 /** Height of the mountains above the lowlands at (x, z) (0 away from them). */
 export function mountainHeight(x: number, z: number): number {
   // Warp the domain a little so the massifs are not perfect ellipses.
@@ -236,6 +239,8 @@ export function mountainHeight(x: number, z: number): number {
   const wz = z + 180 * fbm(x / 900, z / 900, 2, 223);
   let sum = 0;
   let mask = 0;
+  let fold = 0;
+  let foldW = 0;
   for (const m of MASSIFS) {
     const dx = wx - m.x;
     const dz = wz - m.z;
@@ -249,11 +254,26 @@ export function mountainHeight(x: number, z: number): number {
     const f = (1 - t ** 1.5) ** 2;
     sum += m.h * f;
     mask = Math.max(mask, f);
+    // Spurs and gullies down the flanks, one every 250 m or so round the massif (bent by noise,
+    // so they wander and fork): what a road across the slope winds in and out of, turning back
+    // in hairpins on the spurs.
+    const spokes = Math.round((Math.PI * (m.r + m.long) * 0.55) / 290);
+    const a = (Math.atan2(w, u) / (2 * Math.PI)) * spokes + 0.9 * fbm(wx / 520, wz / 520, 2, 503) + 0.35 * fbm(wx / 160, wz / 160, 2, 509);
+    const ridge = Math.cos(2 * Math.PI * a);
+    // Rounded spurs, narrower gullies.
+    const shape = ridge > 0 ? Math.sqrt(ridge) : -(ridge * ridge);
+    const depth = m.h * 0.065 * smoothstep(0.22, 0.5, t) * smoothstep(0.92, 0.68, t) * (0.7 + 0.5 * (fbm(wx / 700, wz / 700, 2, 521) * 0.5 + 0.5));
+    fold += shape * depth * f;
+    foldW += f;
   }
   if (sum <= 0) return 0;
+  // No gullies over the tunnel's south portal (the hillside stands whole above its mouth), and
+  // none on the last slopes down to the lowlands (they fan out and fill in there).
+  for (const [fx, fz, fr] of FOLD_FREE) fold *= smoothstep(fr * 0.6, fr, Math.hypot(x - fx, z - fz));
+  fold *= smoothstep(25, 90, sum);
   // Ridges and valleys: low-frequency ridged noise with rounded crests, stronger up high.
   const r = softRidged(wx / 1500, wz / 1500, 4, 307);
-  return sum * (0.62 + 0.62 * r * smoothstep(0, 0.4, mask));
+  return sum * (0.62 + 0.62 * r * smoothstep(0, 0.4, mask)) + (foldW > 0 ? fold / foldW : 0) * smoothstep(0, 0.12, mask);
 }
 
 /** The lowlands: broad swells and rolling country, rising slowly inland. */

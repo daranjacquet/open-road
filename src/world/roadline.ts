@@ -247,7 +247,8 @@ export class RoadLine {
         // The same stretch of the other road (not a leg of it further down the hill), until they
         // are far enough apart for any slope.
         if (near(q.i, end.i) * host.ds > Math.abs(i - e) * ds + 40) break;
-        const room = Math.max(0, q.dist - edges - 2 * BERM) * FILL_SLOPE * 0.8;
+        // (Not quite from where the berms part: the rounding below lets it open a little early.)
+        const room = Math.max(0, q.dist - edges - 2 * BERM - 8) * FILL_SLOPE * 0.8;
         if (room > 30) break;
         base[i] = host.y[q.i]!;
         lo[i] = Math.max(lo[i]!, base[i]! - room);

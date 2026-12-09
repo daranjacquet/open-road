@@ -295,11 +295,15 @@ export const ROADS: RoadDef[] = [
     maxGrade: 0.11,
     smoothing: 20,
     ramps: 'end',
-    plan: { grade: 0.09, cell: 10, turn: 300, hairpin: 16, gap: 55 },
+    plan: { grade: 0.09, cell: 10, turn: 100, hairpin: 16, gap: 55, meander: 12 },
     stage: { name: 'Touge pass', start: 0.03, finish: 0.95 },
-    // Village, the top of the east face, the pass west of the summit, the highway below the north
-    // face (where it runs level with the ground).
-    points: [[1093, -853], [300, -700], [-379, -938], [-350, -2170]],
+    // Village, a stack of hairpins up the north-east face (legs of about 6.5 % between the two
+    // columns of turns), the ridge west to the pass, the highway below the north face (where it
+    // runs level with the ground).
+    points: [
+      [1093, -853], [480, -985], [220, -1116], [460, -906], [220, -1028], [460, -814], [220, -962], [460, -708], [220, -904],
+      [-379, -1020], [-350, -2170],
+    ],
   },
   {
     // From the mountain road to the head of the southern valley, then straight under the summit
@@ -313,8 +317,10 @@ export const ROADS: RoadDef[] = [
     tunnel: { from: [-250, -200], to: [-480, -1150] },
     // Out of the north portal, along the hillside (level with it) into the touge as it comes down.
     merge: true,
-    drawn: 3,
-    points: [[1009, 145], [-250, -200], [-480, -1150], [-502, -1164], [-575, -1161], [-657, -1150]],
+    drawn: 4,
+    // (In line with the bore for the last 70 m before the south portal; the tail runs south of the
+    // touge, away from it, then climbs to meet it square.)
+    points: [[1009, 145], [-233, -132], [-250, -200], [-480, -1150], [-502, -1164], [-590, -1180], [-664, -1156], [-674, -1088]],
   },
   {
     // Rally stage in the southern foothills: asphalt and gravel in turn, down to the highway.
@@ -333,8 +339,11 @@ export const ROADS: RoadDef[] = [
       [0.9, 'asphalt'],
     ],
     stage: { name: 'Foothills rally', start: 0.04, finish: 0.96 },
-    plan: { grade: 0.11, hairpin: 14 },
-    points: [[820, 420], [400, 500], [147, 613], [0, 387], [-200, 587], [-453, 667], [-667, 467], [-960, 560], [-1093, 800], [-933, 1267]],
+    plan: { grade: 0.11, hairpin: 14, meander: 14 },
+    points: [
+      [820, 420], [400, 500], [147, 613], [0, 387], [-200, 587], [-330, 340], [-560, 260], [-667, 467], [-860, 300], [-1080, 360],
+      [-960, 560], [-1093, 800], [-933, 1267],
+    ],
   },
 
   // ---- the north and the west --------------------------------------------------------------------
@@ -402,8 +411,11 @@ export const ROADS: RoadDef[] = [
     noBridges: true,
     ramps: 'start',
     stage: { name: 'Forest rally', start: 0.03, finish: 0.97 },
-    plan: { grade: 0.12, hairpin: 14 },
-    points: [[-3133, -933], [-2733, -1467], [-2373, -1667], [-2080, -1547], [-2160, -1267], [-1933, -1067], [-1733, -1280], [-785, -1711]],
+    plan: { grade: 0.12, hairpin: 14, meander: 14 },
+    points: [
+      [-3133, -933], [-2733, -1467], [-2373, -1667], [-2080, -1547], [-2160, -1267], [-1933, -1067], [-1750, -850], [-1480, -950],
+      [-1350, -1200], [-1100, -1350], [-827, -1640],
+    ],
   },
   {
     // A gravel track off the touge where it runs along the ridge, up to the summit.
@@ -416,7 +428,7 @@ export const ROADS: RoadDef[] = [
     lines: false,
     noBridges: true,
     plan: { grade: 0.16, cell: 10, hairpin: 14, gap: 40 },
-    points: [[16, -820], [-430, -700]],
+    points: [[-372, -1017], [-430, -700]],
   },
   {
     id: 'circuit',
