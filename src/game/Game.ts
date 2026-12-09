@@ -491,6 +491,12 @@ export class Game {
     }
     return cmd;
   }
+  /** A secret within reach: found (and said so). */
+  private findSecret(p: { x: number; y: number; z: number }): void {
+    const secrets = this.d.map.secrets;
+    const name = secrets.take(p);
+    if (name) this.d.hud.toast(`Secret found at ${name}! ${secrets.found()}/${secrets.total}`, 3500);
+  }
   /** Handbrake held after a teleport or respawn, until the driver accelerates or brakes. */
   private parked = true;
 
@@ -682,6 +688,7 @@ export class Game {
       rig.update(frameDt, player.vehicle, player.view.pos, player.view.quat);
       gs.followSun(player.view.pos);
       map.update(now / 1000, gs.camera, player.view.pos);
+      this.findSecret(player.view.pos);
     }
     player.effects.shake = 0;
     // Under a tunnel's vault the sky's light fades (eyes adjusting: over about half a second).

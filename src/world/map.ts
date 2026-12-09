@@ -7,6 +7,8 @@ import { noiseFill, surfaceLookup, tileTexture } from './ground';
 import { DRIFT, LIMIT, RACE, STUNT_PARK, WORLD_SIZE } from './layout';
 import { drawOverview, type Overview } from './overview';
 import { buildPlaces, placeMaterials } from './places';
+import { createSecrets, type Secrets } from './secrets';
+import { buildSites } from './sites';
 import type { RoadLine } from './roadline';
 import { buildRoads, HIGHWAY, roadMaterials } from './roads';
 import { buildSigns } from './signs';
@@ -44,6 +46,8 @@ export interface GameMap {
   city: City;
   roads: RoadLine[];
   locations: Location[];
+  /** Golden tokens hidden round the island. */
+  secrets: Secrets;
   /** Where the aircraft waits: the start of runway 27, lined up. */
   planeSpot: Location;
   /** Airfield parking stands (aircraft parked there for show). */
@@ -120,22 +124,28 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   const roads = buildRoads(physics, world.roads, hm, surface, roadMaterials());
   group.add(roads.group);
   group.add(buildTunnels(physics, tunnels, tunnelMaterials()));
-  const places = buildPlaces(physics, hm, world.roads, surface, placeMaterials(asphalt));
+  const placeMats = placeMaterials(asphalt);
+  const places = buildPlaces(physics, hm, world.roads, surface, placeMats);
   group.add(places.group);
+  const built = [...data.city.lots.map((l) => corners(l)), ...city.landmarks, ...places.footprints];
+  const sites = buildSites(physics, hm, world.roads, surface, placeMats, built);
+  group.add(sites.group);
+  const secrets = createSecrets(sites.secrets);
+  group.add(secrets.group);
   buildSigns(physics, hm, places.group);
   const stages = buildStages(physics, world.roads, places.group);
   lap('roads+places');
 
   // No tree in a building or a car park laid out after the trees were scattered.
-  const vegetation = createVegetation(physics, clearOf(data.trees, places.footprints, 2));
+  const vegetation = createVegetation(physics, clearOf(data.trees, [...places.footprints, ...sites.footprints], 2));
   group.add(vegetation.group);
   const water = createWater();
   group.add(water.mesh);
   lap('trees');
   physics.surfaceAt = surfaceLookup(surface);
   const overview = drawOverview(hm, world.roads, data.overview, tracks, {
-    footprints: [...data.city.lots.map((l) => corners(l)), ...city.landmarks, ...places.footprints],
-    paved: [data.city.floor.rect],
+    footprints: [...built, ...sites.footprints],
+    paved: [data.city.floor.rect, ...sites.paved],
   });
   lap('overview');
 
@@ -181,6 +191,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     spot('Farm'),
     { name: 'Stunt park', x: STUNT_PARK.x, y: STUNT_PARK.y, z: STUNT_PARK.z, yaw: 0 },
     spot('Quarry'),
+    ...sites.spots,
     ...stages.map((s) => {
       // On the road 60 m before the start gantry, facing it.
       const i = Math.max(0, s.startI - Math.round(60 / s.line.ds));
@@ -206,6 +217,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     city,
     roads: world.roads,
     locations,
+    secrets,
     planeSpot: spot('F-16'),
     stands: places.stands,
     overview,
@@ -236,6 +248,8 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
       }
       terrain.update(camera);
       places.update(camPos);
+      sites.update(seconds);
+      secrets.update(seconds);
       vegetation.update(camPos, player);
       water.update(seconds);
       city.update(seconds);

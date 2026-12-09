@@ -92,7 +92,7 @@ export function placeMaterials(asphaltMap: THREE.Texture): PlaceMaterials {
  * A decal that follows the ground (2 m grid, `lift` above it): forecourts, squares and car parks
  * next to roads, where the ground is not quite flat.
  */
-function groundDecal(b: StaticBatch, hm: Heightmap, mat: THREE.Material, x: number, z: number, w: number, d: number, yaw = 0, lift = 0.03): void {
+export function groundDecal(b: StaticBatch, hm: Heightmap, mat: THREE.Material, x: number, z: number, w: number, d: number, yaw = 0, lift = 0.03): void {
   const g = new THREE.PlaneGeometry(w, d, Math.max(1, Math.ceil(w / 2)), Math.max(1, Math.ceil(d / 2))).rotateX(-Math.PI / 2).rotateY(yaw);
   const pos = g.getAttribute('position') as THREE.BufferAttribute;
   const uv = g.getAttribute('uv') as THREE.BufferAttribute;
@@ -107,7 +107,7 @@ function groundDecal(b: StaticBatch, hm: Heightmap, mat: THREE.Material, x: numb
 }
 
 /** A house with a pitched roof: footprint w (along its front) x d, walls h; front faces yaw. */
-function house(b: StaticBatch, m: PlaceMaterials, x: number, y: number, z: number, w: number, d: number, h: number, yaw: number, wall: THREE.Material, roof: THREE.Material): void {
+export function house(b: StaticBatch, m: PlaceMaterials, x: number, y: number, z: number, w: number, d: number, h: number, yaw: number, wall: THREE.Material, roof: THREE.Material): void {
   b.add(tiledBox(w, h, d, 4, 3), wall, x, y + h / 2, z, yaw);
   b.collideBox(x, y + h / 2, z, w / 2, h / 2, d / 2, yaw);
   // Ridge parallel to the front.

@@ -39,6 +39,35 @@ describe('cars in the air (keys turn them, like in action games)', () => {
   }
 });
 
+describe('keys held over a jump', () => {
+  it('a key already held at takeoff turns nothing until it is pressed again', async () => {
+    const def = CARS[0]!;
+    const { physics, car } = await makeSim(def.cfg, 0, 0, 0);
+    car.placeAt(0, 1, 0, 0);
+    const step = (throttle: number, n: number): void => {
+      for (let i = 0; i < n; i++) {
+        car.fixedUpdate(FIXED_DT, { throttle, brake: 0, steer: 0, handbrake: 0 });
+        physics.step();
+        car.afterPhysicsStep();
+      }
+    };
+    // Flat out on the ground, then thrown up high with the key still down.
+    step(1, 120);
+    const p = car.body.translation();
+    car.body.setTranslation({ x: p.x, y: 60, z: p.z }, true);
+    car.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    step(1, 60);
+    const held = attitude(car.currQuat);
+    // Let go, press again: now it tips the nose down.
+    step(0, 2);
+    step(1, 60);
+    const pressed = attitude(car.currQuat);
+    console.log(def.id, 'held at takeoff:', held.pitch.toFixed(0), 'pressed again:', pressed.pitch.toFixed(0));
+    expect(Math.abs(held.pitch)).toBeLessThan(8);
+    expect(pressed.pitch).toBeLessThan(held.pitch - 30);
+  });
+});
+
 describe('garage air drag', () => {
   it('less drag, higher top speed (the gearing follows)', async () => {
     const { applyTune, stockTune, suggestFinalDrive } = await import('../src/vehicle/tuning');

@@ -96,9 +96,9 @@ export class StaticBatch {
     if (collide) this.collideBox(x, y, z, sx / 2, sy / 2, sz / 2, yaw, pitch);
   }
 
-  collideBox(x: number, y: number, z: number, hx: number, hy: number, hz: number, yaw = 0, pitch = 0): void {
+  collideBox(x: number, y: number, z: number, hx: number, hy: number, hz: number, yaw = 0, pitch = 0, roll = 0): void {
     const { RAPIER, world } = this.physics;
-    _q.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ'));
+    _q.setFromEuler(_e.set(pitch, yaw, roll, 'YXZ'));
     world.createCollider(
       RAPIER.ColliderDesc.cuboid(hx, hy, hz)
         .setTranslation(x, y, z)

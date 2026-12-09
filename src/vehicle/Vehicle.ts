@@ -389,12 +389,23 @@ export class Vehicle {
   /**
    * In the air (no wheel on anything), the keys turn the car, as in action games: W tips the nose
    * down, S lifts it, A/D roll it left and right. Each held key asks for a rotation rate; with no key
-   * the car tumbles on as it was thrown.
+   * the car tumbles on as it was thrown. A key already held when the wheels leave the ground does
+   * nothing until it is let go and pressed again (flat out over a jump must not tip the car over).
    */
+  /** Keys held when the wheels left the ground (ignored in the air until let go). */
+  private readonly heldAtTakeoff = { pitch: false, roll: false };
   private airControl(dt: number, input: DriveInput): void {
-    if (this.wheels.some((w) => w.hit)) return;
-    const pitch = input.throttle - input.brake;
-    const roll = input.steer;
+    let pitch = input.throttle - input.brake;
+    let roll = input.steer;
+    if (this.wheels.some((w) => w.hit)) {
+      this.heldAtTakeoff.pitch = Math.abs(pitch) >= 0.05;
+      this.heldAtTakeoff.roll = Math.abs(roll) >= 0.05;
+      return;
+    }
+    if (Math.abs(pitch) < 0.05) this.heldAtTakeoff.pitch = false;
+    if (Math.abs(roll) < 0.05) this.heldAtTakeoff.roll = false;
+    if (this.heldAtTakeoff.pitch) pitch = 0;
+    if (this.heldAtTakeoff.roll) roll = 0;
     if (Math.abs(pitch) < 0.05 && Math.abs(roll) < 0.05) return;
     const r = this.body.rotation();
     _qa.set(r.x, r.y, r.z, r.w);

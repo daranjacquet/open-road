@@ -80,7 +80,8 @@ export const PADS: Pad[] = [
   { name: 'airport', y: 22, falloff: 170, rect: movedRect(-2060, -2050, -150, -1650) },
   { name: 'downtown', y: 5, falloff: 140, rect: movedRect(900, 1150, 1700, 1470) },
   { name: 'port', y: 4, falloff: 45, rect: movedRect(600, 1515, 1110, 1720) },
-  { name: 'marina', y: 2.2, falloff: 50, rect: movedRect(2040, 1600, 2300, 1740) },
+  // On the low shore east of the beach (world coordinates): its quays face the sea, south and east.
+  { name: 'marina', y: 2.2, falloff: 40, rect: [2790, 2390, 2960, 2440] },
   { name: 'stunt park', y: 16, falloff: 90, disc: movedDisc(1640, 160, 170) },
   { name: 'fishing village', y: 0, natural: true, falloff: 90, disc: movedDisc(430, -2430, 120) },
   { name: 'mountain village', y: 0, natural: true, falloff: 60, disc: movedDisc(820, -640, 60) },
@@ -460,6 +461,47 @@ export const ROADS: RoadDef[] = [
   },
   { id: 'stunt', name: 'Stunt park road', width: 8, maxGrade: 0.08, points: [[2200, -560], [2195, -250], [2187, 45]] },
 
+  // ---- the coast's places: port, beach, marina, lighthouse (sites.ts) ---------------------------------
+  {
+    // Off the waterfront, down onto the port's quays.
+    id: 'port-quay',
+    name: 'Port road',
+    width: 10,
+    lines: false,
+    maxGrade: 0.07,
+    smoothing: 16,
+    points: [[1121, 1966], [1126, 2020], [1140, 2080], [1150, 2150]],
+  },
+  {
+    // On from the waterfront's east end along the cliffs to the lighthouse.
+    id: 'lighthouse',
+    name: 'Lighthouse road',
+    width: 6.5,
+    lines: false,
+    maxGrade: 0.09,
+    smoothing: 30,
+    points: [[2620, 2140], [2690, 2150], [2900, 2140], [3100, 2060], [3280, 1965], [3378, 1925]],
+  },
+  {
+    // Off the lighthouse road, down the slope to the marina on the shore.
+    id: 'marina-road',
+    name: 'Marina road',
+    width: 8,
+    maxGrade: 0.1,
+    smoothing: 30,
+    points: [[2690, 2150], [2672, 2250], [2676, 2340], [2712, 2402], [2780, 2420], [2890, 2418]],
+  },
+  {
+    // Off the waterfront, down to the beach's car park.
+    id: 'beach',
+    name: 'Beach road',
+    width: 7,
+    lines: false,
+    maxGrade: 0.1,
+    smoothing: 16,
+    points: [[2458, 2111], [2450, 2170], [2438, 2230], [2428, 2262]],
+  },
+
   // ---- villages: their streets (houses line them, see places.ts) ------------------------------------
   {
     // On from the harbour road across the north coast road (a crossroads), up through the square.
@@ -534,7 +576,7 @@ export const PLACES = {
   stuntPark: { x: 1640 * S, z: 160 * S },
   islet: { x: 2730 * S, z: -530 * S },
   lighthouse: { x: 2560 * S, z: 1440 * S },
-  marina: { x: 2170 * S, z: 1670 * S },
+  marina: { x: 2875, z: 2415 },
   beach: { x: 1720 * S, z: 1720 * S },
   port: { x: 860 * S, z: 1560 * S },
   downtown: { x: 1300 * S, z: 1310 * S },

@@ -49,7 +49,7 @@ records, and a settings panel for traffic density, weather and time of day.
 1. Island terrain, coast, sea, smooth relief, new layout data.
 2. Ring highway, mountain roads (touge, rally, trails), tunnel, suspension bridge.
 3. City (hilly, non-grid) with the twin towers; villages.
-4. Airport, port, beach/marina/lighthouse, dam, quarry/mine, base, farms/wind, stunt park, secrets.
+4. Airport, port, beach/marina/lighthouse, dam, quarry/mine, base, farms/wind, stunt park, secrets (done, see below).
 5. Textures and visual quality (ground, water, vegetation), view distance, performance.
 6. Day/night, weather, traffic, timed events, settings.
 
@@ -107,3 +107,37 @@ road under the ridge.
   - The map draws the downtown floor, every building's footprint and the villages.
 - Still to do: the port's warehouses (one fits on its pad), a park, the metro on the map. `NO_ROADS`
   (the old towers' circles) still shapes the baked touge; drop it with the next touge rework.
+
+## Phase 4: the places (December 2026)
+
+Built in `src/world/sites.ts` (static batches, one mesh per material; colliders merged where a run
+of boxes would do) on the pads of `layout.ts`, with their roads in `layout.ts` (baked).
+
+- Port: concrete quays on the pad's sea sides with bollards, three gantry cranes, a container ship
+  moored along the south quay, a container yard (one collider per row of stacks), two warehouses;
+  the port road down from the waterfront.
+- Beach: parasols, towels, loungers and lifeguard towers along the sand east of the city; a car park
+  terrace at the beach road's end with beach huts below it.
+- Marina: moved onto the low shore east of the beach (its old pad was a pit 15 m below the land,
+  cut off from the sea); quays south and east, five pontoons with gangways, finger piers, sailing
+  and motor boats, the harbour office. The marina road leaves the lighthouse road, which carries
+  the waterfront on along the cliffs to the lighthouse.
+- Lighthouse: banded tower, gallery, lantern and a turning beam, the keeper's house.
+- Dam: a concrete wall along the reservoir's north shore (the valley there only drops about 8 m),
+  a road between parapets on its crest, a spillway, the valve house.
+- Islet base: fenced, a gate where the road comes in (guard hut), corner watchtowers, an airstrip
+  with its markings, two arched hangars open to it (drivable into), control tower, barracks, fuel
+  tanks, a radar dome and a turning antenna, a helipad, the apron.
+- Wind farm: ten turbines on the north-western crests (picked by how far a spot stands above its
+  surroundings, clear of roads, pads and the runway's approaches), rotors turning.
+- Stunt park: the pad paved; a mega ramp (deck 22 m up, an S-curve down, a curved kicker), a jump
+  over two buses, three curved kickers (1, 2 and 3.2 m), a banked half-circle turn, floodlights.
+  Kickers are arcs (the car pitches up as it climbs). In the air a key already held at takeoff no
+  longer turns the car until pressed again: flat out over a jump used to flip it (W tips the nose).
+- Secrets: twelve golden tokens (beach, marina pontoon, lighthouse, below the dam, a hangar, the
+  mega ramp's and the bus jump's flights, quarry, summit trail, tunnel, farm, runway end); drive
+  through one to find it (toast, count kept in localStorage by name).
+- Teleports: Port, Beach, Marina, Lighthouse, Dam, Islet base, Wind farm, Mega ramp (all checked:
+  the car lands still, undamaged).
+- The summit viewpoint on the touge is a terrace at road height on the crest (it lay on a 10 %
+  slope, its parapet in the air); trees inside any building or car park footprint are left out.
