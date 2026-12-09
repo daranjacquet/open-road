@@ -134,6 +134,8 @@ export class RoadLine {
     terrain: (x: number, z: number) => number,
     /** Lowest height the road may take at (x, z) (keeps it on top of flat areas it crosses). */
     private readonly floorAt: (x: number, z: number) => number = () => -Infinity,
+    /** The road a `merge` road runs into: beside it, this one keeps close to its height. */
+    private readonly host?: RoadLine,
     step = 2,
   ) {
     this.step = step;
@@ -215,6 +217,78 @@ export class RoadLine {
     }
   }
 
+  /**
+   * Where a `merge` road runs alongside the road it forks from, the heights each sample may take:
+   * the two stay level while their edges are close and part at no more than an embankment's
+   * slope (left at different heights, the ground between them ended in a wall).
+   */
+  private mergeBand(): { lo: Float64Array; hi: Float64Array } | undefined {
+    const host = this.host;
+    if (!this.def.merge || !host || this.closed) return undefined;
+    const { n, ds } = this;
+    const end = host.nearest(this.x[n - 1]!, this.z[n - 1]!);
+    if (end.dist > 1) return undefined;
+    const lo = new Float64Array(n).fill(-Infinity);
+    const hi = new Float64Array(n).fill(Infinity);
+    // The other road's height beside each sample, and how far from it this one may stand.
+    const base = new Float64Array(n);
+    let first = n;
+    const edges = this.def.width / 2 + host.def.width / 2;
+    for (let i = n - 1; i >= 0; i--) {
+      const q = host.nearest(this.x[i]!, this.z[i]!);
+      // The same stretch of the other road (not a leg of it further down the hill), until they
+      // are far enough apart for any slope.
+      const along = (n - 1 - i) * ds;
+      if (Math.abs(q.i - end.i) * host.ds > along + 40) break;
+      const room = Math.max(0, q.dist - edges - 2 * BERM) * FILL_SLOPE * 0.8;
+      if (room > 30) break;
+      base[i] = host.y[q.i]!;
+      lo[i] = base[i]! - room;
+      hi[i] = base[i]! + room;
+      first = i;
+    }
+    if (first >= n) return undefined;
+    // (Further back the grade still bounds it: measured from where the two stopped running side by side.)
+    base.fill(base[first]!, 0, first);
+    // Reachable within the road's grade (with room to round its vertical curves): it starts to
+    // close in on the other road's height early enough, never in a step.
+    const g = (this.def.maxGrade ?? 0.09) * 0.7 * ds;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 1; i < n; i++) {
+        hi[i] = Math.min(hi[i]!, hi[i - 1]! + g);
+        lo[i] = Math.max(lo[i]!, lo[i - 1]! - g);
+      }
+      for (let i = n - 2; i >= 0; i--) {
+        hi[i] = Math.min(hi[i]!, hi[i + 1]! + g);
+        lo[i] = Math.max(lo[i]!, lo[i + 1]! - g);
+      }
+    }
+    // The room either side rounded where it starts to open (the clamp must not put a kink back
+    // into the profile); the other road's own height is kept, exact where the two overlap.
+    const k = Math.round(30 / ds);
+    for (const [v, sign] of [
+      [hi, 1],
+      [lo, -1],
+    ] as const) {
+      const room = new Float64Array(n);
+      for (let i = 0; i < n; i++) room[i] = Math.max(0, (v[i]! - base[i]!) * sign);
+      for (let pass = 0; pass < 3; pass++) {
+        const src = Float64Array.from(room);
+        for (let i = 0; i < n; i++) {
+          let sum = 0;
+          let cnt = 0;
+          for (let j = Math.max(0, i - k); j <= Math.min(n - 1, i + k); j++) {
+            sum += src[j]!;
+            cnt++;
+          }
+          room[i] = sum / cnt;
+        }
+      }
+      for (let i = 0; i < n; i++) v[i] = base[i]! + sign * room[i]! * smoothstep(0, 30, (n - 1 - i) * ds);
+    }
+    return { lo, hi };
+  }
+
   /** Height profile: terrain averaged over about 100 m, grade-limited, ends pinned. */
   private profile(): void {
     const { n, ground, y, def, ds } = this;
@@ -271,7 +345,13 @@ export class RoadLine {
       floors[i] = Math.max(this.floorAt(this.x[i]!, this.z[i]!), this.floorAt(this.x[i]! + lx, this.z[i]! + lz), this.floorAt(this.x[i]! - lx, this.z[i]! - lz));
     }
     const dry = def.dryAbove;
+    const band = this.mergeBand();
+    const keepBeside = (): void => {
+      if (!band) return;
+      for (let i = 0; i < n; i++) y[i] = Math.min(Math.max(y[i]!, band.lo[i]!), band.hi[i]!);
+    };
     const limit = (): void => {
+      keepBeside();
       // A floor near the lake, pinned ends, then forward and backward passes: each sample stays
       // within the grade of its neighbour (twice round a loop, so the seam settles too).
       for (let i = 0; i < n; i++) {
@@ -328,6 +408,7 @@ export class RoadLine {
     gLimit = full;
     limit();
     box(4);
+    keepBeside();
     for (let i = 0; i < n; i++) if (y[i]! < floors[i]!) y[i] = floors[i]!;
     for (let i = 0; i < n; i++) this.bridge[i] = !def.noBridges && y[i]! - ground[i]! > BRIDGE_FILL ? 1 : 0;
     if (straight) {
@@ -566,6 +647,7 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
       const ix1 = Math.min(verts - 1, Math.ceil((rx + reach + hm.half) / hm.cell));
       const iz0 = Math.max(0, Math.floor((rz - reach + hm.half) / hm.cell));
       const iz1 = Math.min(verts - 1, Math.ceil((rz + reach + hm.half) / hm.cell));
+      const dirtTrack = surfaceOf(road, i) === 'gravel';
       const first = !road.closed && i === 0;
       const lastS = !road.closed && i + every >= road.n;
       // Under a bridge the ground keeps a clearance below the deck (less near the abutments).
@@ -605,10 +687,20 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
           // Beyond its slab, along the road, the bed goes on at the road's grade (flat would leave
           // the ground ahead of a sample on a steep road below the asphalt).
           const over = end ? 0 : alongSigned - Math.max(-run, Math.min(run, alongSigned));
-          const sy = surface(ja, off) * (1 - t) + surface(jb, off) * t + road.slope(i) * over;
+          let sy = surface(ja, off) * (1 - t) + surface(jb, off) * t + road.slope(i) * over;
+          if (end) {
+            // Past the end, on at the drawn surface's own grade there: flat, it dug into the road
+            // it runs onto wherever that one climbs (a fork along a hillside).
+            const e = first && alongSigned < 0 ? 0 : road.n - 1;
+            const p = road.wrap(e === 0 ? 2 : e - 2);
+            const grade = ((surface(e, off) - surface(p, off)) / (2 * ds)) * (e === 0 ? -1 : 1);
+            sy = surface(e, off) + grade * (alongSigned - (e - i) * ds);
+          }
           // Where a junction bends the surface, the ground's 4 m triangles follow it less closely.
-          const bent = Math.abs(surface(i, off) - road.y[i]!) > 0.01 ? 0.12 : 0;
-          const ry = sy - ROAD_SINK - bent;
+          const bent = Math.abs(surface(i, off) - road.y[i]!) > 0.05 ? 0.12 : 0;
+          // Beside a dirt track the ground banks up over its loose edges (worn into the ground).
+          const bank = dirtTrack ? (ROAD_SINK + 0.05) * smoothstep(hw + 0.7, hw + 1.7, lat) : 0;
+          const ry = sy - ROAD_SINK - bent + bank;
           const d = Math.max(0, dist - BERM);
           const f = 1 - smoothstep(0.7, 1, (dist + hw) / reach);
           if (isBridge) {

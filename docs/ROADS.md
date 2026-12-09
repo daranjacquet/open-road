@@ -67,6 +67,23 @@ Engine notes learnt on the way:
   massif; a planned route is pushed round them locally (`keepOut`). A check in the game: a ball
   at car height along every road meets no fixed collider but the highway's central barrier.
 
+## Third review (fork at the tunnel exit, city west gate, dirt tracks)
+
+- A `merge` road keeps beside the road it forks from: its profile stays at that road's height
+  while their edges are close, then parts at no more than an embankment's slope (a band rounded
+  and reachable within its grade); left level, the ground between them ended in a wall. Its
+  ribbon stops at the other road's asphalt edge (no lines or verge painted on it). The tunnel
+  exit's bend was opened so the two close in steadily.
+- Carving: the extra sink under a bent junction surface only where it really bends (5 cm, not
+  the 1.5 cm offset that keeps a joining road under the other); past a road's end the slab goes
+  on at the drawn surface's grade (flat, it dug into the road a fork runs onto).
+- West gate: a second, smaller roundabout where the south coast road, the west avenue and the
+  waterfront meet (three road ends in one point made a sharp corner and a spill of asphalt); a
+  small ring has flowers and trees but no obelisk. Corner fillets end on the ring's real edge
+  (a ring curves away from its tangent: they stood out as fins).
+- Dirt tracks: their loose edges go under the ground, which banks up a few centimetres beside
+  them, and the ground round them is dusty; no ribbon lying on the grass.
+
 ## Temporary during the review
 
 - The old grid city (left from the pre-island map) is still built, buried in the mountains east of

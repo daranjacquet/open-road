@@ -182,13 +182,24 @@ export const ROADS: RoadDef[] = [
 
   // ---- the city on the bay: a waterfront, a central square, avenues out from it, an old town ----
   {
+    // The city's west gate: a small roundabout where the south coast road, the west avenue and the
+    // waterfront meet (three road ends in one point made a sharp corner and a spill of asphalt).
+    id: 'west-gate',
+    name: 'West gate',
+    width: 10,
+    maxGrade: 0.04,
+    closed: true,
+    island: true,
+    points: [[925, 2045], [946, 2036], [955, 2015], [946, 1994], [925, 1985], [904, 1994], [895, 2015], [904, 2036]],
+  },
+  {
     // Along the bay from the port to the marina, curving with the shore.
     id: 'waterfront',
     name: 'Waterfront boulevard',
     width: 13,
     maxGrade: 0.05,
     smoothing: 40,
-    points: [[930, 2010], [1150, 1960], [1350, 1930], [1550, 1940], [1750, 1960], [1950, 1990], [2150, 2020], [2330, 2080], [2500, 2120], [2620, 2140]],
+    points: [[954, 2008], [1150, 1960], [1350, 1930], [1550, 1940], [1750, 1960], [1950, 1990], [2150, 2020], [2330, 2080], [2500, 2120], [2620, 2140]],
   },
   {
     // The central square: a roundabout the avenues leave from, around a kerbed island with a
@@ -229,7 +240,7 @@ export const ROADS: RoadDef[] = [
     name: 'West avenue',
     width: 11,
     maxGrade: 0.06,
-    points: [[1695, 1550], [1500, 1520], [1300, 1560], [1120, 1680], [1020, 1850], [930, 2010]],
+    points: [[1695, 1550], [1500, 1520], [1300, 1560], [1120, 1680], [1020, 1850], [940, 1989]],
   },
   // The old town: short, winding streets between the west avenue and the waterfront.
   { id: 'old-town-1', name: 'Old town street', width: 7, maxGrade: 0.08, points: [[1300, 1560], [1320, 1660], [1280, 1760], [1350, 1930]] },
@@ -303,7 +314,7 @@ export const ROADS: RoadDef[] = [
     // Out of the north portal, along the hillside (level with it) into the touge as it comes down.
     merge: true,
     drawn: 3,
-    points: [[1009, 145], [-250, -200], [-480, -1150], [-486, -1176], [-565, -1162], [-657, -1150]],
+    points: [[1009, 145], [-250, -200], [-480, -1150], [-502, -1164], [-575, -1161], [-657, -1150]],
   },
   {
     // Rally stage in the southern foothills: asphalt and gravel in turn, down to the highway.
@@ -376,7 +387,7 @@ export const ROADS: RoadDef[] = [
     plan: { grade: 0.06, hairpin: 26 },
     points: [
       [-3200, -300], [-3150, 200], [-2700, 400], [-2570, 700], [-2700, 1150], [-3100, 1550], [-3000, 2150], [-2500, 2750],
-      [-1800, 3050], [-1000, 3150], [-200, 3050], [450, 2750], [850, 2350], [930, 2010],
+      [-1800, 3050], [-1000, 3150], [-200, 3050], [450, 2750], [850, 2350], [918, 2044],
     ],
   },
   {

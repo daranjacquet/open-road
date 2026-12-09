@@ -32,7 +32,7 @@ export function buildWorldData(): WorldData {
   };
   const world = generateWorld(times);
   lap('terrain');
-  const cover = paintGround(world.hm, world.roadEdge);
+  const cover = paintGround(world.hm, world.roadEdge, world.roads);
   lap('cover');
   const trees = scatterTrees(world.hm, cover, world.roadEdge);
   lap('trees');

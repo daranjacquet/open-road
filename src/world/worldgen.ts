@@ -435,7 +435,9 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
       const shore = reservoirDistance(x, z) < 25 ? RESERVOIR.y + 1.8 : -Infinity;
       return Math.max(padFloor(x, z), over, shore);
     };
-    roads.push(new RoadLine(pinned, natural, floorAt));
+    // A road forking off at a slant keeps beside the one it runs into (the last end's road).
+    const host = def.merge ? roads.find((r) => r.nearest(...points[points.length - 1]!).dist < 1) : undefined;
+    roads.push(new RoadLine(pinned, natural, floorAt, host));
   }
   lap('roads');
   const roadEdge = carveRoads(hm, roads, inStartPad);

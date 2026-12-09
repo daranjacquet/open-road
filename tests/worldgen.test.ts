@@ -6,7 +6,7 @@ import { GameCar } from '../src/game/GameCar';
 import { loadModels } from './helpers/models';
 import { Vehicle } from '../src/vehicle/Vehicle';
 import { DRIFT, LIMIT, NO_ROADS, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from '../src/world/layout';
-import { roadSurfaces, TUNNEL_COVER } from '../src/world/roadline';
+import { roadSurfaces, surfaceOf, TUNNEL_COVER } from '../src/world/roadline';
 import { createTerrainCollider } from '../src/world/terrain';
 import { TrackLine } from '../src/world/track';
 import { suspensionOf } from '../src/world/suspension';
@@ -86,7 +86,10 @@ describe('world generation', () => {
         if (r.tunnel && i >= r.tunnel[0] && i <= r.tunnel[1]) continue;
         for (const f of [-1, -0.5, 0, 0.5, 1]) {
           const off = f * hw;
-          const d = hm.heightAt(r.x[i]! + r.leftX(i) * off, r.z[i]! + r.leftZ(i) * off) - surfaces[ri]!(i, off);
+          // A dirt track's edges may wear into the ground by a few centimetres (it banks up
+          // beside it); its middle stays clear.
+          const slack = surfaceOf(r, i) === 'gravel' && Math.abs(f) === 1 ? 0.04 : 0;
+          const d = hm.heightAt(r.x[i]! + r.leftX(i) * off, r.z[i]! + r.leftZ(i) * off) - surfaces[ri]!(i, off) - slack;
           if (d > worst) {
             worst = d;
             where = `${r.def.id} sample ${i}/${r.n} offset ${off}`;
@@ -139,7 +142,12 @@ describe('driving the new roads', () => {
     const k = 20;
     for (let i = 5; i + k + 10 < pass.n; i++) {
       if (pass.bridge[i] || pass.bridge[i + k]) continue;
-      const turn = Math.abs(Math.atan2(pass.tx[i - 5]! * pass.tz[i + k + 10]! - pass.tz[i - 5]! * pass.tx[i + k + 10]!, pass.tx[i - 5]! * pass.tx[i + k + 10]! + pass.tz[i - 5]! * pass.tz[i + k + 10]!));
+      const turn = Math.abs(
+        Math.atan2(
+          pass.tx[i - 5]! * pass.tz[i + k + 10]! - pass.tz[i - 5]! * pass.tx[i + k + 10]!,
+          pass.tx[i - 5]! * pass.tx[i + k + 10]! + pass.tz[i - 5]! * pass.tz[i + k + 10]!,
+        ),
+      );
       if (turn > 0.15) continue;
       const g = (pass.y[i + k]! - pass.y[i]!) / (k * pass.ds);
       if (g > best) {
@@ -161,7 +169,10 @@ describe('driving the new roads', () => {
       car.afterPhysicsStep();
     }
     const p = car.body.translation();
-    if (process.env.DBG) process.stdout.write(`climb at ${at}/${pass.n} grade ${best.toFixed(3)} rose ${(p.y - pass.y[start]!).toFixed(2)} speed ${car.speedKmh.toFixed(0)} off ${pass.nearest(p.x, p.z).dist.toFixed(1)} y-road ${(p.y - pass.y[pass.nearest(p.x, p.z).i]!).toFixed(2)}\n`);
+    if (process.env.DBG)
+      process.stdout.write(
+        `climb at ${at}/${pass.n} grade ${best.toFixed(3)} rose ${(p.y - pass.y[start]!).toFixed(2)} speed ${car.speedKmh.toFixed(0)} off ${pass.nearest(p.x, p.z).dist.toFixed(1)} y-road ${(p.y - pass.y[pass.nearest(p.x, p.z).i]!).toFixed(2)}\n`,
+      );
     expect(best).toBeGreaterThan(0.07);
     expect(p.y - pass.y[start]!).toBeGreaterThan(1.5);
     // 11 % at 70 % throttle: a family car pulls away up it.
@@ -198,7 +209,12 @@ describe('road quality', () => {
       // The last metres into a junction turn onto the other road: not a corner of this one.
       const end = r.closed ? 0 : Math.round(60 / r.ds);
       for (let i = k + end; i + k + end < r.n; i++) {
-        const ax = r.x[i - k]!, az = r.z[i - k]!, bx = r.x[i]!, bz = r.z[i]!, cx = r.x[i + k]!, cz = r.z[i + k]!;
+        const ax = r.x[i - k]!,
+          az = r.z[i - k]!,
+          bx = r.x[i]!,
+          bz = r.z[i]!,
+          cx = r.x[i + k]!,
+          cz = r.z[i + k]!;
         const cross = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
         const R = (Math.hypot(bx - ax, bz - az) * Math.hypot(cx - bx, cz - bz) * Math.hypot(cx - ax, cz - az)) / (2 * Math.abs(cross) || 1e-9);
         tightest = Math.min(tightest, R);
@@ -253,25 +269,50 @@ describe('ground kept clear', () => {
   });
 });
 
-describe('the roundabout', () => {
-  it('has a raised island inside the ring, level in the middle', () => {
-    const ring = world.roads.find((r) => r.def.island)!;
-    let cx = 0;
-    let cz = 0;
-    for (let i = 0; i < ring.n; i++) {
-      cx += ring.x[i]! / ring.n;
-      cz += ring.z[i]! / ring.n;
+describe('the roundabouts', () => {
+  it('have a raised island inside the ring, level in the middle', () => {
+    const rings = world.roads.filter((r) => r.def.island);
+    expect(rings.length).toBeGreaterThan(1);
+    for (const ring of rings) {
+      let cx = 0;
+      let cz = 0;
+      for (let i = 0; i < ring.n; i++) {
+        cx += ring.x[i]! / ring.n;
+        cz += ring.z[i]! / ring.n;
+      }
+      // Past the apron, the grass stands above the ring, kerb high or more.
+      for (let i = 0; i < ring.n; i += 8) {
+        const dx = cx - ring.x[i]!;
+        const dz = cz - ring.z[i]!;
+        const l = Math.hypot(dx, dz);
+        const o = ring.def.width / 2 + 6;
+        expect(world.hm.heightAt(ring.x[i]! + (dx / l) * o, ring.z[i]! + (dz / l) * o)).toBeGreaterThan(ring.y[i]! + 0.05);
+      }
+      const mid = world.hm.heightAt(cx, cz);
+      for (const [x, z] of [
+        [8, 0],
+        [0, 8],
+        [-8, 0],
+        [0, -8],
+      ] as const)
+        expect(Math.abs(world.hm.heightAt(cx + x, cz + z) - mid)).toBeLessThan(0.05);
     }
-    // Past the apron, the grass stands above the ring, kerb high or more.
-    for (let i = 0; i < ring.n; i += 8) {
-      const dx = cx - ring.x[i]!;
-      const dz = cz - ring.z[i]!;
-      const l = Math.hypot(dx, dz);
-      const o = ring.def.width / 2 + 6;
-      expect(world.hm.heightAt(ring.x[i]! + (dx / l) * o, ring.z[i]! + (dz / l) * o)).toBeGreaterThan(ring.y[i]! + 0.05);
+  });
+
+  it('bring every road in square to the ring, never three road ends in one point', () => {
+    for (const ring of world.roads.filter((r) => r.def.island)) {
+      for (const road of world.roads) {
+        if (road === ring || road.closed) continue;
+        for (const end of [0, road.n - 1]) {
+          const q = ring.nearest(road.x[end]!, road.z[end]!);
+          if (q.dist > 1) continue;
+          // The road's heading 20 m out, against the ring's radius there.
+          const k = end === 0 ? Math.round(20 / road.ds) : road.n - 1 - Math.round(20 / road.ds);
+          const cosA = Math.abs(road.tx[k]! * ring.leftX(q.i) + road.tz[k]! * ring.leftZ(q.i));
+          expect(cosA, `${road.def.id} into ${ring.def.id}`).toBeGreaterThan(0.8);
+        }
+      }
     }
-    const mid = world.hm.heightAt(cx, cz);
-    for (const [x, z] of [[8, 0], [0, 8], [-8, 0], [0, -8]] as const) expect(Math.abs(world.hm.heightAt(cx + x, cz + z) - mid)).toBeLessThan(0.05);
   });
 });
 
@@ -367,7 +408,21 @@ describe('the tunnel', () => {
       [t.a + metres(120), -1, t.a - metres(25)],
     ] as const) {
       const run = await drive(from, dir, 9);
-      console.log('tunnel run from', from, dir > 0 ? 'on' : 'back', '->', run.at, 'off', run.off.toFixed(1), 'lift', run.lift.toFixed(2), run.speed.toFixed(0), 'km/h, crush', run.crushKJ.toFixed(1), 'kJ');
+      console.log(
+        'tunnel run from',
+        from,
+        dir > 0 ? 'on' : 'back',
+        '->',
+        run.at,
+        'off',
+        run.off.toFixed(1),
+        'lift',
+        run.lift.toFixed(2),
+        run.speed.toFixed(0),
+        'km/h, crush',
+        run.crushKJ.toFixed(1),
+        'kJ',
+      );
       expect((run.at - past) * dir).toBeGreaterThan(0);
       expect(run.off).toBeLessThan(r.def.width / 2);
       expect(Math.abs(run.lift)).toBeLessThan(1.5);

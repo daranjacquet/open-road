@@ -330,9 +330,42 @@ const _l = new THREE.Vector3();
 const _t = new THREE.Vector3();
 const _n = new THREE.Vector3();
 
+/** Per sample, how far left (and right, negative) a road's cross-section may reach. */
+interface Clip {
+  left: Float32Array;
+  right: Float32Array;
+}
+
+/**
+ * A road forking off another at a slant (`merge`) runs along beside it: where the two overlap,
+ * its ribbon stops at the other road's asphalt edge (its lines, verge and skirt would show on
+ * that asphalt), and closes to nothing where it lies wholly on it.
+ */
+function mergeClip(road: RoadLine, before: RoadLine[]): Clip | undefined {
+  if (!road.def.merge || road.closed) return undefined;
+  const last = road.n - 1;
+  const host = before.find((o) => o.nearest(road.x[last]!, road.z[last]!).dist < 1);
+  if (!host) return undefined;
+  const end = host.nearest(road.x[last]!, road.z[last]!).i;
+  const left = new Float32Array(road.n).fill(Infinity);
+  const right = new Float32Array(road.n).fill(-Infinity);
+  const hostHw = host.def.width / 2;
+  const reach = hostHw + road.def.width / 2 + SHOULDER + 1;
+  for (let i = last; i >= 0; i--) {
+    const q = host.nearest(road.x[i]!, road.z[i]!);
+    // The same stretch of the other road, while the two are still close.
+    if (Math.abs(q.i - end) * host.ds > (last - i) * road.ds + 40 || q.dist > reach + 30) break;
+    if (q.dist > reach) continue;
+    const side = (host.x[q.i]! - road.x[i]!) * road.leftX(i) + (host.z[q.i]! - road.z[i]!) * road.leftZ(i);
+    if (side > 0) left[i] = side - hostHw;
+    else right[i] = side + hostHw;
+  }
+  return { left, right };
+}
+
 /** Visible ribbon of samples [a, b] (b may run past the last sample of a loop): verges, asphalt,
  * and skirts down to the ground. */
-function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY, folded?: Uint8Array): THREE.BufferGeometry {
+function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY, folded?: Uint8Array, clip?: Clip, dirt = false): THREE.BufferGeometry {
   const hw = road.def.width / 2;
   const total = road.def.width + 2 * SHOULDER;
   const pos: number[] = [];
@@ -341,12 +374,15 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
   const rd: number[] = [];
   const idx: number[] = [];
   const ds = road.ds;
+  // A dirt track's loose edges go down under the ground, which banks up a little beside it
+  // (carveRoads): worn into the ground, not lying on it.
+  const edgeDy = dirt ? -ROAD_SINK - 0.1 : -ROAD_SINK + 0.02;
   // Cross-section, left to right: outer verge (sunk), asphalt edge, asphalt edge, outer verge.
   const cols = [
-    { off: hw + SHOULDER, dy: -ROAD_SINK + 0.02, u: 0 },
+    { off: hw + SHOULDER, dy: edgeDy, u: 0 },
     { off: hw, dy: 0, u: SHOULDER / total },
     { off: -hw, dy: 0, u: 1 - SHOULDER / total },
-    { off: -hw - SHOULDER, dy: -ROAD_SINK + 0.02, u: 1 },
+    { off: -hw - SHOULDER, dy: edgeDy, u: 1 },
   ];
   const per = cols.length + 4; // + skirt top and bottom on each side
   for (let s = a; s <= b; s++) {
@@ -359,12 +395,18 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
     const v = (s * ds) / PERIOD;
     // On the road it runs into, no verge and no skirt: they would show on that road's asphalt.
     const fold = !!folded?.[i];
+    // Beside the road it forks from, the cross-section stops at that road's asphalt edge.
+    const cut = (off: number): number => (clip ? Math.max(Math.min(off, clip.left[i]!), clip.right[i]!) : off);
     for (const c of cols) {
-      const off = fold ? Math.sign(c.off) * hw : c.off;
-      pos.push(road.x[i]! + lx * off, surfaceY(i, Math.sign(c.off) * Math.min(Math.abs(c.off), hw)) + (fold ? -0.005 : c.dy), road.z[i]! + lz * off);
+      const want = fold ? Math.sign(c.off) * hw : c.off;
+      const off = cut(want);
+      const dy = fold ? -0.005 : off !== want ? 0 : c.dy;
+      pos.push(road.x[i]! + lx * off, surfaceY(i, Math.max(-hw, Math.min(hw, off))) + dy, road.z[i]! + lz * off);
       nor.push(_n.x, _n.y, _n.z);
-      uv.push(c.u, v);
-      rd.push(c.off, hw);
+      // Mapped by where the point really lies across the road: cut short, it loses its edge line
+      // rather than squeezing the lines together.
+      uv.push(off === want ? c.u : (hw + SHOULDER - off) / total, v);
+      rd.push(off === want ? c.off : off, hw);
     }
     // Skirts hang 1.6 m below the outer verges, into the ground: no gap at the edge, nothing to
     // see through under the road from a ditch or the foot of an embankment.
@@ -372,11 +414,13 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
       [cols[0]!, 1],
       [cols[3]!, -1],
     ] as const) {
-      const off = fold ? Math.sign(c.off) * hw : c.off;
+      const want = fold ? Math.sign(c.off) * hw : c.off;
+      const off = cut(want);
+      const flat = fold || off !== want;
       const sx = road.x[i]! + lx * off;
       const sz = road.z[i]! + lz * off;
-      const y = surfaceY(i, Math.sign(c.off) * hw) + (fold ? -0.005 : c.dy);
-      pos.push(sx, y, sz, sx, fold ? y : y - 1.6, sz);
+      const y = surfaceY(i, Math.max(-hw, Math.min(hw, off))) + (fold ? -0.005 : off !== want ? 0 : c.dy);
+      pos.push(sx, y, sz, sx, flat ? y : y - 1.6, sz);
       nor.push(lx * side, 0, lz * side, lx * side, 0, lz * side);
       uv.push(c.u, v, c.u, v);
       rd.push(c.off, hw, c.off, hw);
@@ -492,6 +536,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
         }
       }
     }
+    const clip = mergeClip(road, before);
     const highway = (road.def.lanes ?? 1) >= 2;
     // A loop's last piece runs back to its first sample. Pieces also break where the surface
     // changes (mixed asphalt and gravel roads).
@@ -508,7 +553,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       }
       const gravel = kind === 'gravel';
       const paved = highway ? mats.highway : road.def.lines === false ? mats.plain : mats.asphalt;
-      const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY, folded), gravel ? mats.gravel : paved);
+      const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY, folded, clip, gravel), gravel ? mats.gravel : paved);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
@@ -703,8 +748,11 @@ function junctionFillets(roads: RoadLine[], surfaces: SurfaceY[], physics: Physi
         if (u > 4 * R) continue;
         const ax = cx - dx * R;
         const az = cz - dz * R;
-        const bx = cx + tx * away * R;
-        const bz = cz + tz * away * R;
+        // The far end on the main road's real edge (a ring's curves away from its tangent: the
+        // fillet stood out into the grass as a fin).
+        const kb = main.nearest(cx + tx * away * R, cz + tz * away * R).i;
+        const bx = main.x[kb]! + main.leftX(kb) * (main.def.width / 2) * sideM;
+        const bz = main.z[kb]! + main.leftZ(kb) * (main.def.width / 2) * sideM;
         // Height: the spur's surface along its edge, the main road's along its own, blended
         // in between by distance to each edge.
         const spurY = surfaces[r]!;
@@ -835,43 +883,54 @@ function roundabout(ring: RoadLine, r: number, roads: RoadLine[], surfaces: Surf
   mesh(kerbPos, kerb, true);
   mesh(apronPos, setts, true);
 
-  // The monument: a stepped plinth and an obelisk, in a round flower bed.
+  let rad = Infinity;
+  for (let i = 0; i < ring.n; i++) rad = Math.min(rad, Math.hypot(ring.x[i]! - cx, ring.z[i]! - cz));
+  // The monument (a large roundabout's): a stepped plinth and an obelisk, in a round flower bed.
+  const monument = rad > 40;
   const gy = hm.heightAt(cx, cz);
   const bed = new THREE.Mesh(new THREE.CylinderGeometry(9, 9.4, 0.5, 40), new THREE.MeshStandardMaterial({ color: 0x7d3a4e, roughness: 1 }));
   bed.position.set(cx, gy - 0.1, cz);
   const lawn = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 0.56, 32), new THREE.MeshStandardMaterial({ color: 0x5f8f45, roughness: 1 }));
   lawn.position.set(cx, gy - 0.1, cz);
-  const steps = [
-    [7, 0.5],
-    [5.4, 0.5],
-    [3.6, 2.2],
-  ] as const;
-  let top = gy;
-  for (const [w, h] of steps) {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), stone);
-    b.position.set(cx, top + h / 2, cz);
-    top += h;
-    out.add(b);
-  }
-  const ob = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.25, 11, 4, 1), stone);
-  ob.rotation.y = Math.PI / 4;
-  ob.position.set(cx, top + 5.5, cz);
-  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.78, 1.2, 4), stone);
-  tip.rotation.y = Math.PI / 4;
-  tip.position.set(cx, top + 11.6, cz);
-  for (const m of [bed, lawn, ob, tip, ...out.children.slice(-3)]) {
-    m.castShadow = true;
+  for (const m of [bed, lawn]) {
     m.receiveShadow = true;
     m.updateMatrix();
     m.matrixAutoUpdate = false;
   }
-  out.add(bed, lawn, ob, tip);
-  world.createCollider(RAPIER.ColliderDesc.cuboid(3.5, (top - gy) / 2 + 0.3, 3.5).setTranslation(cx, (top + gy) / 2 - 0.3, cz).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
-  world.createCollider(RAPIER.ColliderDesc.cylinder(5.5, 1).setTranslation(cx, top + 5.5, cz).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+  out.add(bed, lawn);
+  if (monument) {
+    const steps = [
+      [7, 0.5],
+      [5.4, 0.5],
+      [3.6, 2.2],
+    ] as const;
+    let top = gy;
+    const parts: THREE.Mesh[] = [];
+    for (const [w, h] of steps) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), stone);
+      b.position.set(cx, top + h / 2, cz);
+      top += h;
+      parts.push(b);
+    }
+    const ob = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.25, 11, 4, 1), stone);
+    ob.rotation.y = Math.PI / 4;
+    ob.position.set(cx, top + 5.5, cz);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.78, 1.2, 4), stone);
+    tip.rotation.y = Math.PI / 4;
+    tip.position.set(cx, top + 11.6, cz);
+    parts.push(ob, tip);
+    for (const m of parts) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.updateMatrix();
+      m.matrixAutoUpdate = false;
+      out.add(m);
+    }
+    world.createCollider(RAPIER.ColliderDesc.cuboid(3.5, (top - gy) / 2 + 0.3, 3.5).setTranslation(cx, (top + gy) / 2 - 0.3, cz).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+    world.createCollider(RAPIER.ColliderDesc.cylinder(5.5, 1).setTranslation(cx, top + 5.5, cz).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+  }
 
   // A ring of round trees, halfway out.
-  let rad = Infinity;
-  for (let i = 0; i < ring.n; i++) rad = Math.min(rad, Math.hypot(ring.x[i]! - cx, ring.z[i]! - cz));
   const treeR = (rad - o2 + 9) / 2;
   const nTrees = Math.max(6, Math.round((2 * Math.PI * treeR) / 14));
   const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.26, 2.6, 6), new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 1 }), nTrees);

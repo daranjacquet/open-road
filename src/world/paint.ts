@@ -4,6 +4,7 @@
  * and the tyre grip read the same numbers.
  */
 import type { Heightmap } from './heightmap';
+import type { RoadLine } from './roadline';
 import { DRIFT, PADS, padDistance, PLACES, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from './layout';
 import { fbm, sampledField, smoothstep } from './noise';
 import { TrackLine } from './track';
@@ -48,7 +49,7 @@ function hash2(a: number, b: number): number {
 }
 
 /** Paint the ground cover over the finished terrain. */
-export function paintGround(hm: Heightmap, roadEdge: Float32Array): GroundCover {
+export function paintGround(hm: Heightmap, roadEdge: Float32Array, roads: readonly RoadLine[] = []): GroundCover {
   const v = hm.verts;
   const splat = new Uint8Array(v * v * 4);
   const bare = new Uint8Array(v * v);
@@ -127,6 +128,35 @@ export function paintGround(hm: Heightmap, roadEdge: Float32Array): GroundCover 
         const ny = (2 * hm.cell) / Math.sqrt(gx * gx + gz * gz + 4 * hm.cell * hm.cell);
         const d = forestDensity(x, z, h, ny, forestNoise(x, z)) * smoothstep(3, 9, edge);
         splat[o + 3] = Math.round(255 * Math.min(1, d * 1.3));
+      }
+    }
+  }
+  // Beside a dirt road the ground is dusty too, fading into the grass: the track wears into the
+  // ground rather than lying on it.
+  for (const road of roads) {
+    const hw = road.def.width / 2;
+    const reach = hw + 4;
+    for (let i = 0; i < road.n; i += 2) {
+      const f = i / Math.max(1, road.n - 1);
+      let surf = road.def.surface ?? 'asphalt';
+      for (const [from, kind] of road.def.sections ?? []) if (f >= from) surf = kind;
+      if (surf !== 'gravel') continue;
+      const x = road.x[i]!;
+      const z = road.z[i]!;
+      const ix0 = Math.max(0, Math.floor((x - reach + hm.half) / hm.cell));
+      const ix1 = Math.min(hm.n, Math.ceil((x + reach + hm.half) / hm.cell));
+      const iz0 = Math.max(0, Math.floor((z - reach + hm.half) / hm.cell));
+      const iz1 = Math.min(hm.n, Math.ceil((z + reach + hm.half) / hm.cell));
+      for (let ix = ix0; ix <= ix1; ix++) {
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const lat = Math.abs((hm.coord(ix) - x) * road.leftX(i) + (hm.coord(iz) - z) * road.leftZ(i));
+          const along = Math.abs((hm.coord(ix) - x) * road.tx[i]! + (hm.coord(iz) - z) * road.tz[i]!);
+          if (along > 2.5 || lat > reach) continue;
+          const k = hm.index(ix, iz);
+          const d = Math.round(230 * (1 - smoothstep(hw - 0.5, reach, lat)));
+          if (d > splat[k * 4]!) splat[k * 4] = d;
+          bare[k] = 1;
+        }
       }
     }
   }
