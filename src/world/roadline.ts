@@ -20,6 +20,8 @@ export interface RoadDef {
   linear?: boolean;
   /** A loop: the last point joins the first, smoothly. */
   closed?: boolean;
+  /** A roundabout (a loop): a raised central island, kerbed, inside it. */
+  island?: boolean;
   /** Within `r` m of (x, z) the road stays at least at height `y` (keeps the lake road dry). */
   dryAbove?: { x: number; z: number; r: number; y: number };
   /** Centre dashes and edge lines (default: yes; gravel tracks never have them). */
@@ -489,6 +491,13 @@ const NEAR_CELL = 32;
 
 /** Depth of the terrain under the asphalt (keeps the terrain out of the road at every LOD). */
 export const ROAD_SINK = 0.08;
+
+/**
+ * A roundabout's island, measured out from the ring's asphalt edge: the kerb (at the verge's
+ * outer edge, 0.15 m high), then a paved apron trucks may ride over, then the grass, which rises
+ * to a low mound.
+ */
+export const ISLAND = { verge: 1.3, kerb: 0.15, apron: 2.8, mound: 1.4 } as const;
 
 /** Slopes of the earthworks beside a road (rise over run): cuttings and embankments. */
 const CUT_SLOPE = 1.0;

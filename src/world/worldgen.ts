@@ -6,7 +6,7 @@ import { Heightmap } from './heightmap';
 import { erode, naturalHeight, ShoreField } from './island';
 import { CELL, CELLS, DRIFT, PADS, padDistance, padInset, RACE, RESERVOIR, reservoirDistance, ROADS, WATER_LEVEL, WORLD_SIZE, type Pad } from './layout';
 import { smoothstep } from './noise';
-import { carveRoads, RoadLine, type RoadDef } from './roadline';
+import { carveRoads, ISLAND, RoadLine, type RoadDef } from './roadline';
 import { BAKED_ROUTES } from './routes.baked';
 import { planRoute } from './routeplan';
 import { TrackLine, type TrackDef } from './track';
@@ -439,6 +439,53 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
   }
   lap('roads');
   const roadEdge = carveRoads(hm, roads, inStartPad);
+  raiseIslands(hm, roads);
   lap('carve');
   return { hm, roads, roadEdge };
+}
+
+/**
+ * A roundabout's island: the ground inside the ring stands a kerb's height above it past the
+ * paved apron (which hides the step), and rises to a low mound towards the middle.
+ */
+function raiseIslands(hm: Heightmap, roads: RoadLine[]): void {
+  for (const ring of roads) {
+    if (!ring.def.island) continue;
+    let cx = 0;
+    let cz = 0;
+    for (let i = 0; i < ring.n; i++) {
+      cx += ring.x[i]!;
+      cz += ring.z[i]!;
+    }
+    cx /= ring.n;
+    cz /= ring.n;
+    let rad = Infinity;
+    for (let i = 0; i < ring.n; i++) rad = Math.min(rad, Math.hypot(ring.x[i]! - cx, ring.z[i]! - cz));
+    const rim = ring.def.width / 2 + ISLAND.verge + ISLAND.apron;
+    const grid = (v: number): number => Math.floor((v + hm.size / 2) / hm.cell);
+    const lo = grid(cx - rad);
+    const hi = grid(cx + rad) + 1;
+    const loZ = grid(cz - rad);
+    const hiZ = grid(cz + rad) + 1;
+    for (let ix = lo; ix <= hi; ix++) {
+      for (let iz = loZ; iz <= hiZ; iz++) {
+        const x = hm.coord(ix);
+        const z = hm.coord(iz);
+        if (Math.hypot(x - cx, z - cz) > rad) continue;
+        const q = ring.nearest(x, z);
+        if (q.dist < rim) continue;
+        hm.heights[hm.index(ix, iz)] = ring.y[q.i]! + ISLAND.kerb - 0.05 + ISLAND.mound * smoothstep(rim, rim + 18, q.dist);
+      }
+    }
+    // Level round the monument in the middle (the ring itself may slope a little).
+    const top = hm.heightAt(cx, cz);
+    for (let ix = lo; ix <= hi; ix++) {
+      for (let iz = loZ; iz <= hiZ; iz++) {
+        const d = Math.hypot(hm.coord(ix) - cx, hm.coord(iz) - cz);
+        if (d > 16) continue;
+        const k = hm.index(ix, iz);
+        hm.heights[k] = top + (hm.heights[k]! - top) * smoothstep(10, 16, d);
+      }
+    }
+  }
 }

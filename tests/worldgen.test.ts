@@ -242,6 +242,28 @@ describe('road quality', () => {
   });
 });
 
+describe('the roundabout', () => {
+  it('has a raised island inside the ring, level in the middle', () => {
+    const ring = world.roads.find((r) => r.def.island)!;
+    let cx = 0;
+    let cz = 0;
+    for (let i = 0; i < ring.n; i++) {
+      cx += ring.x[i]! / ring.n;
+      cz += ring.z[i]! / ring.n;
+    }
+    // Past the apron, the grass stands above the ring, kerb high or more.
+    for (let i = 0; i < ring.n; i += 8) {
+      const dx = cx - ring.x[i]!;
+      const dz = cz - ring.z[i]!;
+      const l = Math.hypot(dx, dz);
+      const o = ring.def.width / 2 + 6;
+      expect(world.hm.heightAt(ring.x[i]! + (dx / l) * o, ring.z[i]! + (dz / l) * o)).toBeGreaterThan(ring.y[i]! + 0.05);
+    }
+    const mid = world.hm.heightAt(cx, cz);
+    for (const [x, z] of [[8, 0], [0, 8], [-8, 0], [0, -8]] as const) expect(Math.abs(world.hm.heightAt(cx + x, cz + z) - mid)).toBeLessThan(0.05);
+  });
+});
+
 describe('the suspension bridge', () => {
   it('crosses the strait straight, with a long main span between its towers', () => {
     const r = world.roads.find((q) => q.def.id === 'islet')!;

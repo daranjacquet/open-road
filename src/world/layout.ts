@@ -181,12 +181,14 @@ export const ROADS: RoadDef[] = [
     points: [[930, 2010], [1150, 1960], [1350, 1930], [1550, 1940], [1750, 1960], [1950, 1990], [2150, 2020], [2330, 2080], [2500, 2120], [2620, 2140]],
   },
   {
-    // The central square: a roundabout the avenues leave from.
+    // The central square: a roundabout the avenues leave from, around a kerbed island with a
+    // monument and trees; a splitter island at each avenue's mouth.
     id: 'square',
     name: 'Central square',
     width: 11,
     maxGrade: 0.04,
     closed: true,
+    island: true,
     points: [[1750, 1495], [1789, 1511], [1805, 1550], [1789, 1589], [1750, 1605], [1711, 1589], [1695, 1550], [1711, 1511]],
   },
   {

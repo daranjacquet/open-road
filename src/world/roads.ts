@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
 import type { Heightmap } from './heightmap';
-import { junctionSurface, ROAD_SINK, surfaceOf, type RoadLine, type SurfaceY } from './roadline';
+import { ISLAND, junctionSurface, ROAD_SINK, surfaceOf, type RoadLine, type SurfaceY } from './roadline';
 import { DIRT, type SurfaceMap } from './surface';
 import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { buildBarriers, rangesWhere, type BarrierRun } from './barriers';
@@ -589,6 +589,9 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   }
 
   junctionFillets(roads, surfaces, physics, body, mats, group);
+  roads.forEach((road, r) => {
+    if (road.def.island) group.add(roundabout(road, r, roads, surfaces, hm, physics, body));
+  });
   if (walls.length) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(walls, 3));
@@ -753,6 +756,198 @@ function junctionFillets(roads: RoadLine[], surfaces: SurfaceY[], physics: Physi
     const idx = new Uint32Array(pos.length / 3).map((_, i) => i);
     world.createCollider(RAPIER.ColliderDesc.trimesh(Float32Array.from(pos), idx).setFriction(1).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
   }
+}
+
+/**
+ * A roundabout's furniture: the central island's kerb and paved apron, a monument on a stepped
+ * plinth in a flower bed, a ring of trees; at each road's mouth a kerbed splitter island between
+ * the way in and the way out, and a give-way line across the way in (traffic keeps right).
+ */
+function roundabout(ring: RoadLine, r: number, roads: RoadLine[], surfaces: SurfaceY[], hm: Heightmap, physics: Physics, body: RAPIER.RigidBody): THREE.Group {
+  const { RAPIER, world } = physics;
+  const out = new THREE.Group();
+  out.name = 'roundabout';
+  const hw = ring.def.width / 2;
+  const ringY = surfaces[r]!;
+  let cx = 0;
+  let cz = 0;
+  for (let i = 0; i < ring.n; i++) {
+    cx += ring.x[i]!;
+    cz += ring.z[i]!;
+  }
+  cx /= ring.n;
+  cz /= ring.n;
+  // Which side of the ring the island is on.
+  const inSide = (cx - ring.x[0]!) * ring.leftX(0) + (cz - ring.z[0]!) * ring.leftZ(0) > 0 ? 1 : -1;
+  const kerbPos: number[] = [];
+  const apronPos: number[] = [];
+  const quad = (list: number[], a: number[], b: number[], c: number[], d: number[]): void => {
+    // a b on one edge, c d on the next; upward or outward as given.
+    list.push(...a, ...c, ...b, ...b, ...c, ...d);
+  };
+  // Cross-section, from the road outwards into the island: kerb foot, kerb top (both edges), apron.
+  const o0 = hw + ISLAND.verge;
+  const o1 = o0 + 0.3;
+  const o2 = o0 + ISLAND.apron;
+  const section = (i: number): number[][] => {
+    const y = ringY(i, inSide * hw) - ROAD_SINK + 0.02;
+    const at = (o: number, dy: number): number[] => [ring.x[i]! + ring.leftX(i) * o * inSide, y + dy, ring.z[i]! + ring.leftZ(i) * o * inSide];
+    return [at(o0, 0), at(o0, ISLAND.kerb), at(o1, ISLAND.kerb), at(o2, ISLAND.kerb), at(o2, -0.6)];
+  };
+  // Upward / outward winding depends on which side the island is (the ring may run either way).
+  const flip = inSide > 0;
+  for (let s = 0; s < ring.n; s++) {
+    const a = section(s);
+    const b = section(ring.wrap(s + 1));
+    const q = (list: number[], k: number, l: number): void => (flip ? quad(list, a[k]!, a[l]!, b[k]!, b[l]!) : quad(list, a[l]!, a[k]!, b[l]!, b[k]!));
+    q(kerbPos, 0, 1); // kerb face, towards the road
+    q(kerbPos, 1, 2); // kerb top
+    q(apronPos, 2, 3); // apron
+    q(apronPos, 3, 4); // apron's inner edge, down into the grass
+  }
+  const stone = new THREE.MeshStandardMaterial({ color: 0xc9c2b4, roughness: 0.85, flatShading: true });
+  // (Two-sided: the strips are built for either way round the ring.)
+  const kerb = new THREE.MeshStandardMaterial({ color: 0xd6d3cc, roughness: 0.8, side: THREE.DoubleSide });
+  const setts = new THREE.MeshStandardMaterial({ color: 0x8e857a, roughness: 0.95, side: THREE.DoubleSide });
+  const mesh = (pos: number[], mat: THREE.Material, collide: boolean): void => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true;
+    m.castShadow = true;
+    m.matrixAutoUpdate = false;
+    out.add(m);
+    if (collide) {
+      const idx = new Uint32Array(pos.length / 3).map((_, k) => k);
+      world.createCollider(RAPIER.ColliderDesc.trimesh(Float32Array.from(pos), idx).setFriction(1).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+    }
+  };
+  mesh(kerbPos, kerb, true);
+  mesh(apronPos, setts, true);
+
+  // The monument: a stepped plinth and an obelisk, in a round flower bed.
+  const gy = hm.heightAt(cx, cz);
+  const bed = new THREE.Mesh(new THREE.CylinderGeometry(9, 9.4, 0.5, 40), new THREE.MeshStandardMaterial({ color: 0x7d3a4e, roughness: 1 }));
+  bed.position.set(cx, gy - 0.1, cz);
+  const lawn = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 0.56, 32), new THREE.MeshStandardMaterial({ color: 0x5f8f45, roughness: 1 }));
+  lawn.position.set(cx, gy - 0.1, cz);
+  const steps = [
+    [7, 0.5],
+    [5.4, 0.5],
+    [3.6, 2.2],
+  ] as const;
+  let top = gy;
+  for (const [w, h] of steps) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), stone);
+    b.position.set(cx, top + h / 2, cz);
+    top += h;
+    out.add(b);
+  }
+  const ob = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.25, 11, 4, 1), stone);
+  ob.rotation.y = Math.PI / 4;
+  ob.position.set(cx, top + 5.5, cz);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.78, 1.2, 4), stone);
+  tip.rotation.y = Math.PI / 4;
+  tip.position.set(cx, top + 11.6, cz);
+  for (const m of [bed, lawn, ob, tip, ...out.children.slice(-3)]) {
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.updateMatrix();
+    m.matrixAutoUpdate = false;
+  }
+  out.add(bed, lawn, ob, tip);
+  world.createCollider(RAPIER.ColliderDesc.cuboid(3.5, (top - gy) / 2 + 0.3, 3.5).setTranslation(cx, (top + gy) / 2 - 0.3, cz).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+  world.createCollider(RAPIER.ColliderDesc.cylinder(5.5, 1).setTranslation(cx, top + 5.5, cz).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+
+  // A ring of round trees, halfway out.
+  let rad = Infinity;
+  for (let i = 0; i < ring.n; i++) rad = Math.min(rad, Math.hypot(ring.x[i]! - cx, ring.z[i]! - cz));
+  const treeR = (rad - o2 + 9) / 2;
+  const nTrees = Math.max(6, Math.round((2 * Math.PI * treeR) / 14));
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.26, 2.6, 6), new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 1 }), nTrees);
+  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.9, 1), new THREE.MeshStandardMaterial({ color: 0x4f8a3a, roughness: 0.9, flatShading: true }), nTrees);
+  const mtx = new THREE.Matrix4();
+  for (let k = 0; k < nTrees; k++) {
+    const a = (k / nTrees) * Math.PI * 2;
+    const x = cx + Math.sin(a) * treeR;
+    const z = cz + Math.cos(a) * treeR;
+    const y = hm.heightAt(x, z);
+    trunks.setMatrixAt(k, mtx.makeTranslation(x, y + 1.2, z));
+    crowns.setMatrixAt(k, mtx.makeTranslation(x, y + 3.6, z));
+    world.createCollider(RAPIER.ColliderDesc.cylinder(1.4, 0.24).setTranslation(x, y + 1.3, z).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+  }
+  for (const m of [trunks, crowns]) {
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.computeBoundingSphere();
+    out.add(m);
+  }
+
+  // Splitter islands and give-way lines where roads come in.
+  const islandPos: number[] = [];
+  const paint: number[] = [];
+  roads.forEach((road, k) => {
+    if (road === ring || road.closed) return;
+    for (const end of [0, road.n - 1]) {
+      if (ring.nearest(road.x[end]!, road.z[end]!).dist > 1) continue;
+      const sy = surfaces[k]!;
+      const step = end === 0 ? 1 : -1;
+      // Sample `m` metres out from the ring's centre line along this road.
+      const sample = (m: number): number => Math.max(0, Math.min(road.n - 1, end + step * Math.round(m / road.ds)));
+      // Left of the way in, seen driving towards the ring.
+      const inL = (i: number): [number, number] => [-road.leftX(i) * step, -road.leftZ(i) * step];
+      const start = hw + ISLAND.verge + 1.2;
+      const len = 16;
+      const left: number[][] = [];
+      const right: number[][] = [];
+      for (let m = 0; m <= len; m += 2) {
+        const i = sample(start + m);
+        const t = m / len;
+        // Widest at the ring, tapering to a rounded nose.
+        const w = 1.5 * (1 - t) + 0.3 * t;
+        const [lx, lz] = inL(i);
+        const y = sy(i, 0) + ISLAND.kerb - 0.02;
+        left.push([road.x[i]! + lx * w, y, road.z[i]! + lz * w]);
+        right.push([road.x[i]! - lx * w, y, road.z[i]! - lz * w]);
+      }
+      const n = left.length;
+      const foot = (p: number[]): number[] => [p[0]!, p[1]! - ISLAND.kerb - 0.1, p[2]!];
+      for (let j = 0; j + 1 < n; j++) {
+        // Top (upward), then the kerb face on each side (outward).
+        quad(islandPos, left[j]!, right[j]!, left[j + 1]!, right[j + 1]!);
+        quad(islandPos, foot(left[j]!), left[j]!, foot(left[j + 1]!), left[j + 1]!);
+        quad(islandPos, right[j]!, foot(right[j]!), right[j + 1]!, foot(right[j + 1]!));
+      }
+      // Ends: the face towards the ring, and the nose.
+      quad(islandPos, right[0]!, left[0]!, foot(right[0]!), foot(left[0]!));
+      quad(islandPos, left[n - 1]!, right[n - 1]!, foot(left[n - 1]!), foot(right[n - 1]!));
+      // Give way: a dashed line across the way in (right of the island, driving in), at the ring.
+      const gi = sample(hw + ISLAND.verge + 0.6);
+      const [lx, lz] = inL(gi);
+      const half = road.def.width / 2;
+      for (let o = 1.8; o + 0.5 <= half - 0.3; o += 1) {
+        const y = sy(gi, 0) + 0.025;
+        const p = (lat: number, along: number): number[] => {
+          const tx = -road.tx[gi]! * step;
+          const tz = -road.tz[gi]! * step;
+          return [road.x[gi]! - lx * lat + tx * along, y, road.z[gi]! - lz * lat + tz * along];
+        };
+        quad(paint, p(o, -0.15), p(o + 0.5, -0.15), p(o, 0.15), p(o + 0.5, 0.15));
+      }
+    }
+  });
+  mesh(islandPos, kerb, true);
+  if (paint.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(paint, 3));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
+    m.matrixAutoUpdate = false;
+    out.add(m);
+  }
+  return out;
 }
 
 /**
