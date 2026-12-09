@@ -64,6 +64,8 @@ export interface RoadDef {
   merge?: boolean;
   /** Its last `drawn` legs follow the points as drawn (along a contour), not the planner's search. */
   drawn?: number;
+  /** Its first `drawnHead` legs likewise (a fork leaving a road at a slant, up a hillside). */
+  drawnHead?: number;
   /**
    * The end (first or last point) that lies on a highway is an interchange: a slip road leaves the
    * near carriageway, loops out and rejoins it, and this road starts (ends) on that loop.
@@ -88,6 +90,8 @@ export interface RoadLineData {
   step: number;
   ds: number;
   closed: boolean;
+  /** Level crossings: [this road's sample, the other road's index in the list, its sample]. */
+  cross: [number, number, number][];
 }
 
 export type RoadSurface = 'asphalt' | 'gravel';
@@ -137,6 +141,8 @@ export class RoadLine {
     /** The road a `merge` road runs into: beside it, this one keeps close to its height. */
     private readonly host?: RoadLine,
     step = 2,
+    /** Roads laid before this one: where it crosses one on the ground, a level crossing. */
+    earlier: RoadLine[] = [],
   ) {
     this.step = step;
     this.closed = def.closed === true;
@@ -178,7 +184,49 @@ export class RoadLine {
       this.tx[i] = dx / l;
       this.tz[i] = dz / l;
     }
+    this.crossings = this.findCrossings(earlier);
     this.profile();
+  }
+
+  /** Level crossings with earlier roads: this road's sample, the other road and its sample there. */
+  crossings: { i: number; other: RoadLine; k: number }[];
+
+  /**
+   * Where this road crosses an earlier one that lies on the ground there (not on a bridge, in a
+   * tunnel or high on an embankment, and away from its ends: a junction), the two meet at the
+   * other's height: a crossroads rather than a wall of embankment across this road.
+   */
+  private findCrossings(earlier: RoadLine[]): { i: number; other: RoadLine; k: number }[] {
+    const out: { i: number; other: RoadLine; k: number }[] = [];
+    if (this.closed) return out;
+    const margin = Math.round(20 / this.ds);
+    // Not from this road's own tunnel (with its portal cuttings).
+    let bore: [number, number] = [-1, -1];
+    if (this.def.tunnel) {
+      const a = this.nearest(...this.def.tunnel.from).i;
+      const b = this.nearest(...this.def.tunnel.to).i;
+      const pad = Math.round(60 / this.ds);
+      bore = [Math.min(a, b) - pad, Math.max(a, b) + pad];
+    }
+    for (const o of earlier) {
+      let prev = 0;
+      for (let i = margin; i < this.n - margin; i++) {
+        const near = o.nearest(this.x[i]!, this.z[i]!);
+        if (near.dist > o.def.width || (i >= bore[0] && i <= bore[1])) {
+          prev = 0;
+          continue;
+        }
+        const k = near.i;
+        const side = Math.sign((this.x[i]! - o.x[k]!) * o.leftX(k) + (this.z[i]! - o.z[k]!) * o.leftZ(k)) || 1;
+        if (prev && side !== prev) {
+          const nearEnd = !o.closed && Math.min(k, o.n - 1 - k) * o.ds < 20;
+          const underground = o.tunnel !== null && k >= o.tunnel[0] - 2 && k <= o.tunnel[1] + 2;
+          if (!nearEnd && !underground && !o.bridge[k] && Math.abs(o.y[k]! - o.ground[k]!) < 3.5) out.push({ i, other: o, k });
+        }
+        prev = side;
+      }
+    }
+    return out;
   }
 
   /** Sample index i, wrapped around a loop or clamped to the ends. */
@@ -366,6 +414,15 @@ export class RoadLine {
     }
     const dry = def.dryAbove;
     const band = this.mergeBand();
+    // Level crossings: level with the other road across its width and a little beyond.
+    const held = new Uint8Array(n);
+    const cross = this.crossings.map((c) => {
+      const h = Math.ceil((c.other.def.width / 2 + 3) / ds);
+      const a = Math.max(0, c.i - h);
+      const b = Math.min(n - 1, c.i + h);
+      for (let i = a; i <= b; i++) held[i] = 1;
+      return { a, b, i: c.i, y: c.other.y[c.k]! };
+    });
     const keepBeside = (): void => {
       if (!band) return;
       for (let i = 0; i < n; i++) y[i] = Math.min(Math.max(y[i]!, band.lo[i]!), band.hi[i]!);
@@ -405,9 +462,10 @@ export class RoadLine {
       }
       if (def.startY !== undefined) y[0] = def.startY;
       if (def.endY !== undefined) y[n - 1] = def.endY;
-      for (let i = 1; i < n; i++) y[i] = Math.min(Math.max(y[i]!, y[i - 1]! - gLimit), y[i - 1]! + gLimit);
+      for (const c of cross) for (let i = c.a; i <= c.b; i++) y[i] = c.y;
+      for (let i = 1; i < n; i++) if (!held[i]) y[i] = Math.min(Math.max(y[i]!, y[i - 1]! - gLimit), y[i - 1]! + gLimit);
       if (def.endY !== undefined) y[n - 1] = def.endY;
-      for (let i = n - 2; i >= 0; i--) y[i] = Math.min(Math.max(y[i]!, y[i + 1]! - gLimit), y[i + 1]! + gLimit);
+      for (let i = n - 2; i >= 0; i--) if (!held[i]) y[i] = Math.min(Math.max(y[i]!, y[i + 1]! - gLimit), y[i + 1]! + gLimit);
     };
     // Rounded vertical curves: limit the grade a little under the maximum, smooth (three box
     // passes, about a Gaussian), again and again; the grade never changes abruptly, and the last
@@ -424,6 +482,15 @@ export class RoadLine {
       box(smoothRadius);
     }
     this.pinEnds(60);
+    // Back onto the crossings, the offset fading out on either side.
+    for (const c of cross) {
+      const d = c.y - y[c.i]!;
+      const k = Math.max(1, Math.round(Math.max(40, Math.abs(d) * 22) / ds));
+      for (let j = -k; j <= k; j++) {
+        const i = c.i + j;
+        if (i >= 0 && i < n) y[i] = y[i]! + d * (1 - smoothstep(0, 1, Math.abs(j) / k));
+      }
+    }
     lift = 0;
     gLimit = full;
     limit();
@@ -447,6 +514,7 @@ export class RoadLine {
     }
     // Where a road joins another one, an embankment rather than a bridge stub.
     const nearEnd = Math.round(40 / ds);
+    for (const c of cross) for (let i = Math.max(0, c.i - nearEnd); i < Math.min(n, c.i + nearEnd); i++) this.bridge[i] = 0;
     if (def.startY !== undefined) for (let i = 0; i < Math.min(n, nearEnd); i++) this.bridge[i] = 0;
     if (def.endY !== undefined) for (let i = Math.max(0, n - nearEnd); i < n; i++) this.bridge[i] = 0;
     // No bridge stubs: a bridge spans at least 30 m.
@@ -471,14 +539,20 @@ export class RoadLine {
   }
 
   /** The sampled arrays, for sending the road to or from a worker. */
-  toData(): RoadLineData {
+  /** Plain data (for the worker): `all` is the list the road is in (crossings refer to it). */
+  toData(all: RoadLine[]): RoadLineData {
     const { def, x, z, y, tx, tz, ground, bridge, tunnel, n, length, step, ds, closed } = this;
-    return { def, x, z, y, tx, tz, ground, bridge, tunnel, n, length, step, ds, closed };
+    const cross = this.crossings.map((c): [number, number, number] => [c.i, all.indexOf(c.other), c.k]);
+    return { def, x, z, y, tx, tz, ground, bridge, tunnel, n, length, step, ds, closed, cross };
   }
 
-  /** A road rebuilt from `toData()` output, without resampling. */
-  static fromData(d: RoadLineData): RoadLine {
-    return Object.assign(Object.create(RoadLine.prototype) as RoadLine, d);
+  /** Roads rebuilt from `toData()` output, without resampling. */
+  static fromData(list: RoadLineData[]): RoadLine[] {
+    const roads: RoadLine[] = list.map(({ cross: _, ...d }) => Object.assign(Object.create(RoadLine.prototype) as RoadLine, d));
+    list.forEach((d, r) => {
+      roads[r]!.crossings = d.cross.map(([i, o, k]) => ({ i, other: roads[o]!, k }));
+    });
+    return roads;
   }
 
   leftX(i: number): number {
@@ -560,7 +634,8 @@ export function junctionSurface(road: RoadLine, earlier: RoadLine[]): SurfaceY {
   const ds = road.ds;
   const ends = (road.closed ? [] : [0, road.n - 1])
     .map((i) => ({ i, other: earlier.find((o) => o.nearest(road.x[i]!, road.z[i]!).dist < 8) }))
-    .filter((e): e is { i: number; other: RoadLine } => e.other !== undefined);
+    .filter((e): e is { i: number; other: RoadLine } => e.other !== undefined)
+    .concat(road.crossings.map((c) => ({ i: c.i, other: c.other })));
   return (i, off) => {
     let y = road.y[i]!;
     for (const e of ends) {

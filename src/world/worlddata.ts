@@ -43,7 +43,7 @@ export function buildWorldData(): WorldData {
   lap('overview');
   const city = planCity(world.roads, world.hm);
   lap('city');
-  return { heights: world.hm.heights, roads: world.roads.map((r) => r.toData()), splat: cover.splat, trees, overview, times, city };
+  return { heights: world.hm.heights, roads: world.roads.map((r) => r.toData(world.roads)), splat: cover.splat, trees, overview, times, city };
 }
 
 /** The buffers to move (not copy) out of the worker. */
@@ -55,7 +55,7 @@ export function transferList(d: WorldData): ArrayBuffer[] {
 
 /** The world, rebuilt on the main thread from the worker's buffers. */
 export function worldFromData(d: WorldData): { hm: Heightmap; roads: RoadLine[] } {
-  return { hm: new Heightmap(CELLS, CELL, d.heights), roads: d.roads.map((r) => RoadLine.fromData(r)) };
+  return { hm: new Heightmap(CELLS, CELL, d.heights), roads: RoadLine.fromData(d.roads) };
 }
 
 /** Start building the world in a worker; falls back to the main thread if that fails. */

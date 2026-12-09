@@ -543,6 +543,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   // flat asphalt area).
   const junctions: [number, number][] = [];
   for (const road of roads) if (!road.closed) junctions.push([road.x[0]!, road.z[0]!], [road.x[road.n - 1]!, road.z[road.n - 1]!]);
+  for (const road of roads) for (const c of road.crossings) junctions.push([road.x[c.i]!, road.z[c.i]!]);
   const surfaces: SurfaceY[] = [];
 
   // Ribbons, merged per square and per material once all are built (few draw calls, still culled).
@@ -565,6 +566,14 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
           if (i < 0 || i >= road.n) break;
           if (main.nearest(road.x[i]!, road.z[i]!).dist < main.def.width / 2 + SHOULDER) folded[i] = 1;
         }
+      }
+    }
+    // And across an earlier road it crosses on the level.
+    for (const c of road.crossings) {
+      const o = c.other;
+      const reach = Math.ceil((o.def.width / 2 + SHOULDER + 4) / road.ds);
+      for (let i = Math.max(0, c.i - reach); i <= Math.min(road.n - 1, c.i + reach); i++) {
+        if (o.nearest(road.x[i]!, road.z[i]!).dist < o.def.width / 2 + SHOULDER) folded[i] = 1;
       }
     }
     const clip = mergeClip(road, before);

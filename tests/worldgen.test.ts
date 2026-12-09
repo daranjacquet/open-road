@@ -258,6 +258,31 @@ describe('road quality', () => {
   });
 });
 
+describe('where roads meet', () => {
+  it('a road crossing another away from their ends is either level with it or clear over or under it', () => {
+    const bad: string[] = [];
+    const roads = world.roads;
+    for (let a = 0; a < roads.length; a++) {
+      for (let b = a + 1; b < roads.length; b++) {
+        const A = roads[a]!;
+        const B = roads[b]!;
+        let last = -99;
+        for (let i = 0; i < A.n; i++) {
+          const nn = B.nearest(A.x[i]!, A.z[i]!);
+          if (nn.dist > 1.5 || i - last < 20) continue;
+          if (!A.closed && Math.min(i, A.n - 1 - i) * A.ds < 30) continue;
+          if (!B.closed && Math.min(nn.i, B.n - 1 - nn.i) * B.ds < 30) continue;
+          last = i;
+          const level = B.crossings.some((c) => c.other === A && Math.abs(c.i - nn.i) < 10) || A.crossings.some((c) => c.other === B && Math.abs(c.i - i) < 10);
+          const dy = Math.abs(A.y[i]! - B.y[nn.i]!);
+          if (level ? dy > 0.05 : dy < 5) bad.push(`${A.def.id} x ${B.def.id} at ${A.x[i]!.toFixed(0)},${A.z[i]!.toFixed(0)}: ${dy.toFixed(1)} m apart`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
 describe('ground kept clear', () => {
   it('has no road across the towers that stand out of the massif', () => {
     for (const r of world.roads) {

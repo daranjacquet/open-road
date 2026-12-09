@@ -403,7 +403,7 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
         }
         return undefined;
       };
-      const first = approach(waypoints[0]!, waypoints[1]!);
+      const first = def.drawnHead ? undefined : approach(waypoints[0]!, waypoints[1]!);
       const last = def.merge ? undefined : approach(waypoints[waypoints.length - 1]!, waypoints[waypoints.length - 2]!);
       if (last) waypoints.splice(waypoints.length - 1, 0, last);
       if (first) waypoints.splice(1, 0, first);
@@ -414,9 +414,11 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     if (def.plan) {
       const baked = opts.replan ? undefined : BAKED_ROUTES[def.id];
       const tail = waypoints.slice(waypoints.length - 1 - (def.drawn ?? 0));
+      const head = waypoints.slice(0, 1 + (def.drawnHead ?? 0));
       points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : keepOut(planRoute(waypoints, natural, routeCost(roads), def.plan, (a, b) => {
             const t = def.tunnel;
             if (tail.length > 1 && tail.includes(a) && tail.includes(b)) return true;
+            if (head.length > 1 && head.includes(a) && head.includes(b)) return true;
             return !!t && a[0] === t.from[0] && a[1] === t.from[1] && b[0] === t.to[0] && b[1] === t.to[1];
           }), def.plan.hairpin ?? 14);
       if (opts.planned) opts.planned[def.id] = points.map((p) => [p[0], p[1]] as [number, number]);
@@ -449,7 +451,7 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
       : def.edge
         ? roads.find((r) => r.nearest(...points[0]!).dist < r.def.width / 2 + def.width / 2 + 1)
         : undefined;
-    roads.push(new RoadLine(pinned, natural, floorAt, host));
+    roads.push(new RoadLine(pinned, natural, floorAt, host, undefined, roads));
   }
   lap('roads');
   const roadEdge = carveRoads(hm, roads, inStartPad);

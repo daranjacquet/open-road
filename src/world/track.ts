@@ -13,6 +13,8 @@ export interface TrackDef {
   /** Grass between the edge of the track and the wall (m). */
   runoff: number;
   wall: 'armco' | 'blocks';
+  /** An opening in the wall here (x, z): where the access road arrives. */
+  gate?: [number, number];
   /** Height of the flat ground it is built on (m). */
   y?: number;
 }
@@ -257,7 +259,8 @@ export function buildTrack(physics: Physics, def: TrackDef, surface: SurfaceMap,
       const px = line.x[j]! + line.leftX(j) * off * side;
       const pz = line.z[j]! + line.leftZ(j) * off * side;
       const near = line.nearest(px, pz, j);
-      const ok = near.dist > off - 0.6;
+      const gate = def.gate;
+      const ok = near.dist > off - 0.6 && !(gate && Math.hypot(px - gate[0], pz - gate[1]) < 9);
       if (ok && prev) {
         const dx = px - prev.x;
         const dz = pz - prev.z;

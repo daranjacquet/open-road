@@ -125,6 +125,7 @@ export const RACE: TrackDef = {
   runoff: 14,
   wall: 'armco',
   y: 38,
+  gate: [-1846, 1653],
   points: movedLoop(
     (
     [
@@ -320,7 +321,9 @@ export const ROADS: RoadDef[] = [
     drawn: 4,
     // (In line with the bore for the last 70 m before the south portal; the tail runs south of the
     // touge, away from it, then climbs to meet it square.)
-    points: [[1009, 145], [-233, -132], [-250, -200], [-480, -1150], [-502, -1164], [-590, -1180], [-664, -1156], [-674, -1088]],
+    // Forks off the mountain road at a slant, straight up the hillside to where it turns west.
+    drawnHead: 1,
+    points: [[981, 277], [1009, 145], [-233, -132], [-250, -200], [-480, -1150], [-502, -1164], [-590, -1180], [-664, -1156], [-674, -1088]],
   },
   {
     // Rally stage in the southern foothills: asphalt and gravel in turn, down to the highway.
@@ -341,7 +344,7 @@ export const ROADS: RoadDef[] = [
     stage: { name: 'Foothills rally', start: 0.04, finish: 0.96 },
     plan: { grade: 0.11, hairpin: 14, meander: 14 },
     points: [
-      [820, 420], [400, 500], [147, 613], [0, 387], [-200, 587], [-330, 340], [-560, 260], [-667, 467], [-860, 300], [-1080, 360],
+      [820, 420], [400, 500], [147, 613], [-30, 700], [-200, 587], [-330, 340], [-560, 260], [-667, 467], [-860, 300], [-1080, 360],
       [-960, 560], [-1093, 800], [-933, 1267],
     ],
   },
@@ -363,7 +366,9 @@ export const ROADS: RoadDef[] = [
     maxGrade: 0.07,
     ramps: 'start',
     plan: { grade: 0.07, turn: 400, hairpin: 24 },
-    points: [[-1933, -2080], [-1450, -2300]],
+    // Onto the apron, between the hangars.
+    drawn: 1,
+    points: [[-1933, -2080], [-1432, -2325], [-1430, -2372]],
   },
   {
     // The coast road, north: from the fishing village west along the north shore, past the airport
@@ -436,7 +441,9 @@ export const ROADS: RoadDef[] = [
     width: 8,
     ramps: 'start',
     plan: { grade: 0.07, hairpin: 18 },
-    points: [[-1733, 1267], [-1745, 1340], [-1933, 1493]],
+    // Into the Grand Prix circuit through an opening in its outer wall.
+    drawn: 1,
+    points: [[-1733, 1267], [-1745, 1340], [-1865, 1618], [-1846, 1653]],
   },
 
   // ---- the east -------------------------------------------------------------------------------------
