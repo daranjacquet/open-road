@@ -76,8 +76,8 @@ export function surfaceOf(road: { def: RoadDef; n: number }, i: number): RoadSur
   return s;
 }
 
-/** Below this the road is a bridge rather than an embankment (m of fill). */
-export const BRIDGE_FILL = 6;
+/** Above this much fill the road is a bridge rather than an embankment (m). */
+export const BRIDGE_FILL = 12;
 
 /**
  * The sampled road: position, height and direction every `step` m. Heights follow the terrain,
@@ -245,11 +245,14 @@ export class RoadLine {
       }
       let j = i;
       while (j < n && this.bridge[j]) j++;
+      let end = j;
       if (j - i < minRun) {
         const pad = Math.ceil((minRun - (j - i)) / 2);
-        for (let k = Math.max(0, i - pad); k < Math.min(n, j + pad); k++) this.bridge[k] = 1;
+        end = Math.min(n, j + pad);
+        for (let k = Math.max(0, i - pad); k < end; k++) this.bridge[k] = 1;
       }
-      i = j + 1;
+      // Carry on after the span as padded (not inside it: that would pad it again and again).
+      i = end + 1;
     }
   }
 
@@ -339,10 +342,19 @@ export function roadSurfaces(roads: RoadLine[]): SurfaceY[] {
 /** Depth of the terrain under the asphalt (keeps the terrain out of the road at every LOD). */
 export const ROAD_SINK = 0.08;
 
+/** Slopes of the earthworks beside a road (rise over run): cuttings and embankments. */
+const CUT_SLOPE = 1.0;
+const FILL_SLOPE = 0.65;
+/** Flat ground beside the asphalt before the earthworks start (verge, ditch; m). */
+const BERM = 4.5;
+
 /**
- * Carve the roads into the terrain: flat under the asphalt and its verges, then cut or fill
- * blending back into the hillside over a width that grows with the height difference. Bridges
- * leave the ground below them alone, and so does `keep` (the flat areas roads start from). Returns,
+ * Carve the roads into the terrain as a road builder would: flat under the asphalt and its berms,
+ * then a cutting of constant slope where the hillside rises above the road and an embankment where
+ * it falls away, until they meet the natural ground. Every road bounds the ground from above (it
+ * never rises through any asphalt) and every embankment from below; where two roads disagree (the
+ * legs of a hairpin, a junction on a slope) the ground stays under both. Bridges only clear the
+ * ground under their deck, and `keep` (the flat areas roads start from) is left alone. Returns,
  * per vertex, the distance to the nearest road edge (m, 0 on the road; capped at 255), for
  * scattering trees and painting the ground.
  */
@@ -350,107 +362,86 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
   const surfaces = roadSurfaces(roads);
   const verts = hm.verts;
   const total = verts * verts;
-  const bestW = new Float32Array(total); // influence weight of the nearest road (0..1)
-  const bestY = new Float32Array(total);
-  const bestAlong = new Float32Array(total).fill(Infinity);
-  const bestRoad = new Int16Array(total).fill(-1);
-  const bestI = new Int32Array(total);
-  const bestLat = new Float32Array(total);
-  // Under any road's asphalt the ground never rises above that road's surface (less the sink).
-  const cap = new Float32Array(total).fill(Infinity);
+  // Upper and lower bounds on the ground, and how strongly they apply (fading out at their reach).
+  const upper = new Float32Array(total).fill(Infinity);
+  const lower = new Float32Array(total).fill(-Infinity);
+  const fade = new Float32Array(total);
   const edge = new Float32Array(total).fill(255);
   for (let ri = 0; ri < roads.length; ri++) {
     const road = roads[ri]!;
     const surface = surfaces[ri]!;
     const hw = road.def.width / 2;
-    const flat = hw + 6;
     const ds = road.ds;
     const every = Math.max(1, Math.round(2 / ds));
+    const span = ds * every;
     for (let i = 0; i < road.n; i += every) {
       const rx = road.x[i]!;
       const rz = road.z[i]!;
       const isBridge = road.bridge[i] === 1;
       const diff = Math.abs(road.ground[i]! - road.y[i]!);
-      const bank = Math.min(45, 6 + diff * 1.8);
-      const reach = flat + bank;
+      // Far enough for the earthworks to meet the hillside (the steeper the ground across, the
+      // further), then they fade out.
+      const reach = isBridge ? hw + 12 : hw + BERM + Math.min(90, 14 + diff * 2.2);
       const ix0 = Math.max(0, Math.floor((rx - reach + hm.half) / hm.cell));
       const ix1 = Math.min(verts - 1, Math.ceil((rx + reach + hm.half) / hm.cell));
       const iz0 = Math.max(0, Math.floor((rz - reach + hm.half) / hm.cell));
       const iz1 = Math.min(verts - 1, Math.ceil((rz + reach + hm.half) / hm.cell));
+      const first = !road.closed && i === 0;
+      const lastS = !road.closed && i + every >= road.n;
+      // Under a bridge the ground keeps a clearance below the deck (less near the abutments).
+      const clear = isBridge ? Math.min(5, Math.max(0.5, road.y[i]! - road.ground[i]! - 3)) : 0;
       for (let ix = ix0; ix <= ix1; ix++) {
         const dx = hm.coord(ix) - rx;
         for (let iz = iz0; iz <= iz1; iz++) {
           const dz = hm.coord(iz) - rz;
-          // Distance across the road (the along-road part is covered by the neighbouring samples).
           const latSigned = dx * road.leftX(i) + dz * road.leftZ(i);
-          const lat = Math.abs(latSigned);
           const alongSigned = dx * road.tx[i]! + dz * road.tz[i]!;
-          const along = Math.abs(alongSigned);
-          // Past an open road's end the ground is shaped too, so a dead end meets it cleanly.
-          const pastEnd = !road.closed && ((i === 0 && alongSigned < 0) || (i + every >= road.n && alongSigned > 0));
-          // On the outside of a tight bend the samples fan out and leave vertices between them:
-          // near the road a sample a little further along still claims them (the one squarely
-          // beside a vertex wins over it, see below).
-          const reachAlong = lat <= hw + 6 ? ds * every * 1.6 + 1 : ds * every * 0.75 + 0.5;
-          if (along > reachAlong && !(pastEnd && along < 10)) continue;
-          // The road surface right beside the vertex: the drawn surface (junctions blended in),
-          // interpolated between this sample and the next one towards the vertex.
+          // Past an open road's end the slab runs on 10 m, so a dead end meets the ground cleanly.
+          const run = (first && alongSigned < 0) || (lastS && alongSigned > 0) ? 10 : span;
+          const alongEx = Math.max(0, Math.abs(alongSigned) - run);
+          const lat = Math.abs(latSigned);
+          const dist = Math.hypot(alongEx, Math.max(0, lat - hw));
+          if (dist > reach - hw) continue;
+          const k = hm.index(ix, iz);
+          if (dist < edge[k]!) edge[k] = dist;
+          if (keep(hm.coord(ix), hm.coord(iz))) continue;
+          // The road surface beside the vertex: the drawn surface (junctions blended in),
+          // interpolated along to the vertex's own position.
           const off = Math.max(-hw, Math.min(hw, latSigned));
-          const fi = i + alongSigned / ds;
+          const fi = i + Math.max(-run, Math.min(run, alongSigned)) / ds;
           const i0 = Math.floor(fi);
           const ja = road.wrap(i0);
           const jb = road.wrap(i0 + 1);
           const t = ja === jb ? 0 : fi - i0;
           const sy = surface(ja, off) * (1 - t) + surface(jb, off) * t;
-          // Where a junction bends the surface, the ground's 4 m triangles follow it less closely:
-          // a little more room there.
+          // Where a junction bends the surface, the ground's 4 m triangles follow it less closely.
           const bent = Math.abs(surface(i, off) - road.y[i]!) > 0.01 ? 0.12 : 0;
           const ry = sy - ROAD_SINK - bent;
-          const k = hm.index(ix, iz);
-          const e = Math.max(0, lat - hw);
-          if (e < edge[k]!) edge[k] = e;
-          if (lat > reach || keep(hm.coord(ix), hm.coord(iz))) continue;
-          const w = lat <= flat ? 1 : 1 - smoothstep(0, 1, (lat - flat) / bank);
-          if (!isBridge && lat <= flat && ry < cap[k]!) cap[k] = ry;
-          // Nor under a bridge deck (at an abutment the ground meets it).
-          if (isBridge && lat <= hw + 1 && ry < cap[k]!) cap[k] = ry;
+          const d = Math.max(0, dist - BERM);
+          const f = 1 - smoothstep(0.7, 1, (dist + hw) / reach);
           if (isBridge) {
-            // Under a bridge only cut (never fill up to the deck).
-            if (w > 0 && hm.heights[k]! > ry - 5 && w >= bestW[k]!) {
-              bestW[k] = w;
-              bestY[k] = Math.min(hm.heights[k]!, ry - 5);
-            }
-            continue;
+            const u = ry - clear + CUT_SLOPE * Math.max(0, dist - 1);
+            if (u < upper[k]!) upper[k] = u;
+          } else {
+            const u = ry + CUT_SLOPE * d;
+            const l = ry - FILL_SLOPE * d;
+            if (u < upper[k]!) upper[k] = u;
+            if (l > lower[k]!) lower[k] = l;
           }
-          // The strongest influence wins. Along one road, the sample squarely beside the vertex;
-          // where two roads both hold the vertex flat (a junction), the lower one, so the ground
-          // stays under both surfaces.
-          // Two stretches of the same road far apart along it (the legs of a hairpin) are told
-          // apart: the one nearer across takes the vertex.
-          const samePart = bestRoad[k] === ri && Math.min(Math.abs(i - bestI[k]!), road.closed ? road.n - Math.abs(i - bestI[k]!) : Infinity) * ds < 30;
-          const otherPart = bestRoad[k] === ri && !samePart;
-          if (
-            w > bestW[k]! ||
-            (w === bestW[k]! && samePart && along < bestAlong[k]!) ||
-            (w === bestW[k]! && otherPart && lat < bestLat[k]!) ||
-            (w === 1 && bestW[k] === 1 && bestRoad[k] !== ri && ry < bestY[k]!)
-          ) {
-            bestW[k] = w;
-            bestY[k] = ry;
-            bestAlong[k] = along;
-            bestRoad[k] = ri;
-            bestI[k] = i;
-            bestLat[k] = lat;
-          }
+          if (f > fade[k]!) fade[k] = f;
         }
       }
     }
   }
   const h = hm.heights;
   for (let k = 0; k < total; k++) {
-    const w = bestW[k]!;
-    if (w > 0) h[k] = h[k]! + (bestY[k]! - h[k]!) * w;
-    if (h[k]! > cap[k]!) h[k] = cap[k]!;
+    const f = fade[k]!;
+    if (f <= 0) continue;
+    const h0 = h[k]!;
+    // The road's bounds win over the hillside, the ceiling over the floor.
+    const target = Math.min(upper[k]!, Math.max(lower[k]!, h0));
+    // Fading out at the reach; but never above any road it is near.
+    h[k] = Math.min(upper[k]! + (1 - f) * 1e6, h0 + (target - h0) * f);
   }
   return edge;
 }

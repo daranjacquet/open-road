@@ -187,7 +187,7 @@ function routeCost(roads: RoadLine[]): (x: number, z: number) => number {
 
 /**
  * The natural relief on an 8 m grid, its steepest faces eroded to scree slopes (no ground steeper
- * than about 33 degrees), read back bilinearly.
+ * than about 27 degrees), read back bilinearly.
  */
 function naturalField(size: number, shore: ShoreField): (x: number, z: number) => number {
   const step = 8;
@@ -195,7 +195,7 @@ function naturalField(size: number, shore: ShoreField): (x: number, z: number) =
   const half = size / 2;
   const v = new Float32Array(n * n);
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) v[i * n + j] = naturalHeight(i * step - half, j * step - half, shore.at(i * step - half, j * step - half));
-  erode(v, n, step, 0.65, 40);
+  erode(v, n, step, 0.5, 60);
   const max = n - 1.0001;
   return (x, z) => {
     let gx = (x + half) / step;

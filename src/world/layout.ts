@@ -62,6 +62,8 @@ export const PADS: Pad[] = [
   { name: 'quarry', y: -18, natural: true, falloff: 36, disc: [-1150, -1150, 120] },
   { name: 'islet base', y: 6, falloff: 60, rect: [2640, -900, 2820, -160] },
   { name: 'lighthouse', y: 0, natural: true, falloff: 40, disc: [2560, 1440, 40] },
+  // A viewpoint on the summit, where the 4x4 trail ends: the very top levelled a little.
+  { name: 'summit', y: -5, natural: true, falloff: 45, disc: [-430, -660, 26] },
 ];
 
 /** Distance from (x, z) to a pad's shape (0 inside). */
@@ -194,9 +196,9 @@ export const ROADS: RoadDef[] = [
     id: 'touge',
     name: 'Touge pass',
     width: 7,
-    maxGrade: 0.12,
+    maxGrade: 0.11,
     smoothing: 14,
-    plan: { grade: 0.11, cell: 10, turn: 400, hairpin: 24, gap: 26 },
+    plan: { grade: 0.1, cell: 10, turn: 400, hairpin: 15, gap: 42 },
     stage: { name: 'Touge pass', start: 0.03, finish: 0.8 },
     points: [[820, -640], [350, -650], [-50, -780], [-180, -1120], [20, -1300], [-120, -1630]],
   },
@@ -225,7 +227,7 @@ export const ROADS: RoadDef[] = [
     smoothing: 10,
     surface: 'gravel',
     lines: false,
-    plan: { grade: 0.17, cell: 10, hairpin: 11, gap: 22 },
+    plan: { grade: 0.17, cell: 10, hairpin: 10, gap: 26 },
     stage: { name: 'Summit climb', start: 0.03, finish: 0.97 },
     points: [[-1365, -1510], [-1150, -1310], [-820, -960], [-560, -760], [-430, -660]],
   },
