@@ -3,6 +3,7 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { TREE_STRIDE } from './vegetation-scatter';
+import { WORLD_SIZE } from './layout';
 
 /** Vertex colours, no UVs, indexed (shared vertices: the flat-shaded material needs no normals). */
 function painted(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
@@ -99,7 +100,7 @@ export function createVegetation(physics: Physics, trees: Float32Array): Vegetat
 
   // Spatial grid (64 m cells) for near queries.
   const G = 64;
-  const half = 2048;
+  const half = WORLD_SIZE / 2;
   const gn = Math.ceil((2 * half) / G);
   const cellOf = (x: number, z: number): number => Math.min(gn - 1, Math.max(0, Math.floor((x + half) / G))) * gn + Math.min(gn - 1, Math.max(0, Math.floor((z + half) / G)));
   const start = new Int32Array(gn * gn + 1);

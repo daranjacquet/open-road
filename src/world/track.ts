@@ -12,6 +12,8 @@ export interface TrackDef {
   /** Grass between the edge of the track and the wall (m). */
   runoff: number;
   wall: 'armco' | 'blocks';
+  /** Height of the flat ground it is built on (m). */
+  y?: number;
 }
 
 /** The sampled centre line of a closed circuit: position, direction and curvature every `step` m. */

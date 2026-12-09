@@ -14,7 +14,8 @@ export interface GameScene {
 const SUN_DIR = new THREE.Vector3(0.45, 0.62, 0.3).normalize();
 
 export function createScene(canvas: HTMLCanvasElement): GameScene {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  // Reversed depth (where the GPU allows it): precise depth from 10 cm to the far side of the island.
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', reversedDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -24,13 +25,14 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
 
   const scene = new THREE.Scene();
   const fogColor = new THREE.Color(0xb9cde0);
-  scene.fog = new THREE.Fog(fogColor, 280, 2300);
+  scene.fog = new THREE.Fog(fogColor, 450, 7000);
 
-  const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 3000);
+  const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 12000);
   camera.position.set(0, 4, -9);
 
   // Procedural sky (no texture download).
   const sky = new Sky();
+  farPlaneSky(sky);
   sky.scale.setScalar(2500);
   const u = sky.material.uniforms;
   u['turbidity']!.value = 4;
@@ -52,6 +54,7 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   // Image-based lighting from the same procedural sky: gives paint and glass real reflections.
   const envScene = new THREE.Scene();
   const envSky = new Sky();
+  farPlaneSky(envSky);
   envSky.scale.setScalar(900);
   for (const k of Object.keys(u)) envSky.material.uniforms[k]!.value = u[k]!.value;
   envScene.add(envSky);
@@ -100,4 +103,13 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   resize();
 
   return { renderer, scene, camera, sun, followSun, resize };
+}
+
+/** The sky shader pins itself to the far plane (z = w); with a reversed depth buffer that is z = 0. */
+function farPlaneSky(sky: Sky): void {
+  const m = sky.material;
+  m.vertexShader = m.vertexShader.replace(
+    'gl_Position.z = gl_Position.w;',
+    '#ifdef USE_REVERSED_DEPTH_BUFFER\n\tgl_Position.z = 0.0;\n#else\n\tgl_Position.z = gl_Position.w;\n#endif',
+  );
 }

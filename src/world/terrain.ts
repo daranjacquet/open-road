@@ -3,17 +3,18 @@ import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { GROUP, groups, type Physics } from '../core/physics';
 import type { Heightmap } from './heightmap';
 
-/** Cells per chunk side (512 m chunks over a 1024-cell grid: 8 x 8 chunks). */
+/** Cells per chunk side (512 m chunks over a 1536-cell grid: 12 x 12 chunks). */
 const CHUNK = 128;
 /** Per level of detail: distance it is used up to (m), how far it sinks, how deep its skirt hangs. */
 const LODS = [
   { upTo: 380, sink: 0, skirt: 3 },
   { upTo: 950, sink: 0.25, skirt: 8 },
   { upTo: 1750, sink: 0.9, skirt: 20 },
-  { upTo: Infinity, sink: 2.5, skirt: 50 },
+  { upTo: 3400, sink: 2.5, skirt: 50 },
+  { upTo: Infinity, sink: 6, skirt: 110 },
 ];
 /** Chunks further than this (m) are not drawn (the fog is opaque well before). */
-const DRAW_DISTANCE = 2400;
+const DRAW_DISTANCE = 7600;
 
 export interface TerrainView {
   group: THREE.Group;
@@ -148,7 +149,7 @@ function noiseTexture(size: number, seed: number, smooth: boolean, k: number): T
 /**
  * Terrain material: a standard (lit, shadowed, fogged) material whose vertex shader displaces the
  * flat chunk grids from the height texture, and whose colour mixes grass, forest floor, fields,
- * dirt, sand, rock on steep slopes and snow on the peaks.
+ * dirt, sand, rock on steep slopes and stony meadows on the summits.
  */
 function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture): THREE.MeshStandardMaterial {
   const ground = groundDetail();
@@ -259,8 +260,10 @@ varying vec3 vTNormal;`,
   tc = mix(tc, dirt, sp.r);
   tc = mix(tc, sand, sp.g);
   tc = mix(tc, rock, rockW);
-  float snow = smoothstep(265.0, 305.0, vTWorld.y + macro * 40.0) * smoothstep(0.55, 0.75, tN.y);
-  tc = mix(tc, vec3(0.86, 0.88, 0.9), snow);
+  // High meadows: drier, stonier grass towards the summits (no snow on the island).
+  float alpine = smoothstep(330.0, 450.0, vTWorld.y + macro * 40.0);
+  tc = mix(tc, mix(tc, rock * 1.35, 0.5) * vec3(1.08, 1.0, 0.86), alpine * 0.75);
+  float snow = 0.0;
   diffuseColor.rgb *= tc;
   // Bumps: dirt-like ground (dirt, sand, forest floor) takes the pebbles, the rest the grass.
   float wDirt = clamp(sp.r + 0.6 * sp.g + 0.5 * sp.a, 0.0, 1.0);

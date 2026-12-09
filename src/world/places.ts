@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildAirfield, type Airfield } from './airfield';
 import { canvasTexture, gableRoof, rng, StaticBatch, tiledBox } from './batch';
 import type { Heightmap } from './heightmap';
-import { LAKE, PLACES, WATER_LEVEL } from './layout';
+import { PLACES, WATER_LEVEL } from './layout';
 import type { RoadLine } from './roadline';
 import { ASPHALT, DIRT, type SurfaceMap } from './surface';
 import type { Physics } from '../core/physics';
@@ -128,7 +128,7 @@ export interface Places {
   update(camera: THREE.Vector3): void;
 }
 
-/** Village on the lake, harbour, petrol station, airfield, farm, quarry, summit viewpoint. */
+/** Mountain village, fishing harbour, petrol station, airport, farm, quarry, touge summit. */
 export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], surface: SurfaceMap, m: PlaceMaterials): Places {
   const group = new THREE.Group();
   group.name = 'places';
@@ -140,8 +140,8 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   // ---- village: houses on both sides of the lake road, a church on a little square ----
   {
     const b = new StaticBatch(physics);
-    const lake = road('ring');
-    const v = PLACES.village;
+    const lake = road('touge');
+    const v = PLACES.mountainVillage;
     const church = { x: v.x - 34, z: v.z + 6 };
     let lastS = -1e9;
     for (let i = 0; i < lake.n; i++) {
@@ -174,20 +174,20 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
     const verge = lake.x[k]! - (lake.def.width / 2 + 1.6);
     const sx0 = church.x + 6;
     groundDecal(b, hm, m.asphalt, (sx0 + verge) / 2, church.z, verge - sx0, 34);
-    spots.push({ name: 'Lake village', x: lake.x[lake.nearest(v.x, v.z).i]!, y: cy, z: lake.z[lake.nearest(v.x, v.z).i]!, yaw: Math.PI });
+    spots.push({ name: 'Mountain village', x: lake.x[lake.nearest(v.x, v.z).i]!, y: cy, z: lake.z[lake.nearest(v.x, v.z).i]!, yaw: Math.PI });
     b.build(group);
   }
 
   // ---- harbour: a wooden jetty out into the lake (drivable), moored boats ----
   {
     const b = new StaticBatch(physics);
-    const h = PLACES.harbour;
-    const dx = LAKE.x - h.x;
-    const dz = LAKE.z - h.z;
+    const h = PLACES.fishingVillage;
+    const dx = PLACES.harbour.x - h.x;
+    const dz = PLACES.harbour.z - h.z;
     const l = Math.hypot(dx, dz);
     const ux = dx / l;
     const uz = dz / l;
-    // Walk towards the lake until the shore.
+    // Walk towards the sea until the shore.
     let sx = h.x;
     let sz = h.z;
     for (let k = 0; k < 200 && ground(sx, sz) > WATER_LEVEL + 0.4; k++) {
@@ -217,17 +217,17 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
       b.box(bx, WATER_LEVEL + 0.35, bz, 2.4, 1.0, 7, m.white, yaw);
       b.add(new THREE.BoxGeometry(1.8, 1.1, 2.6), k === 1 ? m.accent : m.wood, bx, WATER_LEVEL + 1.4, bz - uz * 0.5, yaw);
     }
-    spots.push({ name: 'Harbour', x: sx - ux * 10, y: ground(sx - ux * 10, sz - uz * 10), z: sz - uz * 10, yaw });
+    spots.push({ name: 'Fishing harbour', x: sx - ux * 10, y: ground(sx - ux * 10, sz - uz * 10), z: sz - uz * 10, yaw });
     b.build(group);
   }
 
-  // ---- petrol station on the east road ----
+  // ---- petrol station on the stunt park road ----
   {
     const b = new StaticBatch(physics);
-    const p = PLACES.petrol;
+    const p = { x: 1885, z: 128 };
     const y = ground(p.x, p.z);
     // Forecourt from the shop to the road's verge (never over the road).
-    const east = road('east');
+    const east = road('stunt');
     const k = east.nearest(p.x, p.z).i;
     const edge = east.z[k]! - (east.def.width / 2 + 1.6);
     const back = p.z - 17;
@@ -335,8 +335,8 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   // ---- summit viewpoint on the pass: car park, parapet, chalet ----
   {
     const b = new StaticBatch(physics);
-    const pass = road('ring');
-    const v = PLACES.viewpoint;
+    const pass = road('touge');
+    const v = PLACES.pass;
     const i = pass.nearest(v.x, v.z).i;
     const yaw = Math.atan2(pass.tx[i]!, pass.tz[i]!);
     const y = pass.y[i]!;
@@ -361,7 +361,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
     const hx = pass.x[i]! - pass.leftX(i) * 20 * side;
     const hz = pass.z[i]! - pass.leftZ(i) * 20 * side;
     house(b, m, hx, ground(hx, hz) - 0.3, hz, 12, 9, 5, Math.atan2(pass.leftX(i) * side, pass.leftZ(i) * side), m.wood, m.slate);
-    spots.push({ name: 'Summit viewpoint', x: pass.x[i]!, y, z: pass.z[i]!, yaw });
+    spots.push({ name: 'Touge summit', x: pass.x[i]!, y, z: pass.z[i]!, yaw });
     b.build(group);
   }
 

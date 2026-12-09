@@ -33,7 +33,7 @@ export function scatterTrees(hm: Heightmap, cover: GroundCover, roadEdge: Float3
       const p = forest > 0.05 ? forest * 0.75 : 0.008;
       if (hash(i, j, 3) >= p) continue;
       const y = hm.heightAt(x, z);
-      const high = y > 45 || x < -900 || z > 1050;
+      const high = y > 120 || x < -1500;
       const kind = high ? (hash(i, j, 4) < 0.85 ? 0 : 1) : hash(i, j, 4) < 0.3 ? 0 : 1;
       out.push(x, y, z, 0.75 + 0.6 * hash(i, j, 5), hash(i, j, 6) * Math.PI * 2, kind);
     }

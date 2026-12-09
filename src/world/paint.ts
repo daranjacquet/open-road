@@ -4,22 +4,35 @@
  * and the tyre grip read the same numbers.
  */
 import type { Heightmap } from './heightmap';
-import { DRIFT, LAKE, lakeRadius, PADS, padDistance, PLACES, RACE, WATER_LEVEL } from './layout';
+import { DRIFT, PADS, padDistance, PLACES, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from './layout';
 import { fbm, sampledField, smoothstep } from './noise';
 import { TrackLine } from './track';
 
+/** The city's built-up area (no forest there: parks get their own trees). */
+const CITY = { x0: 520, z0: 560, x1: 2320, z1: 1760 };
+
 /** How much forest (0..1) the land at (x, z) carries, before roads and buildings are cut out. */
 export function forestDensity(x: number, z: number, h: number, ny: number, n = fbm(x / 380, z / 380, 3, 101) * 0.5 + 0.5): number {
-  const west = smoothstep(-880, -1250, x);
-  const north = smoothstep(980, 1250, z) * (1 - smoothstep(150, 200, h));
-  const east = smoothstep(980, 1300, x) * 0.55;
-  const south = smoothstep(-1050, -1350, z) * 0.22;
-  // Rally country (between the city and the mountains): woods along the stage.
-  const rally = smoothstep(0, 120, Math.min(x - 230, 1080 - x, z - 330, 1200 - z)) * 0.7;
-  const base = Math.max(west * 0.95, north * 0.8, east, south, rally, 0.16);
-  const d = base * smoothstep(0.42, 0.6, n + base * 0.28);
+  // Lowland copses, woods on the hills, forest on the mountain slopes thinning out to the high
+  // meadows and the bare summit; none on the beaches.
+  const hills = smoothstep(15, 55, h) * 0.62;
+  const slopes = smoothstep(70, 140, h) * (1 - smoothstep(330, 440, h)) * 0.9;
+  const west = smoothstep(-1250, -1700, x) * 0.95 * (1 - smoothstep(330, 440, h));
+  let base = Math.max(0.24, hills, slopes, west) * smoothstep(4, 9, h);
+  const cx = Math.max(CITY.x0 - x, 0, x - CITY.x1);
+  const cz = Math.max(CITY.z0 - z, 0, z - CITY.z1);
+  base *= smoothstep(0, 120, Math.hypot(cx, cz));
+  const d = base * smoothstep(0.38, 0.56, n + base * 0.3);
   return d * smoothstep(0.6, 0.78, ny);
 }
+
+/** Farmland: the centres of the patchworks of fields, and how far they reach (m). */
+const FARMLAND: [number, number, number][] = [
+  [PLACES.farm.x, PLACES.farm.z, 560],
+  [PLACES.farmingVillage.x, PLACES.farmingVillage.z, 420],
+  [1350, -1250, 520],
+  [-900, 1900, 420],
+];
 
 export interface GroundCover {
   /** RGBA per terrain vertex: R dirt, G sand, B field crop hue (0 = none), A forest. */
@@ -76,12 +89,14 @@ export function paintGround(hm: Heightmap, roadEdge: Float32Array): GroundCover 
       const o = k * 4;
       const edge = roadEdge[k]!;
       if (edge < 3) bare[k] = 1;
-      // Lake: wet sand along the shore, nothing grows under water.
-      const dl = Math.hypot(x - LAKE.x, z - LAKE.z);
-      if (dl < LAKE.r * 1.35 + 60) {
-        const lr = lakeRadius(x, z);
-        if (dl < lr + 25) bare[k] = 1;
-        if (dl < lr + 70 && h < WATER_LEVEL + 1.0) splat[o + 1] = Math.round(255 * (1 - smoothstep(WATER_LEVEL + 0.35, WATER_LEVEL + 1.0, h)));
+      // Sea: sand on the beaches and the shallow sea floor, nothing grows below the tide line.
+      if (h < WATER_LEVEL + 0.8) bare[k] = 1;
+      if (h < WATER_LEVEL + 3) splat[o + 1] = Math.round(255 * (1 - smoothstep(WATER_LEVEL + 1.6, WATER_LEVEL + 3, h)) * (1 - smoothstep(-14, -24, h)));
+      // Reservoir: a gravel and sand shore.
+      const dr = reservoirDistance(x, z);
+      if (dr < 14) {
+        bare[k] = 1;
+        if (h < RESERVOIR.y + 2) splat[o + 1] = Math.max(splat[o + 1]!, Math.round(200 * (1 - smoothstep(RESERVOIR.y + 0.6, RESERVOIR.y + 2, h))));
       }
       // Quarry floor and walls: dirt and rubble.
       const dq = Math.hypot(x - PLACES.quarry.x, z - PLACES.quarry.z);
@@ -89,19 +104,20 @@ export function paintGround(hm: Heightmap, roadEdge: Float32Array): GroundCover 
         splat[o] = Math.round(255 * (1 - smoothstep(125, 170, dq)));
         if (dq < 160) bare[k] = 1;
       }
-      // Farm: a yard of dirt and a patchwork of fields around it.
-      const df = Math.hypot(x - farm.x, z - farm.z);
-      if (df < 60) splat[o] = Math.max(splat[o]!, Math.round(255 * (1 - smoothstep(35, 60, df))));
-      // Fields: a patchwork of plots, more of them near the farm, the edge decided plot by plot.
-      if (df < 620 && df > 48 && edge > 4) {
-        const fx = Math.floor((x + 37) / 92);
-        const fz = Math.floor((z + 11) / 68);
-        const pcx = fx * 92 - 37 + 46;
-        const pcz = fz * 68 - 11 + 34;
-        const reach = 330 + 230 * hash2(fx + 3, fz + 5);
-        if (hash2(fx, fz) > 0.2 && Math.hypot(pcx - farm.x, pcz - farm.z) < reach) {
-          splat[o + 2] = Math.round(255 * (0.15 + 0.85 * hash2(fz + 7, fx - 3)));
-          bare[k] = 1;
+      // Farmland: a patchwork of plots around each farm, the edge decided plot by plot.
+      for (const [fxc, fzc, reachMax] of FARMLAND) {
+        const df = Math.hypot(x - fxc, z - fzc);
+        if (df < 60 && fxc === farm.x) splat[o] = Math.max(splat[o]!, Math.round(255 * (1 - smoothstep(35, 60, df))));
+        if (df < reachMax && df > 48 && edge > 4 && h > 3) {
+          const fx = Math.floor((x + 37) / 92);
+          const fz = Math.floor((z + 11) / 68);
+          const pcx = fx * 92 - 37 + 46;
+          const pcz = fz * 68 - 11 + 34;
+          const reach = reachMax * 0.55 + reachMax * 0.45 * hash2(fx + 3, fz + 5);
+          if (hash2(fx, fz) > 0.2 && Math.hypot(pcx - fxc, pcz - fzc) < reach) {
+            splat[o + 2] = Math.round(255 * (0.15 + 0.85 * hash2(fz + 7, fx - 3)));
+            bare[k] = 1;
+          }
         }
       }
       // Forest floor where the trees will be.

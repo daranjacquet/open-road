@@ -18,7 +18,8 @@ import { worldFromData, type WorldData } from './worlddata';
 
 export { DRIFT, LIMIT, RACE } from './layout';
 
-export const SPAWN = { x: 0, y: 0, z: -120, yaw: 0 };
+/** Where a new game starts: downtown, by the bay. */
+export const SPAWN = { x: 1300, y: 5, z: 1310, yaw: Math.PI };
 
 export interface Location {
   name: string;
@@ -128,21 +129,19 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   };
   const spot = (name: string): Location => places.spots.find((p) => p.name === name)!;
   const locations: Location[] = [
-    { name: 'Test area', ...SPAWN },
-    { name: 'City', x: 516.5, y: 0, z: -560, yaw: 0 },
-    // On the avenue west of the twin towers, heading north: both are ahead on the right.
-    { name: 'World Trade Center', x: 516.5, y: 0, z: -640, yaw: 0 },
-    { name: 'Grand Prix circuit', y: 0, ...tracks[0]!.line.at(-30) },
-    { name: 'Drift circuit', y: 0, ...tracks[1]!.line.at(-24) },
-    onRoad('Mountain pass', 'pass', 60),
-    spot('Summit viewpoint'),
-    spot('Lake village'),
-    spot('Harbour'),
+    { name: 'Downtown', ...SPAWN },
+    { name: 'Grand Prix circuit', y: RACE.y ?? 0, ...tracks[0]!.line.at(-30) },
+    { name: 'Drift circuit', y: DRIFT.y ?? 0, ...tracks[1]!.line.at(-24) },
+    onRoad('Island highway', 'ring', 40),
+    onRoad('Mountain road', 'mountain', 40),
+    nearRoad('Islet bridge', 'islet', 2100, -430),
+    spot('Touge summit'),
+    spot('Mountain village'),
+    spot('Fishing harbour'),
     spot('Petrol station'),
     spot('Airfield runway'),
     { ...spot('F-16'), name: 'Fly the F-16 (runway 27)', aircraft: true },
     spot('Farm'),
-    nearRoad('Forest road', 'ring', -1180, 880),
     spot('Quarry'),
     ...stages.map((s) => {
       // On the road 60 m before the start gantry, facing it.

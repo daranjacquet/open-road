@@ -15,17 +15,9 @@ interface SignDef {
 // Facing the traffic that reads them: yaw 0 faces +z (read by drivers heading -z), PI faces -z.
 // Arrows are from the driver's seat: a driver heading +z has -x on the right.
 const SIGNS: SignDef[] = [
-  { x: 18, z: 838, yaw: Math.PI, lines: ['↑ Mountain pass', '↑ Summit viewpoint', '→ Forest road'] },
-  { x: 866, z: -372, yaw: -Math.PI / 2, lines: ['↑ Petrol station', '↑ Lake village', '↑ Harbour'] },
-  { x: 646, z: -862, yaw: 0, lines: ['↑ Airfield', '↑ Southern road'] },
-  { x: -172, z: -126, yaw: Math.PI / 2, lines: ['↑ Quarry', '↑ Forest road'] },
-  { x: 1104, z: -352, yaw: -Math.PI / 2, lines: ['→ Lake village', '→ Mountain pass', '← Airfield'] },
-  { x: 640, z: -1192, yaw: 0, lines: ['↑ Airfield', '← Farm', '→ Lake village'] },
-  { x: 32, z: 1070, yaw: Math.PI, lines: ['↑ Summit viewpoint', '→ Forest road'] },
-  { x: -1296, z: -146, yaw: Math.PI / 2, lines: ['← Quarry', '← Forest road', '→ Southern road'] },
-  { x: -640, z: -1330, yaw: Math.PI / 2, lines: ['→ Farm', '↑ Quarry', '↑ Forest road'] },
-  { x: 534, z: 262, yaw: Math.PI, lines: ['↑ Rally stage', '(asphalt and gravel)'] },
-  { x: -1404, z: -445, yaw: Math.PI, lines: ['→ Forest trail (4x4)', '↑ Quarry'] },
+  { x: -1312, z: -1532, yaw: 0, lines: ['↑ Airport', '← Quarry', '→ Fishing village'] },
+  { x: 1985, z: -440, yaw: -Math.PI / 2, lines: ['↑ Islet (old base)', '← Touge pass'] },
+  { x: 650, z: 715, yaw: Math.PI, lines: ['↑ Mountain road', '↑ Reservoir and dam'] },
 ];
 
 /** Green direction boards on posts at the main junctions, all drawn from one texture atlas. */

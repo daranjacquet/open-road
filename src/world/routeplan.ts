@@ -1,0 +1,393 @@
+/**
+ * Lays a road out over the terrain between waypoints, the way road builders do in hilly country:
+ * the shortest line whose grade stays within a limit, so on a steep face it traverses the slope
+ * and turns back on itself in hairpins rather than climbing straight. A* over a grid with a
+ * 32-direction stencil; the result is thinned to control points for a smooth curve.
+ *
+ * Pure (no three.js): runs in the world worker.
+ */
+
+export interface RoutePlan {
+  /** Steepest grade the planner may use (a little under the road's own limit). */
+  grade: number;
+  /** Grid spacing (m). */
+  cell?: number;
+  /** Cost of turning round (in metres of road): higher = longer traverses, fewer hairpins. */
+  turn?: number;
+  /** Radius of the hairpins (m): each sharp turn is opened out into a loop this wide. */
+  hairpin?: number;
+  /** Least distance (m) between two stretches of one leg (stacked switchbacks). */
+  gap?: number;
+}
+
+/** Extra cost per metre at (x, z) (water, built areas...): 0 for none, Infinity to forbid. */
+export type CostField = (x: number, z: number) => number;
+
+// The 32-direction stencil (every primitive step up to 3 cells): fine enough in direction to
+// follow a contour across a slope of 65 % within a 10 % grade.
+const STEPS: [number, number][] = [];
+for (let a = -3; a <= 3; a++) {
+  for (let b = -3; b <= 3; b++) {
+    const gcd = (p: number, q: number): number => (q ? gcd(q, p % q) : Math.abs(p));
+    if ((a || b) && gcd(Math.abs(a), Math.abs(b)) === 1) STEPS.push([a, b]);
+  }
+}
+
+// Where a step longer than one cell is checked on the way (fractions of the step).
+const MID = [1 / 3, 1 / 2, 2 / 3];
+
+/** A binary min-heap of node indices keyed by a float array. */
+class Heap {
+  private items: number[] = [];
+  constructor(private readonly key: Float64Array) {}
+  get size(): number {
+    return this.items.length;
+  }
+  push(v: number): void {
+    const a = this.items;
+    a.push(v);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.key[a[p]!]! <= this.key[v]!) break;
+      a[i] = a[p]!;
+      i = p;
+    }
+    a[i] = v;
+  }
+  pop(): number {
+    const a = this.items;
+    const top = a[0]!;
+    const last = a.pop()!;
+    if (a.length) {
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1;
+        if (l >= a.length) break;
+        const r = l + 1;
+        const c = r < a.length && this.key[a[r]!]! < this.key[a[l]!]! ? r : l;
+        if (this.key[a[c]!]! >= this.key[last]!) break;
+        a[i] = a[c]!;
+        i = c;
+      }
+      a[i] = last;
+    }
+    return top;
+  }
+}
+
+/** One leg of the route, from a to b, as a list of grid points (world x, z). */
+function leg(
+  a: [number, number],
+  b: [number, number],
+  height: (x: number, z: number) => number,
+  extra: CostField,
+  plan: RoutePlan,
+): [number, number][] {
+  const c = plan.cell ?? 12;
+  const margin = Math.max(220, Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.6);
+  const x0 = Math.min(a[0], b[0]) - margin;
+  const z0 = Math.min(a[1], b[1]) - margin;
+  const nx = Math.ceil((Math.max(a[0], b[0]) + margin - x0) / c) + 1;
+  const nz = Math.ceil((Math.max(a[1], b[1]) + margin - z0) / c) + 1;
+  const N = nx * nz;
+  const hs = new Float32Array(N);
+  const ex = new Float32Array(N);
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) {
+      const x = x0 + i * c;
+      const z = z0 + j * c;
+      hs[i * nz + j] = height(x, z);
+      ex[i * nz + j] = extra(x, z);
+    }
+  }
+  const node = (p: [number, number]): number => {
+    const i = Math.min(nx - 1, Math.max(0, Math.round((p[0] - x0) / c)));
+    const j = Math.min(nz - 1, Math.max(0, Math.round((p[1] - z0) / c)));
+    return i * nz + j;
+  };
+  const start = node(a);
+  const goal = node(b);
+  const gi = Math.floor(goal / nz);
+  const gj = goal % nz;
+  // A* over (node, heading) states: turning costs, so the road runs in long traverses and turns
+  // back in a few real hairpins instead of zigzagging every few metres.
+  const D = STEPS.length;
+  const S = N * D;
+  const g = new Float32Array(S).fill(Infinity);
+  const f = new Float64Array(S).fill(Infinity);
+  const from = new Int32Array(S).fill(-1);
+  const closed = new Uint8Array(S);
+  const heap = new Heap(f);
+  const unit = STEPS.map(([di, dj]) => {
+    const l = Math.hypot(di, dj);
+    return [di / l, dj / l] as const;
+  });
+  const turnK = plan.turn ?? 45;
+  const si = Math.floor(start / nz);
+  const sj = start % nz;
+  const h0 = Math.hypot(gi - si, gj - sj) * c;
+  for (let d = 0; d < D; d++) {
+    const st = start * D + d;
+    g[st] = 0;
+    f[st] = h0;
+    heap.push(st);
+  }
+  const maxG = plan.grade;
+  // Near the ends (junctions on sloping ground) the grade may be exceeded a little.
+  const nearEnd = 40 / c;
+  const joinR = 30 / c;
+  let found = -1;
+  while (heap.size) {
+    const cur = heap.pop();
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    const cn = Math.floor(cur / D);
+    const cd = cur - cn * D;
+    if (cn === goal) {
+      found = cur;
+      break;
+    }
+    const ci = Math.floor(cn / nz);
+    const cj = cn % nz;
+    const fromStart = Math.hypot(ci - si, cj - sj);
+    const fromGoal = Math.hypot(ci - gi, cj - gj);
+    const loose = fromStart < nearEnd || fromGoal < nearEnd;
+    // Out-of-bounds ground (another road) may be crossed only right at the ends, so a road
+    // leaves the one it starts on, and meets the one it ends on, more or less square to it.
+    const atEnd = fromStart < joinR || fromGoal < joinR;
+    const [ux, uz] = unit[cd]!;
+    for (let d = 0; d < D; d++) {
+      const [di, dj] = STEPS[d]!;
+      const ni = ci + di;
+      const nj = cj + dj;
+      if (ni < 0 || nj < 0 || ni >= nx || nj >= nz) continue;
+      const nb = ni * nz + nj;
+      const ns = nb * D + d;
+      if (closed[ns]) continue;
+      // Out of bounds, except right at the ends (a road joins another there).
+      // Into a no-go cell only straight out of the start or straight in to the goal (a junction).
+      let e = ex[nb]!;
+      if (e === Infinity && atEnd) {
+        const away = Math.hypot(ni - si, nj - sj) > fromStart && fromStart < joinR;
+        const closer = Math.hypot(ni - gi, nj - gj) < fromGoal && fromGoal < joinR;
+        if (away || closer) e = 3;
+      }
+      if (e === Infinity) continue;
+      // A long step must not hop over a road or a no-go strip either.
+      if (!atEnd && (Math.abs(di) > 1 || Math.abs(dj) > 1)) {
+        let blocked = false;
+        for (const t of MID) {
+          const m = Math.round(ci + di * t) * nz + Math.round(cj + dj * t);
+          if (ex[m] === Infinity) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+      }
+      const len = Math.hypot(di, dj) * c;
+      const grade = Math.abs(hs[nb]! - hs[cn]!) / len;
+      if (grade > maxG * (loose ? 1.8 : 1)) continue;
+      const r = grade / maxG;
+      const [vx, vz] = unit[d]!;
+      const turn = cn === start ? 0 : 1 - (ux * vx + uz * vz);
+      const cost = len * (1 + 0.5 * r * r + e) + turnK * turn;
+      const ng = g[cur]! + cost;
+      if (ng < g[ns]!) {
+        g[ns] = ng;
+        from[ns] = cur;
+        f[ns] = ng + Math.hypot(gi - ni, gj - nj) * c;
+        heap.push(ns);
+      }
+    }
+  }
+  if (found < 0) {
+    // No way through within the grade: a straight line (the road builder then bridges or cuts).
+    console.warn(`route planner: no path from ${a} to ${b} within ${(maxG * 100).toFixed(0)} %`);
+    return [[a[0], a[1]], [b[0], b[1]]];
+  }
+  const path: [number, number][] = [];
+  for (let k = found; k !== -1; k = from[k]!) {
+    const n = Math.floor(k / D);
+    path.push([x0 + Math.floor(n / nz) * c, z0 + (n % nz) * c]);
+  }
+  path.reverse();
+  path[0] = [a[0], a[1]];
+  path[path.length - 1] = [b[0], b[1]];
+  return path;
+}
+
+/**
+ * A leg whose own stretches keep apart: where the path comes back within `gap` metres of itself
+ * (two legs of a switchback stacked too tightly on a steep face), the ground around the later
+ * stretch is made dearer and the leg laid again, a few times at most.
+ */
+function spacedLeg(
+  a: [number, number],
+  b: [number, number],
+  height: (x: number, z: number) => number,
+  extra: CostField,
+  plan: RoutePlan,
+): [number, number][] {
+  const gap = plan.gap ?? 0;
+  let path = leg(a, b, height, extra, plan);
+  if (!gap) return path;
+  const pen: [number, number][] = [];
+  const cost: CostField = (x, z) => {
+    const e = extra(x, z);
+    for (const [px, pz] of pen) if (Math.abs(px - x) < 16 && Math.abs(pz - z) < 16) return e === Infinity ? e : e + 6;
+    return e;
+  };
+  const along: number[] = [0];
+  for (let tries = 0; tries < 4; tries++) {
+    along.length = 1;
+    for (let i = 1; i < path.length; i++) along.push(along[i - 1]! + Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]));
+    const close: [number, number][] = [];
+    for (let i = 0; i < path.length; i++) {
+      for (let j = i + 1; j < path.length; j++) {
+        if (along[j]! - along[i]! < gap * 4) continue;
+        if (Math.hypot(path[j]![0] - path[i]![0], path[j]![1] - path[i]![1]) < gap) close.push(path[j]!);
+      }
+    }
+    if (!close.length) break;
+    pen.push(...close);
+    const again = leg(a, b, height, cost, plan);
+    if (again.length < 3) break;
+    path = again;
+  }
+  return path;
+}
+
+/** Douglas-Peucker thinning (m tolerance), keeping both ends. */
+function thin(pts: [number, number][], tol: number): [number, number][] {
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop()!;
+    const [ax, az] = pts[i]!;
+    const [bx, bz] = pts[j]!;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const l2 = dx * dx + dz * dz || 1;
+    let worst = -1;
+    let at = -1;
+    for (let k = i + 1; k < j; k++) {
+      const [px, pz] = pts[k]!;
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
+      const d = Math.hypot(px - ax - t * dx, pz - az - t * dz);
+      if (d > worst) {
+        worst = d;
+        at = k;
+      }
+    }
+    if (worst > tol) {
+      keep[at] = 1;
+      stack.push([i, at], [at, j]);
+    }
+  }
+  return pts.filter((_, k) => keep[k]);
+}
+
+/**
+ * Opens each sharp turn (a switchback, where the planner turns round on one grid node) into a
+ * teardrop loop of the given radius that bulges out beyond the apex, so the hairpin has a
+ * drivable radius and its two legs come in well apart.
+ */
+function openHairpins(pts: [number, number][], radius: number): [number, number][] {
+  const out: [number, number][] = [pts[0]!];
+  for (let i = 1; i + 1 < pts.length; i++) {
+    const [ax, az] = pts[i - 1]!;
+    const [px, pz] = pts[i]!;
+    const [bx, bz] = pts[i + 1]!;
+    let ux = px - ax;
+    let uz = pz - az;
+    let vx = bx - px;
+    let vz = bz - pz;
+    const lu = Math.hypot(ux, uz) || 1;
+    const lv = Math.hypot(vx, vz) || 1;
+    ux /= lu;
+    uz /= lu;
+    vx /= lv;
+    vz /= lv;
+    // Turning by more than ~110 degrees here (not right at a junction: the loop would reach it).
+    const [x0, z0] = pts[0]!;
+    const [x1, z1] = pts[pts.length - 1]!;
+    const nearEnd = Math.min(Math.hypot(px - x0, pz - z0), Math.hypot(px - x1, pz - z1)) < radius * 2.5;
+    if (ux * vx + uz * vz > -0.35 || nearEnd) {
+      out.push(pts[i]!);
+      continue;
+    }
+    // Forward (beyond the apex) and across (from the incoming leg towards the outgoing one).
+    let fx = ux - vx;
+    let fz = uz - vz;
+    const lf = Math.hypot(fx, fz) || 1;
+    fx /= lf;
+    fz /= lf;
+    let sx = -fz;
+    let sz = fx;
+    if (sx * (bx - ax) + sz * (bz - az) < 0) {
+      sx = -sx;
+      sz = -sz;
+    }
+    const R = radius;
+    const loop: [number, number][] = [
+      [px - fx * R * 0.2 - sx * R * 0.75, pz - fz * R * 0.2 - sz * R * 0.75],
+      [px + fx * R * 0.55 - sx * R * 0.7, pz + fz * R * 0.55 - sz * R * 0.7],
+      [px + fx * R * 1.05, pz + fz * R * 1.05],
+      [px + fx * R * 0.55 + sx * R * 0.7, pz + fz * R * 0.55 + sz * R * 0.7],
+      [px - fx * R * 0.2 + sx * R * 0.75, pz - fz * R * 0.2 + sz * R * 0.75],
+    ];
+    out.push(...loop);
+  }
+  out.push(pts[pts.length - 1]!);
+  return out;
+}
+
+/**
+ * Control points for a road through the waypoints, following the terrain within `plan.grade`.
+ * Consecutive points are at least ~14 m apart so the curve through them stays smooth.
+ */
+export function planRoute(waypoints: [number, number][], height: (x: number, z: number) => number, extra: CostField, plan: RoutePlan): [number, number][] {
+  const out: [number, number][] = [];
+  // The legs already laid, bucketed: a later leg keeps clear of them (except where it starts,
+  // on the end of the previous one).
+  const B = 16;
+  const clear = 18;
+  const laid = new Map<number, [number, number][]>();
+  const key = (i: number, j: number): number => (i + 4096) * 8192 + (j + 4096);
+  const nearLaid = (x: number, z: number): boolean => {
+    const bi = Math.floor(x / B);
+    const bj = Math.floor(z / B);
+    for (let a = -2; a <= 2; a++) {
+      for (let b = -2; b <= 2; b++) {
+        for (const [px, pz] of laid.get(key(bi + a, bj + b)) ?? []) if (Math.hypot(px - x, pz - z) < clear) return true;
+      }
+    }
+    return false;
+  };
+  const avoid: CostField = (x, z) => (laid.size && nearLaid(x, z) ? Infinity : extra(x, z));
+  for (let k = 0; k + 1 < waypoints.length; k++) {
+    const path = spacedLeg(waypoints[k]!, waypoints[k + 1]!, height, avoid, plan);
+    for (const [px, pz] of path) {
+      const kk = key(Math.floor(px / B), Math.floor(pz / B));
+      const list = laid.get(kk);
+      if (list) list.push([px, pz]);
+      else laid.set(kk, [[px, pz]]);
+    }
+    const pts = thin(path, 3.5);
+    for (let i = k === 0 ? 0 : 1; i < pts.length; i++) {
+      const p = pts[i]!;
+      const last = out[out.length - 1];
+      const isEnd = k + 2 === waypoints.length && i === pts.length - 1;
+      if (last && Math.hypot(p[0] - last[0], p[1] - last[1]) < 14) {
+        if (isEnd && out.length > 1) out[out.length - 1] = p;
+        continue;
+      }
+      out.push(p);
+    }
+  }
+  return plan.hairpin ? openHairpins(out, plan.hairpin) : out;
+}

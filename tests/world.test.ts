@@ -6,6 +6,7 @@ import { applyTune, stockTune } from '../src/vehicle/tuning';
 import { loadModels } from './helpers/models';
 import { CARS } from '../src/game/catalog';
 import { LapTimer } from '../src/game/laps';
+import { LIMIT } from '../src/world/layout';
 import { DRIFT, RACE } from '../src/world/map';
 import { ASPHALT, GRASS, SurfaceMap } from '../src/world/surface';
 import { TrackLine } from '../src/world/track';
@@ -70,10 +71,10 @@ describe('circuits', () => {
       expect(minGap).toBeGreaterThan(clearance);
       const maxCurv = Math.max(...Array.from(line.curv, Math.abs));
       expect(1 / maxCurv).toBeGreaterThan(18);
-      // Everything inside the 2 km world, walls included.
+      // Everything on the island, walls included.
       for (let i = 0; i < line.n; i++) {
-        expect(Math.abs(line.x[i]!) + def.width / 2 + def.runoff).toBeLessThan(995);
-        expect(Math.abs(line.z[i]!) + def.width / 2 + def.runoff).toBeLessThan(995);
+        expect(Math.abs(line.x[i]!) + def.width / 2 + def.runoff).toBeLessThan(LIMIT);
+        expect(Math.abs(line.z[i]!) + def.width / 2 + def.runoff).toBeLessThan(LIMIT);
       }
     });
   }

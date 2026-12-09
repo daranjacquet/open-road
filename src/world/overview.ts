@@ -1,6 +1,5 @@
 import type { Heightmap } from './heightmap';
-import { AVENUES, STREETS } from './city';
-import { LAKE, lakeRadius, PLACES, WATER_LEVEL } from './layout';
+import { PLACES, RESERVOIR, reservoirDistance, WATER_LEVEL } from './layout';
 import { surfaceOf, type RoadLine } from './roadline';
 import type { BuiltTrack } from './track';
 
@@ -34,17 +33,17 @@ export function overviewPixels(hm: Heightmap, splat: Uint8Array): Uint8ClampedAr
       let r: number;
       let gg: number;
       let b: number;
-      if (h < WATER_LEVEL - 0.05 && Math.hypot(x - LAKE.x, z - LAKE.z) < lakeRadius(x, z) + 40) {
-        r = 52;
-        gg = 104;
-        b = 128;
-        d[o] = r;
-        d[o + 1] = gg;
-        d[o + 2] = b;
+      const sea = h < WATER_LEVEL - 0.05;
+      if (sea || (h < RESERVOIR.y - 0.05 && reservoirDistance(x, z) < 6)) {
+        // Shallow water lighter, deep water darker.
+        const depth = Math.min(1, Math.max(0, ((sea ? WATER_LEVEL : RESERVOIR.y) - h) / 28));
+        d[o] = 70 - 40 * depth;
+        d[o + 1] = 132 - 52 * depth;
+        d[o + 2] = 150 - 30 * depth;
         d[o + 3] = 255;
         continue;
       }
-      const t = Math.min(1, Math.max(0, h / 200));
+      const t = Math.min(1, Math.max(0, h / 320));
       r = 92 + 70 * t;
       gg = 124 + 20 * t;
       b = 70 + 60 * t;
@@ -62,11 +61,16 @@ export function overviewPixels(hm: Heightmap, splat: Uint8Array): Uint8ClampedAr
       r += (140 - r) * dirt;
       gg += (110 - gg) * dirt;
       b += (80 - b) * dirt;
-      if (h > 215) {
-        const snow = Math.min(1, (h - 215) / 40);
-        r += (235 - r) * snow;
-        gg += (238 - gg) * snow;
-        b += (242 - b) * snow;
+      // Sand on the beaches, bare rock on the high summits.
+      const sand = splat[sp + 1]! / 255;
+      r += (222 - r) * sand;
+      gg += (204 - gg) * sand;
+      b += (150 - b) * sand;
+      if (h > 380) {
+        const rock = Math.min(1, (h - 380) / 80);
+        r += (150 - r) * rock;
+        gg += (144 - gg) * rock;
+        b += (136 - b) * rock;
       }
       d[o] = r * shade;
       d[o + 1] = gg * shade;
@@ -88,19 +92,6 @@ export function drawOverview(hm: Heightmap, roads: RoadLine[], pixels: Uint8Clam
   g.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, px, px), 0, 0);
 
   const P = (x: number, z: number): [number, number] => [(x + half) / scale, (z + half) / scale];
-  // City blocks and streets.
-  const [cx0, cz0] = P(AVENUES[0]! - 7, STREETS[0]! - 7);
-  const [cx1, cz1] = P(AVENUES[AVENUES.length - 1]! + 7, STREETS[STREETS.length - 1]! + 7);
-  g.fillStyle = '#8b8d92';
-  g.fillRect(cx0, cz0, cx1 - cx0, cz1 - cz0);
-  g.fillStyle = '#b9b6ae';
-  for (let i = 0; i + 1 < AVENUES.length; i++) {
-    for (let j = 0; j + 1 < STREETS.length; j++) {
-      const [a, bb] = P(AVENUES[i]! + 7, STREETS[j]! + 7);
-      const [c, e] = P(AVENUES[i + 1]! - 7, STREETS[j + 1]! - 7);
-      g.fillRect(a, bb, c - a, e - bb);
-    }
-  }
   const stroke = (pts: [number, number][], width: number, color: string, closed = false): void => {
     g.beginPath();
     pts.forEach(([x, z], i) => (i ? g.lineTo(...P(x, z)) : g.moveTo(...P(x, z))));
@@ -116,12 +107,6 @@ export function drawOverview(hm: Heightmap, roads: RoadLine[], pixels: Uint8Clam
     for (let i = 0; i < t.line.n; i += 2) pts.push([t.line.x[i]!, t.line.z[i]!]);
     stroke(pts, t.line.def.width / scale + 1.5, '#2b2d31', true);
   }
-  // Test area pads.
-  g.fillStyle = '#5d6066';
-  const [tx0, tz0] = P(-160, -160);
-  g.fillRect(tx0, tz0, 320 / scale, 320 / scale);
-  const [sx0, sz0] = P(-14, 180);
-  g.fillRect(sx0, sz0, 28 / scale, 680 / scale);
   // Airfield: runway, taxiway, apron.
   g.fillStyle = '#4a4c52';
   const rect = (x0: number, z0: number, x1: number, z1: number): void => {
@@ -132,7 +117,8 @@ export function drawOverview(hm: Heightmap, roads: RoadLine[], pixels: Uint8Clam
   const af = PLACES.airfield;
   rect(af.x0, af.z - 22, af.x1, af.z + 22);
   rect(af.x0 + 60, af.z + 58, af.x1 - 60, af.z + 74);
-  rect(560, af.z + 74, 820, af.z + 138);
+  const ax = af.x0 + (af.x1 - af.x0) * 0.55;
+  rect(ax - 130, af.z + 74, ax + 130, af.z + 138);
   g.fillStyle = '#e8e8e2';
   rect(af.x0 + 20, af.z - 1, af.x1 - 20, af.z + 1);
   for (const r of roads) {

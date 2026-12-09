@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createPhysics, FIXED_DT } from '../src/core/physics';
 import { CARS } from '../src/game/catalog';
 import { Vehicle } from '../src/vehicle/Vehicle';
-import { DRIFT, LAKE, lakeRadius, LIMIT, PLACES, RACE, WATER_LEVEL } from '../src/world/layout';
+import { DRIFT, LIMIT, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from '../src/world/layout';
 import { roadSurfaces } from '../src/world/roadline';
 import { createTerrainCollider } from '../src/world/terrain';
 import { TrackLine } from '../src/world/track';
@@ -23,14 +23,14 @@ describe('world generation', () => {
     expect(diff).toBe(0);
   });
 
-  it('keeps every road within its grade, inside the world and out of the lake', () => {
+  it('keeps every road within its grade, inside the world and out of the water', () => {
     for (const r of world.roads) {
       expect(r.maxGradeOver(10), r.def.id).toBeLessThan((r.def.maxGrade ?? 0.09) + 0.012);
       for (let i = 0; i < r.n; i += 5) {
         expect(Math.abs(r.x[i]!), r.def.id).toBeLessThan(LIMIT - 60);
         expect(Math.abs(r.z[i]!), r.def.id).toBeLessThan(LIMIT - 60);
-        const inLake = Math.hypot(r.x[i]! - LAKE.x, r.z[i]! - LAKE.z) < lakeRadius(r.x[i]!, r.z[i]!) + 10;
-        if (inLake) expect(r.y[i]!, `${r.def.id} over the lake`).toBeGreaterThan(WATER_LEVEL + 1);
+        expect(r.y[i]!, `${r.def.id} above the sea`).toBeGreaterThan(WATER_LEVEL + 1);
+        if (reservoirDistance(r.x[i]!, r.z[i]!) < 4) expect(r.y[i]!, `${r.def.id} over the reservoir`).toBeGreaterThan(RESERVOIR.y + 1);
       }
     }
   });
@@ -48,20 +48,24 @@ describe('world generation', () => {
     }
   });
 
-  it('keeps the ground flat under the test area, the city, the circuits and the airfield', () => {
+  it('keeps the ground flat under the airport, downtown, the port and the circuits', () => {
     const { hm } = world;
-    const points: [number, number][] = [
-      [-150, -150], [150, 150], [0, 840], [-300, 100],
-      [300, -840], [850, 240], [575, -300],
-      [PLACES.airfield.x0, PLACES.airfield.z], [PLACES.airfield.x1, PLACES.airfield.z],
-    ];
+    const points: [number, number, number][] = [];
+    for (const p of PADS.filter((q) => !q.natural && q.rect)) {
+      const [x0, z0, x1, z1] = p.rect!;
+      for (const fx of [0.1, 0.5, 0.9]) for (const fz of [0.1, 0.5, 0.9]) points.push([x0 + (x1 - x0) * fx, z0 + (z1 - z0) * fz, p.y]);
+    }
     for (const def of [RACE, DRIFT]) {
       const line = new TrackLine(def);
       for (let i = 0; i < line.n; i += 25) {
-        for (const off of [0, def.width / 2 + def.runoff]) points.push([line.x[i]! + line.leftX(i) * off, line.z[i]! + line.leftZ(i) * off]);
+        for (const off of [0, def.width / 2 + def.runoff]) points.push([line.x[i]! + line.leftX(i) * off, line.z[i]! + line.leftZ(i) * off, def.y ?? 0]);
       }
     }
-    for (const [x, z] of points) expect(Math.abs(hm.heightAt(x, z)), `${x}, ${z}`).toBeLessThan(0.05);
+    for (const [x, z, y] of points) {
+      // Roads crossing a flat area sit a few centimetres on top of it.
+      if (world.roads.some((r) => r.nearest(x, z).dist < r.def.width / 2 + 3)) continue;
+      expect(Math.abs(hm.heightAt(x, z) - y), `${x}, ${z}`).toBeLessThan(0.05);
+    }
   });
 
   it('never lets the ground poke through the asphalt, junctions included', () => {
@@ -93,8 +97,8 @@ describe('world generation', () => {
     const { RAPIER } = physics;
     let worst = 0;
     for (let k = 0; k < 400; k++) {
-      const x = ((k * 7919) % 3800) - 1900 + 0.37;
-      const z = ((k * 104729) % 3800) - 1900 + 0.61;
+      const x = ((k * 7919) % 5800) - 2900 + 0.37;
+      const z = ((k * 104729) % 5800) - 2900 + 0.61;
       const hit = physics.world.castRay(new RAPIER.Ray({ x, y: 1000, z }, { x: 0, y: -1, z: 0 }), 2000, true);
       expect(hit).not.toBeNull();
       worst = Math.max(worst, Math.abs(1000 - hit!.timeOfImpact - world.hm.heightAt(x, z)));
@@ -104,14 +108,17 @@ describe('world generation', () => {
 });
 
 describe('driving the new roads', () => {
-  it('a sedan climbs the steepest stretch of the ring road from a standstill', async () => {
-    const pass = world.roads.find((r) => r.def.id === 'ring')!;
-    // Steepest 40 m uphill, away from bridges (the heightfield is carved to the road there).
+  it('a sedan climbs the steepest stretch of the touge from a standstill', async () => {
+    const pass = world.roads.find((r) => r.def.id === 'touge')!;
+    // Steepest 40 m uphill on a straight (the car drives with the wheel centred), away from
+    // bridges (the heightfield is carved to the road there).
     let best = 0;
     let at = 0;
     const k = 20;
-    for (let i = 0; i + k < pass.n; i++) {
+    for (let i = 5; i + k + 10 < pass.n; i++) {
       if (pass.bridge[i] || pass.bridge[i + k]) continue;
+      const turn = Math.abs(Math.atan2(pass.tx[i - 5]! * pass.tz[i + k + 10]! - pass.tz[i - 5]! * pass.tx[i + k + 10]!, pass.tx[i - 5]! * pass.tx[i + k + 10]! + pass.tz[i - 5]! * pass.tz[i + k + 10]!));
+      if (turn > 0.15) continue;
       const g = (pass.y[i + k]! - pass.y[i]!) / (k * pass.ds);
       if (g > best) {
         best = g;
@@ -134,7 +141,8 @@ describe('driving the new roads', () => {
     console.log('pass grade', (best * 100).toFixed(1), '% climbed', (p.y - pass.y[start]!).toFixed(1), 'm at', car.speedKmh.toFixed(0), 'km/h');
     expect(best).toBeGreaterThan(0.07);
     expect(p.y - pass.y[start]!).toBeGreaterThan(4);
-    expect(car.speedKmh).toBeGreaterThan(25);
+    // 12 % at 70 % throttle: a family car pulls up it, if not fast.
+    expect(car.speedKmh).toBeGreaterThan(20);
   }, 60_000);
 });
 
@@ -170,7 +178,7 @@ describe('rally stages', () => {
 
   it('has hills and both asphalt and gravel on the rally stage', async () => {
     const { surfaceOf } = await import('../src/world/roadline');
-    const stage = world.roads.find((r) => r.def.id === 'stage')!;
+    const stage = world.roads.find((r) => r.def.id === 'rally-south')!;
     const kinds = new Set<string>();
     let climb = 0;
     for (let i = 1; i < stage.n; i++) {

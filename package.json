@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "models": "node scripts/build-models.mjs",
+    "bake:routes": "BAKE=1 vitest run tests/routes-baked.test.ts",
     "lint": "eslint .",
     "check": "npm run lint && npm run typecheck && npm test"
   },

@@ -3,12 +3,15 @@
  * the roads carved in. Headless (no three.js rendering, no physics), deterministic.
  */
 import { Heightmap } from './heightmap';
-import { baseDetail, baseHeight, baseLow, CELL, CELLS, DRIFT, lakeShape, LAKE, PADS, padDistance, padInset, RACE, rimHeight, ROADS, type Pad } from './layout';
-import { sampledField, smoothstep } from './noise';
+import { erode, naturalHeight, ShoreField } from './island';
+import { CELL, CELLS, DRIFT, PADS, padDistance, padInset, RACE, RESERVOIR, reservoirDistance, ROADS, WATER_LEVEL, WORLD_SIZE, type Pad } from './layout';
+import { smoothstep } from './noise';
 import { carveRoads, RoadLine } from './roadline';
+import { BAKED_ROUTES } from './routes.baked';
+import { planRoute } from './routeplan';
 import { TrackLine, type TrackDef } from './track';
 
-/** Height of a road surface across a flat area (just above the asphalt and ground there). */
+/** Height of a road surface above a flat area (just above the asphalt and ground there). */
 export const ROAD_ON_PAD = 0.03;
 
 export interface World {
@@ -42,7 +45,7 @@ function padBounds(p: Pad): [number, number, number, number] {
   return [cx - r - f, cz - r - f, cx + r + f, cz + r + f];
 }
 
-/** Keep a circuit, its run-off and walls flat at 0: max weight over discs along its line. */
+/** Keep a circuit, its run-off and walls flat at its height: max weight over discs along its line. */
 function flattenTrack(hm: Heightmap, def: TrackDef): void {
   const line = new TrackLine(def);
   const r = def.width / 2 + def.runoff + 14;
@@ -80,60 +83,143 @@ function flattenTrack(hm: Heightmap, def: TrackDef): void {
   for (let ix = bx0; ix <= bx1; ix++) {
     for (let iz = bz0; iz <= bz1; iz++) {
       const k = hm.index(ix, iz);
-      hm.heights[k] = hm.heights[k]! * (1 - w[k]!);
+      hm.heights[k] = hm.heights[k]! + ((def.y ?? 0) - hm.heights[k]!) * w[k]!;
     }
   }
 }
 
 /**
- * Coarse field (32 m cells) of how far the nearest road is, mapped to 0.38 next to a road and 1 far
- * from it: the relief is calmed around roads.
+ * The reservoir: a bowl below its surface, banks rising to just above it all round (gently, over
+ * up to 140 m, so a low saddle becomes a natural-looking bank), except on the north side where the
+ * dam closes the valley: there the bank is only the dam's width and the valley floor stays below.
  */
-function valleyField(size: number): (x: number, z: number) => number {
-  const c = 32;
-  const n = Math.ceil(size / c) + 1;
-  const half = size / 2;
-  const v = new Float32Array(n * n);
-  const segs: number[] = [];
-  // Stages and trails keep the hills around them (that is the point of them).
-  for (const r of ROADS) {
-    if (r.stage) continue;
-    for (let i = 0; i + 1 < r.points.length; i++) segs.push(...r.points[i]!, ...r.points[i + 1]!);
+function shapeReservoir(hm: Heightmap): void {
+  const R = RESERVOIR;
+  const reach = Math.max(R.rx, R.rz) * 1.3 + 160;
+  const ix0 = Math.max(0, Math.floor((R.x - reach + hm.half) / hm.cell));
+  const ix1 = Math.min(hm.n, Math.ceil((R.x + reach + hm.half) / hm.cell));
+  const iz0 = Math.max(0, Math.floor((R.z - reach + hm.half) / hm.cell));
+  const iz1 = Math.min(hm.n, Math.ceil((R.z + reach + hm.half) / hm.cell));
+  for (let ix = ix0; ix <= ix1; ix++) {
+    const x = hm.coord(ix);
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const z = hm.coord(iz);
+      const d = reservoirDistance(x, z);
+      const k = hm.index(ix, iz);
+      const h = hm.heights[k]!;
+      if (d < 0) {
+        // The bed: down to 14 m deep in the middle, a shelf near the shore.
+        const bed = R.y - 1.5 - 12.5 * smoothstep(0, 120, -d);
+        hm.heights[k] = Math.min(h, bed + Math.max(0, d + 25) * 0.06);
+        continue;
+      }
+      const dam = isDamSide(x, z);
+      const bankWidth = dam ? 14 : 140;
+      if (d > bankWidth) continue;
+      const bank = R.y + 1.2 + d * (dam ? 0 : 0.04);
+      const w = 1 - smoothstep(dam ? 8 : 20, bankWidth, d);
+      if (h < bank) hm.heights[k] = h + (bank - h) * w;
+    }
+  }
+}
+
+/** The dam's side of the reservoir: the north shore, facing down the valley. */
+export function isDamSide(x: number, z: number): boolean {
+  const a = Math.atan2(z - RESERVOIR.z, x - RESERVOIR.x);
+  return a < -1.0 && a > -2.2;
+}
+
+/**
+ * What the route planner pays per metre on top of the distance: water and the reservoir are out of
+ * bounds, built areas cost more, and so does running along an existing road; circuits and existing
+ * roads cannot be crossed (a new road meets another at its ends only).
+ */
+function routeCost(roads: RoadLine[]): (x: number, z: number) => number {
+  const C = 8;
+  const n = Math.ceil(WORLD_SIZE / C);
+  const half = WORLD_SIZE / 2;
+  const cost = new Float32Array(n * n);
+  const mark = (xs: Float64Array, zs: Float64Array, count: number, reach: number, value: number): void => {
+    const r = Math.ceil(reach / C);
+    for (let i = 0; i < count; i += 2) {
+      const x = xs[i]!;
+      const z = zs[i]!;
+      const ci = Math.round((x + half) / C);
+      const cj = Math.round((z + half) / C);
+      for (let a = -r; a <= r; a++) {
+        for (let b = -r; b <= r; b++) {
+          const ii = ci + a;
+          const jj = cj + b;
+          if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+          if (Math.hypot(ii * C - half - x, jj * C - half - z) > reach) continue;
+          cost[ii * n + jj] = Math.max(cost[ii * n + jj]!, value);
+        }
+      }
+    }
+  };
+  for (const r of roads) {
+    mark(r.x, r.z, r.n, 32, 3);
+    mark(r.x, r.z, r.n, r.def.width / 2 + 4, Infinity);
+  }
+  for (const def of [RACE, DRIFT]) {
+    const t = new TrackLine(def);
+    mark(t.x, t.z, t.n, def.width / 2 + def.runoff + 6, Infinity);
   }
   for (let i = 0; i < n; i++) {
-    const x = i * c - half;
+    const x = i * C - half;
     for (let j = 0; j < n; j++) {
-      const z = j * c - half;
-      let best = Infinity;
-      for (let k = 0; k < segs.length; k += 4) {
-        const ax = segs[k]!;
-        const az = segs[k + 1]!;
-        const dx = segs[k + 2]! - ax;
-        const dz = segs[k + 3]! - az;
-        const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-        const d = (x - ax - t * dx) ** 2 + (z - az - t * dz) ** 2;
-        if (d < best) best = d;
+      const z = j * C - half;
+      const k = i * n + j;
+      if (cost[k] === Infinity) continue;
+      if (reservoirDistance(x, z) < 12) {
+        cost[k] = Infinity;
+        continue;
       }
-      v[i * n + j] = 0.38 + 0.62 * smoothstep(70, 480, Math.sqrt(best));
+      for (const p of PADS) if (padDistance(p, x, z) === 0) cost[k] = cost[k]! + (p.natural ? 1 : 4);
     }
   }
   return (x, z) => {
-    const gx = Math.min(n - 1.001, Math.max(0, (x + half) / c));
-    const gz = Math.min(n - 1.001, Math.max(0, (z + half) / c));
+    const i = Math.min(n - 1, Math.max(0, Math.round((x + half) / C)));
+    const j = Math.min(n - 1, Math.max(0, Math.round((z + half) / C)));
+    return cost[i * n + j]!;
+  };
+}
+
+/**
+ * The natural relief on an 8 m grid, its steepest faces eroded to scree slopes (no ground steeper
+ * than about 33 degrees), read back bilinearly.
+ */
+function naturalField(size: number, shore: ShoreField): (x: number, z: number) => number {
+  const step = 8;
+  const n = Math.ceil(size / step) + 1;
+  const half = size / 2;
+  const v = new Float32Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) v[i * n + j] = naturalHeight(i * step - half, j * step - half, shore.at(i * step - half, j * step - half));
+  erode(v, n, step, 0.65, 40);
+  const max = n - 1.0001;
+  return (x, z) => {
+    let gx = (x + half) / step;
+    let gz = (z + half) / step;
+    gx = gx < 0 ? 0 : gx > max ? max : gx;
+    gz = gz < 0 ? 0 : gz > max ? max : gz;
     const i = Math.floor(gx);
     const j = Math.floor(gz);
     const fx = gx - i;
     const fz = gz - j;
-    const a = v[i * n + j]!;
-    const b = v[(i + 1) * n + j]!;
-    const d = v[i * n + j + 1]!;
-    const e = v[(i + 1) * n + j + 1]!;
-    return (a * (1 - fx) + b * fx) * (1 - fz) + (d * (1 - fx) + e * fx) * fz;
+    const o = i * n + j;
+    return (v[o]! + (v[o + n]! - v[o]!) * fx) * (1 - fz) + (v[o + 1]! + (v[o + n + 1]! - v[o + 1]!) * fx) * fz;
   };
 }
 
+export interface GenerateOptions {
+  /** Lay the planned roads out afresh instead of using the baked layouts (slow: seconds). */
+  replan?: boolean;
+  /** Receives each planned road's control points (to bake them). */
+  planned?: Record<string, [number, number][]>;
+}
+
 /** Generate the whole terrain and the road network. */
-export function generateWorld(times?: Record<string, number>): World {
+export function generateWorld(times?: Record<string, number>, opts: GenerateOptions = {}): World {
   let t0 = performance.now();
   const lap = (k: string): void => {
     if (!times) return;
@@ -142,16 +228,16 @@ export function generateWorld(times?: Record<string, number>): World {
     t0 = now;
   };
   const hm = new Heightmap(CELLS, CELL);
-  const valley = valleyField(hm.size);
-  // Large shapes on an 8 m grid, small bumps at every vertex.
-  const low = sampledField(hm.size, 8, (x, z) => baseLow(x, z, valley(x, z)));
-  lap('low');
-  hm.fill((x, z) => low(x, z) + baseDetail(x, z));
+  const shore = new ShoreField(hm.size);
+  lap('shore');
+  // The relief is smooth (no detail finer than ~250 m): sampled on an 8 m grid, read bilinearly.
+  const low = naturalField(hm.size, shore);
+  hm.fill(low);
   lap('fill');
 
   for (const p of PADS) {
     const c = p.rect ? [(p.rect[0] + p.rect[2]) / 2, (p.rect[1] + p.rect[3]) / 2] : [p.disc![0], p.disc![1]];
-    const y = p.natural ? baseHeight(c[0]!, c[1]!, valley(c[0]!, c[1]!)) + p.y : p.y;
+    const y = p.natural ? low(c[0]!, c[1]!) + p.y : p.y;
     const [x0, z0, x1, z1] = padBounds(p);
     flatten(hm, x0, z0, x1, z1, (x, z) => 1 - smoothstep(0, p.falloff, padDistance(p, x, z)), y);
   }
@@ -159,58 +245,27 @@ export function generateWorld(times?: Record<string, number>): World {
   flattenTrack(hm, RACE);
   flattenTrack(hm, DRIFT);
   lap('tracks');
-
-  // Lake and shore.
-  const lr = LAKE.r * 1.3 + 160;
-  const lakeW = { y: 0, w: 0 };
-  {
-    const ix0 = Math.max(0, Math.floor((LAKE.x - lr + hm.half) / hm.cell));
-    const ix1 = Math.min(hm.n, Math.ceil((LAKE.x + lr + hm.half) / hm.cell));
-    const iz0 = Math.max(0, Math.floor((LAKE.z - lr + hm.half) / hm.cell));
-    const iz1 = Math.min(hm.n, Math.ceil((LAKE.z + lr + hm.half) / hm.cell));
-    for (let ix = ix0; ix <= ix1; ix++) {
-      for (let iz = iz0; iz <= iz1; iz++) {
-        [lakeW.y, lakeW.w] = lakeShape(hm.coord(ix), hm.coord(iz));
-        if (lakeW.w <= 0) continue;
-        const k = hm.index(ix, iz);
-        hm.heights[k] = hm.heights[k]! + (lakeW.y - hm.heights[k]!) * lakeW.w;
-      }
-    }
-  }
-
-  lap('lake');
-  // Mountains along the world edge.
-  const band = Math.ceil((hm.half - 1790) / hm.cell) + 1;
-  for (let ix = 0; ix <= hm.n; ix++) {
-    const edgeX = ix < band || ix > hm.n - band;
-    for (let iz = 0; iz <= hm.n; iz++) {
-      if (!edgeX && iz >= band && iz <= hm.n - band) {
-        iz = hm.n - band;
-        continue;
-      }
-      const add = rimHeight(hm.coord(ix), hm.coord(iz));
-      if (add > 0) hm.heights[hm.index(ix, iz)] += add;
-    }
-  }
-
-  lap('rim');
+  shapeReservoir(hm);
+  lap('reservoir');
   // Roads, in order: a road that starts or ends on an earlier one takes its height there.
   const natural = (x: number, z: number): number => hm.heightAt(x, z);
   // The flat areas the spurs start from (asphalt already there): never carved, and a road crossing
   // them stays just on top of them.
-  const startPads = PADS.filter((p) => p.name === 'test area' || p.name === 'city' || p.name === 'airfield');
+  const startPads = PADS.filter((p) => !p.natural);
   // 12 m in from their edges, so a road passing just outside still carves its verge.
   const inStartPad = (x: number, z: number): boolean => startPads.some((p) => padInset(p, x, z) >= 12);
-  const floorAt = (x: number, z: number): number => (inStartPad(x, z) ? ROAD_ON_PAD : -Infinity);
+  const padFloor = (x: number, z: number): number => {
+    const p = startPads.find((q) => padInset(q, x, z) >= 12);
+    return p ? p.y + ROAD_ON_PAD : -Infinity;
+  };
   const roads: RoadLine[] = [];
   for (const def of ROADS) {
     // An end that lands on an earlier road is moved exactly onto its centre line and takes its
     // height there, so the two meet without a gap or a step.
-    const points = def.points.map((p) => [...p] as [number, number]);
     const join = (p: [number, number]): number | undefined => {
       for (const r of roads) {
         const near = r.nearest(p[0], p[1]);
-        if (near.dist < 15) {
+        if (near.dist < 45) {
           p[0] = r.x[near.i]!;
           p[1] = r.z[near.i]!;
           return r.y[near.i]!;
@@ -218,13 +273,57 @@ export function generateWorld(times?: Record<string, number>): World {
       }
       return undefined;
     };
+    // Ends that land on an earlier road are moved onto it before the road is laid out, so the
+    // planner aims for the junction itself.
+    // A planned road also gets an approach point square to the road it joins, so it meets it at
+    // a right angle rather than running alongside.
+    const waypoints = def.points.map((p) => [...p] as [number, number]);
+    if (!def.closed) {
+      const approach = (end: [number, number], toward: [number, number]): [number, number] | undefined => {
+        if (join(end) === undefined || !def.plan) return undefined;
+        for (const r of roads) {
+          const near = r.nearest(end[0], end[1]);
+          if (near.dist > 1) continue;
+          const nx = r.leftX(near.i);
+          const nz = r.leftZ(near.i);
+          const side = nx * (toward[0] - end[0]) + nz * (toward[1] - end[1]) >= 0 ? 1 : -1;
+          const out = r.def.width / 2 + 30;
+          return [end[0] + nx * side * out, end[1] + nz * side * out];
+        }
+        return undefined;
+      };
+      const first = approach(waypoints[0]!, waypoints[1]!);
+      const last = approach(waypoints[waypoints.length - 1]!, waypoints[waypoints.length - 2]!);
+      if (last) waypoints.splice(waypoints.length - 1, 0, last);
+      if (first) waypoints.splice(1, 0, first);
+    }
+    // Laying a road out over the terrain takes a while: the layouts are baked (routes.baked.ts,
+    // checked against a fresh plan by the tests) and planned here only when asked to.
+    let points = waypoints;
+    if (def.plan) {
+      const baked = opts.replan ? undefined : BAKED_ROUTES[def.id];
+      points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : planRoute(waypoints, natural, routeCost(roads), def.plan);
+      if (opts.planned) opts.planned[def.id] = points.map((p) => [p[0], p[1]] as [number, number]);
+    }
     const pinned = { ...def, points };
     if (!def.closed) {
       const startY = join(points[0]!);
       const endY = join(points[points.length - 1]!);
-      if (pinned.startY === undefined) pinned.startY = startY;
-      if (pinned.endY === undefined) pinned.endY = endY;
+      // A free end (not on another road) meets the ground there: no dead end in a deep cutting.
+      const free = (p: [number, number]): number => Math.max(padFloor(p[0], p[1]), natural(p[0], p[1]));
+      if (pinned.startY === undefined) pinned.startY = startY ?? free(points[0]!);
+      if (pinned.endY === undefined) pinned.endY = endY ?? free(points[points.length - 1]!);
     }
+    // Over the sea the road stays above the water: a causeway, or a bridge deck high above it.
+    // The deck clears the water most over deep water (the approaches rise to it).
+    const deck = def.deck ?? 2;
+    const floorAt = (x: number, z: number): number => {
+      const h = natural(x, z);
+      const over = h < WATER_LEVEL + 2.5 ? WATER_LEVEL + 2 + (deck - 2) * smoothstep(WATER_LEVEL, WATER_LEVEL - 5, h) : -Infinity;
+      // Along the reservoir the road keeps above its banks.
+      const shore = reservoirDistance(x, z) < 25 ? RESERVOIR.y + 1.8 : -Infinity;
+      return Math.max(padFloor(x, z), over, shore);
+    };
     roads.push(new RoadLine(pinned, natural, floorAt));
   }
   lap('roads');

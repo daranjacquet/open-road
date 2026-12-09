@@ -1,0 +1,73 @@
+# The island (map remake, December 2026)
+
+Working plan for the new world. Branch `island`; merged into `main` once the island is playable
+(terrain, roads, city, airport). Coordinates: x east, z south (the in-game map draws -z up = north).
+
+## Size and relief
+
+- World square 6144 m (`WORLD_SIZE`), terrain cell 4 m (1536 cells). Sea level 0.
+- The island: a closed, smoothed coastline (`COAST` in `island.ts`), about 5 x 5 km, plus an islet
+  off the east coast. Signed distance to the coast is computed once on a 16 m grid.
+- Relief rules (the request: "changements de hauteur linéaires et pas brusques"):
+  - no small bumps: the shortest noise wavelength on open land is ~250 m;
+  - slopes rise and fall gradually (smoothstep profiles, long wavelengths), the mountains are
+    shaped by a few hand-placed massifs with low-frequency ridges, then blurred;
+  - coasts: sandy beaches (gentle) or low bluffs, a shallow shelf, then deep water.
+- Central massif: main summit ~520 m north-west of centre, second peak east, a saddle between
+  them (the touge pass), a reservoir in a high valley to the north-east, held by a dam.
+
+## Places (all approved by the user)
+
+| Place | Where (approx.) | Notes |
+|---|---|---|
+| City | south-east, around the bay (x 500..2000, z 500..1850) | flat downtown on the bay, hills behind (SF-like), several street grids at angles + curved hillside roads + boulevards, park, elevated metro viaduct. Twin towers kept (`twinTower()` untouched). |
+| Commercial port | bay west shore (~800, 1750) | containers, gantry cranes, ships, warehouses |
+| Beach + marina + lighthouse | bay east shore (~1700, 1950), cape (~2400, 1500) | boardwalk, sailboats, huts |
+| Suspension bridge + islet | east coast (~2420, -500) to islet (x 2550..2900, z -900..-100) | abandoned military base on the islet (hangars, bunkers, old runway, wrecks) |
+| Airport | north-west plain, runway along x at z ~ -1750 | long runway, terminal with jet bridges, control tower, hangars; F-16 start |
+| Fishing village | north coast (~300, -2450) | harbour, boats |
+| Mountain village | east slopes on the touge road | |
+| Farming village, farms, wind farm | west plains and western hills | fields, barns, silos, turbines on the crests |
+| Dam + reservoir | north-east valley | road on the crest |
+| Touge pass | over the saddle | hairpins, guardrails, lanterns, shrine and viewpoint at the top, timed both ways |
+| Rally stages | west forest slopes (gravel), south foothills (mixed) | timed |
+| Off-road | quarry/mine in the north-west foothills, backcountry trails | |
+| Quarry and mine | north-west foothills | terraced pit, machines, mine tunnels |
+| Tunnel | cross-island road under the ridge | long, lit |
+| Stunt park | east plain | ramps, loop, half-pipe, container jump, targets |
+| Circuits | Grand Prix (south-west plain), drift (near the port) | kept from the old map |
+| Secrets | everywhere | caves, wrecks, hidden viewpoints, collectibles |
+| Ring highway | ~400 m inland all around | 2 x 2 lanes, viaducts, junctions |
+
+## Systems (approved)
+
+Day/night cycle, weather (rain = wet grip, mountain fog), road traffic, timed events with
+records, and a settings panel for traffic density, weather and time of day.
+
+## Phases
+
+1. Island terrain, coast, sea, smooth relief, new layout data.
+2. Ring highway, mountain roads (touge, rally, trails), tunnel, suspension bridge.
+3. City (hilly, non-grid) with the twin towers; villages.
+4. Airport, port, beach/marina/lighthouse, dam, quarry/mine, base, farms/wind, stunt park, secrets.
+5. Textures and visual quality (ground, water, vegetation), view distance, performance.
+6. Day/night, weather, traffic, timed events, settings.
+
+## How the roads are laid out
+
+Mountain and country roads are not drawn by hand: `src/world/routeplan.ts` finds them over the
+terrain between a few waypoints, like a road builder would. It is an A* search over (position,
+heading) on a 10–12 m grid, 32 directions, with a grade limit per road, a cost for turning (long
+traverses, few hairpins), no crossing of other roads or circuits, and a square approach where a
+road meets another. Sharp turns are opened into teardrop hairpins of a given radius, and a leg
+whose switchbacks stack too tightly is laid again.
+
+Planning takes ~2 s, so the result is baked into `src/world/routes.baked.ts`. After changing the
+terrain (`island.ts`), the pads or a planned road, run `npm run bake:routes`; the test
+`tests/routes-baked.test.ts` fails while the bake is stale.
+
+Network in the mountains: the village road (east plain → mountain village), the mountain road
+(highway north of the city → mountain village), the touge (village → hairpins up the east face →
+pass on the summit ridge → north face → reservoir → dam → north highway), the summit 4x4 trail
+(west, past the quarry, to the summit itself). The tunnel will be added in phase 2 as its own
+road under the ridge.

@@ -83,7 +83,7 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
   group.name = 'airfield';
   const b = new StaticBatch(physics);
   const a = PLACES.airfield;
-  const y = 0;
+  const y = a.y;
   const len = a.x1 - a.x0;
   const cx = (a.x0 + a.x1) / 2;
   const zc = a.z;
@@ -165,7 +165,8 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
   // Taxiway edge lights (blue) and holding points.
   const tz = zc + 66;
   const links = [a.x0 + 70, cx, a.x1 - 70];
-  const apron = { x0: 690 - 130, x1: 690 + 130 };
+  const AX = a.x0 + (a.x1 - a.x0) * 0.55;
+  const apron = { x0: AX - 130, x1: AX + 130 };
   for (let x = a.x0 + 60; x <= a.x1 - 60; x += 30) {
     for (const side of [-1, 1]) {
       // Not across the openings to the links (runway side) or to the apron.
@@ -245,7 +246,7 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
   }
 
   // ---- apron: parking stands with yellow lead-in lines, hangars, tower ----
-  const ax = 690;
+  const ax = AX;
   decal(b, m.asphalt, ax, y + 0.022, tz + 40, 260, 64);
   surface.fillRect(ax - 130, tz, ax + 130, tz + 72, ASPHALT);
   decal(b, yellow, ax, y + 0.031, tz + 9.5, 250, 0.3);
