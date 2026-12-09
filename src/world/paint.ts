@@ -41,6 +41,8 @@ export interface GroundCover {
   splat: Uint8Array;
   /** Per terrain vertex: 1 where nothing grows (buildings, circuits, water, roads). */
   bare: Uint8Array;
+  /** Per terrain vertex: how thick the grass grows in relief (0..255; 0 on roads, sand, fields, rock). */
+  grass: Uint8Array;
 }
 
 function hash2(a: number, b: number): number {
@@ -161,5 +163,33 @@ export function paintGround(hm: Heightmap, roadEdge: Float32Array, roads: readon
       }
     }
   }
-  return { splat, bare };
+  // Grass in relief: open meadows, thinning under the trees, on dusty ground and steep slopes, up
+  // towards the summits and out of the city; none on roads, sand, fields or anything built.
+  const grass = new Uint8Array(v * v);
+  for (let ix = 1; ix < v - 1; ix++) {
+    const x = hm.coord(ix);
+    for (let iz = 1; iz < v - 1; iz++) {
+      const k = hm.index(ix, iz);
+      if (bare[k]) continue;
+      const o = k * 4;
+      if (splat[o + 2]! > 5) continue;
+      const z = hm.coord(iz);
+      const h = hm.heights[k]!;
+      const gx = hm.get(ix - 1, iz) - hm.get(ix + 1, iz);
+      const gz = hm.get(ix, iz - 1) - hm.get(ix, iz + 1);
+      const ny = (2 * hm.cell) / Math.sqrt(gx * gx + gz * gz + 4 * hm.cell * hm.cell);
+      const cx = Math.max(CITY.x0 - x, 0, x - CITY.x1);
+      const cz = Math.max(CITY.z0 - z, 0, z - CITY.z1);
+      const g =
+        (1 - splat[o]! / 255) ** 2 *
+        (1 - splat[o + 1]! / 255) *
+        (1 - 0.75 * (splat[o + 3]! / 255)) *
+        smoothstep(3, 6, roadEdge[k]!) *
+        smoothstep(0.72, 0.84, ny) *
+        (1 - smoothstep(380, 450, h)) *
+        smoothstep(20, 80, Math.hypot(cx, cz));
+      grass[k] = Math.round(255 * g);
+    }
+  }
+  return { splat, bare, grass };
 }

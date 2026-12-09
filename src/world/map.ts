@@ -15,6 +15,8 @@ import { buildSigns } from './signs';
 import { buildStages, type Stage } from './stages';
 import { SurfaceMap } from './surface';
 import { createTerrainCollider, createTerrainView, splatTexture } from './terrain';
+import { createGrass } from './grass';
+import type { Heightmap } from './heightmap';
 import { buildTunnels, TUNNEL_ROOF, tunnelMaterials, tunnelsOf } from './tunnel';
 import { buildTrack, trackMaterials, type BuiltTrack } from './track';
 import { createVegetation } from './vegetation';
@@ -139,7 +141,10 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   // No tree in a building or a car park laid out after the trees were scattered.
   const vegetation = createVegetation(physics, clearOf(data.trees, [...places.footprints, ...sites.footprints], 2));
   group.add(vegetation.group);
-  const water = createWater();
+  // Grass in relief, none in a building or car park laid out after it was painted.
+  const grass = createGrass(hm, clearGrass(hm, data.grass, [...places.footprints, ...sites.footprints], 3), terrain.heightTexture, terrain.macroNoise);
+  group.add(grass.group);
+  const water = createWater({ heights: terrain.heightTexture, cell: hm.cell, half: hm.half, verts: hm.verts });
   group.add(water.mesh);
   lap('trees');
   physics.surfaceAt = surfaceLookup(surface);
@@ -250,7 +255,8 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
       places.update(camPos);
       sites.update(seconds);
       secrets.update(seconds);
-      vegetation.update(camPos, player);
+      vegetation.update(camPos, player, seconds);
+      grass.update(seconds, camera, player);
       water.update(seconds);
       city.update(seconds);
       city.furniture.update();
@@ -264,6 +270,20 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
 }
 
 /** The trees (packed, TREE_STRIDE floats each) not within `margin` of any of these convex footprints. */
+/** The grass density with every footprint's box (grown by `margin`) cleared. */
+function clearGrass(hm: Heightmap, density: Uint8Array, footprints: [number, number][][], margin: number): Uint8Array {
+  for (const f of footprints) {
+    const xs = f.map((p) => p[0]);
+    const zs = f.map((p) => p[1]);
+    const ix0 = Math.max(0, Math.floor((Math.min(...xs) - margin + hm.half) / hm.cell));
+    const ix1 = Math.min(hm.n, Math.ceil((Math.max(...xs) + margin + hm.half) / hm.cell));
+    const iz0 = Math.max(0, Math.floor((Math.min(...zs) - margin + hm.half) / hm.cell));
+    const iz1 = Math.min(hm.n, Math.ceil((Math.max(...zs) + margin + hm.half) / hm.cell));
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) density[hm.index(ix, iz)] = 0;
+  }
+  return density;
+}
+
 function clearOf(trees: Float32Array, footprints: [number, number][][], margin: number): Float32Array {
   const boxes = footprints.map((f) => {
     let x0 = Infinity;

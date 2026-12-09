@@ -50,7 +50,7 @@ records, and a settings panel for traffic density, weather and time of day.
 2. Ring highway, mountain roads (touge, rally, trails), tunnel, suspension bridge.
 3. City (hilly, non-grid) with the twin towers; villages.
 4. Airport, port, beach/marina/lighthouse, dam, quarry/mine, base, farms/wind, stunt park, secrets (done, see below).
-5. Textures and visual quality (ground, water, vegetation), view distance, performance.
+5. Textures and visual quality (ground, water, vegetation), view distance, performance (done, see below).
 6. Day/night, weather, traffic, timed events, settings.
 
 ## How the roads are laid out
@@ -141,3 +141,28 @@ of boxes would do) on the pads of `layout.ts`, with their roads in `layout.ts` (
   the car lands still, undamaged).
 - The summit viewpoint on the touge is a terrace at road height on the crest (it lay on a 10 %
   slope, its parapet in the air); trees inside any building or car park footprint are left out.
+
+## Phase 5: visual quality (December 2026)
+
+- Tone mapping: Khronos PBR Neutral at exposure 0.46 instead of ACES at 0.6 (ACES washed the sky
+  out to white and the grass to pale grey; the neutral curve keeps hues, highlights still roll off).
+- Grass in relief (`src/world/grass.ts`): tufts on a grid that follows the camera, two rings (0.5 m
+  spacing, six blades of three segments, out to 20 m; 1.15 m, four wider single-triangle blades,
+  out to 55 m), placed, coloured and swayed in the vertex shader. Each tuft belongs to a world cell
+  (it stays put as the camera moves), stands on the terrain's own triangles (the collider's split),
+  grows where `GroundCover.grass` (baked in the worker: no bare ground, dirt, sand, fields, steep
+  slopes, summits or city, thinner under trees, faded off road edges) says so, and shrinks into the
+  ground at the ring's edge. Its colour is the terrain's grass colour at the root (same macro
+  noise). Tufts behind the camera are skipped before any texture read; the grass lies flat within
+  2 m of the player's car. Building and car park footprints laid out later are cleared on load.
+- Water (`water.ts`): the standard material with the depth of the bed below read from the terrain
+  heights: turquoise and clear in the shallows, deep blue offshore, surf bands running up the beach
+  and a wet line at the edge, three ripple layers turned against each other from a texture of 22
+  short-crested waves (four long ones made stripes converging on the horizon), flattened with
+  distance (no sparkle).
+- Trees (`vegetation.ts`): firs of five tiers with ragged, drooping rims, broadleaves of four
+  lumpy leaf masses and a branch, vertex colours from dark underneath to light on top, a sway in the
+  wind growing towards the crown; far models of 10 to 16 triangles. Drawn out to 2.4 km (was 1.9).
+- Cost: render time per view (dev build, 951 x 1081 at pixel ratio 1.5) about the
+  same as before (1.3 to 3.3 ms), 120 fps in the meadow with the grass (display cap), CPU 3 ms a
+  frame.

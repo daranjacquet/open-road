@@ -17,6 +17,8 @@ export interface WorldData {
   roads: RoadLineData[];
   /** Ground cover per terrain vertex (see `GroundCover.splat`). */
   splat: Uint8Array;
+  /** Grass in relief per terrain vertex (see `GroundCover.grass`). */
+  grass: Uint8Array;
   trees: Float32Array;
   overview: Uint8ClampedArray;
   /** Time spent on each step (ms). */
@@ -43,12 +45,12 @@ export function buildWorldData(): WorldData {
   lap('overview');
   const city = planCity(world.roads, world.hm);
   lap('city');
-  return { heights: world.hm.heights, roads: world.roads.map((r) => r.toData(world.roads)), splat: cover.splat, trees, overview, times, city };
+  return { heights: world.hm.heights, roads: world.roads.map((r) => r.toData(world.roads)), splat: cover.splat, grass: cover.grass, trees, overview, times, city };
 }
 
 /** The buffers to move (not copy) out of the worker. */
 export function transferList(d: WorldData): ArrayBuffer[] {
-  const list = [d.heights, d.splat, d.trees, d.overview].map((a) => a.buffer as ArrayBuffer);
+  const list = [d.heights, d.splat, d.grass, d.trees, d.overview].map((a) => a.buffer as ArrayBuffer);
   for (const r of d.roads) list.push(...[r.x, r.z, r.y, r.tx, r.tz, r.ground, r.bridge].map((a) => a.buffer as ArrayBuffer));
   return list;
 }

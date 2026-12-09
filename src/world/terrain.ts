@@ -20,6 +20,10 @@ const DRAW_DISTANCE = 7600;
 export interface TerrainView {
   group: THREE.Group;
   material: THREE.MeshStandardMaterial;
+  /** The heights (R float per vertex, column-major: x along rows) and the macro colour noise the
+   * ground is shaded with (for what grows on it). */
+  heightTexture: THREE.DataTexture;
+  macroNoise: THREE.DataTexture;
   /** Pick each chunk's level of detail and cull it against the camera. */
   update(camera: THREE.Camera): void;
   dispose(): void;
@@ -380,9 +384,12 @@ export function createTerrainView(hm: Heightmap, splat: THREE.DataTexture, holes
       }
     }
   };
+  const [heightTexture, , , macroNoise] = material.userData.textures as THREE.DataTexture[];
   return {
     group,
     material,
+    heightTexture: heightTexture!,
+    macroNoise: macroNoise!,
     update,
     dispose() {
       for (const g of geos) g.dispose();
