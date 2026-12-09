@@ -272,6 +272,18 @@ export const ROADS: RoadDef[] = [
     plan: { grade: 0.07, hairpin: 14 },
     points: [[-1895, 300], [-1780, 200], [-1700, 120], [-1820, 0], [-1960, -120], [-2040, -300]],
   },
+  {
+    // From the mountain road up to the head of the southern valley, straight through the ridge in
+    // a 600 m tunnel, and out on the north face to the touge.
+    id: 'tunnel',
+    name: 'Tunnel road',
+    width: 9,
+    maxGrade: 0.08,
+    smoothing: 30,
+    plan: { grade: 0.075, turn: 120, hairpin: 16, gap: 30 },
+    tunnel: { from: [-325, -372], to: [-271, -925] },
+    points: [[545, 40], [-325, -372], [-271, -925], [-144, -1045]],
+  },
 ];
 
 // ---- places -------------------------------------------------------------------------------------------

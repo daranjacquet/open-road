@@ -1,11 +1,13 @@
+import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createPhysics, FIXED_DT } from '../src/core/physics';
+import { createPhysics, FIXED_DT, GROUP, groups } from '../src/core/physics';
 import { CARS } from '../src/game/catalog';
 import { Vehicle } from '../src/vehicle/Vehicle';
 import { DRIFT, LIMIT, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from '../src/world/layout';
-import { roadSurfaces } from '../src/world/roadline';
+import { roadSurfaces, TUNNEL_COVER } from '../src/world/roadline';
 import { createTerrainCollider } from '../src/world/terrain';
 import { TrackLine } from '../src/world/track';
+import { buildTunnels, tunnelMaterials, tunnelsOf } from '../src/world/tunnel';
 import { generateWorld, type World } from '../src/world/worldgen';
 
 let world: World;
@@ -76,6 +78,8 @@ describe('world generation', () => {
     world.roads.forEach((r, ri) => {
       const hw = r.def.width / 2;
       for (let i = 0; i < r.n; i++) {
+        // Underground: the hillside is over the road there (the tunnel's own walls and vault).
+        if (r.tunnel && i >= r.tunnel[0] && i <= r.tunnel[1]) continue;
         for (const f of [-1, -0.5, 0, 0.5, 1]) {
           const off = f * hw;
           const d = hm.heightAt(r.x[i]! + r.leftX(i) * off, r.z[i]! + r.leftZ(i) * off) - surfaces[ri]!(i, off);
@@ -88,6 +92,20 @@ describe('world generation', () => {
     });
     console.log('highest ground relative to the asphalt', worst.toFixed(3), 'm at', where);
     expect(worst).toBeLessThan(0);
+  });
+
+  it('runs the tunnel road under the ridge, with rock over it all the way', () => {
+    const r = world.roads.find((q) => q.def.id === 'tunnel')!;
+    expect(r.tunnel).not.toBeNull();
+    const [a, b] = r.tunnel!;
+    expect((b - a) * r.ds).toBeGreaterThan(400);
+    for (let i = a; i <= b; i++) expect(r.ground[i]! - r.y[i]!).toBeGreaterThan(TUNNEL_COVER - 0.5);
+    // The portals' cuttings bite into the first few metres; past them the hillside is untouched.
+    const inner = Math.round(30 / r.ds);
+    for (let i = a + inner; i <= b - inner; i++) expect(world.hm.heightAt(r.x[i]!, r.z[i]!) - r.y[i]!).toBeGreaterThan(TUNNEL_COVER - 0.5);
+    // Gentle inside, and the ground at each portal comes down to the road (a cutting into it).
+    expect(Math.abs(r.y[b]! - r.y[a]!) / ((b - a) * r.ds)).toBeLessThan(0.065);
+    for (const p of [a - 3, b + 3]) expect(world.hm.heightAt(r.x[p]!, r.z[p]!)).toBeLessThan(r.y[p]!);
   });
 
   it('matches the physics heightfield exactly', async () => {
@@ -144,6 +162,60 @@ describe('driving the new roads', () => {
     expect(p.y - pass.y[start]!).toBeGreaterThan(1.5);
     // 11 % at 70 % throttle: a family car pulls away up it.
     expect(car.speedKmh).toBeGreaterThan(20);
+  }, 60_000);
+});
+
+describe('the tunnel', () => {
+  it('lets a car drive in through the portal (through the hillside) and on under the ridge', async () => {
+    const physics = await createPhysics();
+    const { RAPIER } = physics;
+    createTerrainCollider(physics, world.hm);
+    const tunnels = tunnelsOf(world.roads);
+    buildTunnels(physics, tunnels, tunnelMaterials());
+    const t = tunnels[0]!;
+    const r = t.road;
+    // The road itself: boxes under its samples (the game uses a trimesh).
+    const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler(0, 0, 0, 'YXZ');
+    for (let i = t.a - 40; i < t.b; i++) {
+      const len = Math.hypot(r.x[i + 1]! - r.x[i]!, r.z[i + 1]! - r.z[i]!);
+      const yaw = Math.atan2(r.x[i + 1]! - r.x[i]!, r.z[i + 1]! - r.z[i]!);
+      // Tilted to the grade, so the boxes meet without steps.
+      q.setFromEuler(e.set(-Math.atan2(r.y[i + 1]! - r.y[i]!, len), yaw, 0));
+      physics.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(r.def.width / 2, 0.25, len / 2 + 0.05)
+          .setTranslation((r.x[i]! + r.x[i + 1]!) / 2, (r.y[i]! + r.y[i + 1]!) / 2 - 0.25, (r.z[i]! + r.z[i + 1]!) / 2)
+          .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
+        body,
+      );
+    }
+    const def = CARS.find((c) => c.id === 'sedan')!;
+    const s0 = t.a - 12;
+    const yaw0 = Math.atan2(r.tx[s0]!, r.tz[s0]!);
+    const car = new Vehicle(physics, def.cfg, r.x[s0]!, r.z[s0]!, yaw0);
+    car.placeAt(r.x[s0]!, r.y[s0]! + 0.9, r.z[s0]!, yaw0);
+    for (let k = 0; k < 120 * 10; k++) {
+      const p = car.body.translation();
+      car.setTerrainContact(!t.inside(p.x, p.y, p.z));
+      // Keep to the lane: steer towards a point 15 m ahead on the road.
+      const near = r.nearest(p.x, p.z).i;
+      const ahead = Math.min(r.n - 1, near + 8);
+      const q = car.body.rotation();
+      const heading = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+      let err = Math.atan2(r.x[ahead]! - p.x, r.z[ahead]! - p.z) - heading;
+      err = Math.atan2(Math.sin(err), Math.cos(err));
+      car.fixedUpdate(FIXED_DT, { throttle: car.speedKmh < 70 ? 0.6 : 0, brake: 0, steer: Math.max(-1, Math.min(1, err * 2)), handbrake: 0 });
+      physics.step();
+      car.afterPhysicsStep();
+    }
+    const p = car.body.translation();
+    const at = r.nearest(p.x, p.z);
+    console.log('tunnel run: sample', at.i, 'of', t.a, '-', t.b, 'off', at.dist.toFixed(1), 'm, height over road', (p.y - r.y[at.i]!).toFixed(2), car.speedKmh.toFixed(0), 'km/h');
+    expect(at.i).toBeGreaterThan(t.a + 60);
+    expect(at.dist).toBeLessThan(r.def.width / 2);
+    expect(Math.abs(p.y - r.y[at.i]!)).toBeLessThan(1.5);
   }, 60_000);
 });
 

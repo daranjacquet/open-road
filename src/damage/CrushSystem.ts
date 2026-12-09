@@ -97,7 +97,7 @@ export class CrushSystem {
 
   private readonly ray: RAPIER.Ray;
   private readonly envelope: RAPIER.Cuboid;
-  private readonly filter = groups(GROUP.RAY, GROUP.WORLD | GROUP.PROP | GROUP.OUTLINE);
+  private readonly filter = groups(GROUP.RAY, GROUP.SOLID | GROUP.PROP | GROUP.OUTLINE);
   private readonly ev: CrushEvent;
   private readonly local: THREE.Vector3[];
   private readonly localDir: THREE.Vector3[];

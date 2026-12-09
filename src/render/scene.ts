@@ -8,6 +8,11 @@ export interface GameScene {
   sun: THREE.DirectionalLight;
   /** Keep the shadow frustum tight around a world position. */
   followSun(target: THREE.Vector3): void;
+  /**
+   * How far the camera is in under cover (0 out in the open, 1 deep in a tunnel): the sky's
+   * light (hemisphere and environment) fades, the sun is already shadowed by the vault.
+   */
+  shelter(k: number): void;
   resize(): void;
 }
 
@@ -82,12 +87,17 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   scene.add(sun);
   scene.add(sun.target);
 
-  const snap = 2 * S / 2048; // texel size: snap the light to avoid shadow shimmer
+  // In a tunnel the shadow map covers the whole tube (coarse, but all of it is in shade), so the
+  // vault keeps the sun off the walls far ahead too.
+  let wide = false;
+  let reach = S;
   const followSun = (target: THREE.Vector3): void => {
+    const snap = (2 * reach) / 2048; // texel size: snap the light to avoid shadow shimmer
     const x = Math.round(target.x / snap) * snap;
     const z = Math.round(target.z / snap) * snap;
+    const back = wide ? 400 : 120;
     sun.target.position.set(x, target.y, z);
-    sun.position.set(x + SUN_DIR.x * 120, target.y + SUN_DIR.y * 120, z + SUN_DIR.z * 120);
+    sun.position.set(x + SUN_DIR.x * back, target.y + SUN_DIR.y * back, z + SUN_DIR.z * back);
     sun.target.updateMatrixWorld();
   };
   followSun(new THREE.Vector3());
@@ -102,7 +112,23 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   window.addEventListener('resize', resize);
   resize();
 
-  return { renderer, scene, camera, sun, followSun, resize };
+  const shelter = (k: number): void => {
+    const f = 1 - 0.8 * Math.min(1, Math.max(0, k));
+    hemi.intensity = 0.3 * f;
+    scene.environmentIntensity = 0.3 * f;
+    const w = k > 0.02;
+    if (w === wide) return;
+    wide = w;
+    reach = w ? 330 : S;
+    sc.left = -reach;
+    sc.right = reach;
+    sc.top = reach;
+    sc.bottom = -reach;
+    sc.far = w ? 900 : 220;
+    sc.updateProjectionMatrix();
+  };
+
+  return { renderer, scene, camera, sun, followSun, shelter, resize };
 }
 
 /** The sky shader pins itself to the far plane (z = w); with a reversed depth buffer that is z = 0. */

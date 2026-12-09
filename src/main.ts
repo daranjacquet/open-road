@@ -80,6 +80,7 @@ async function boot(): Promise<void> {
 
   const rig = new CameraRig(gs.camera);
   rig.groundAt = map.heightAt;
+  rig.roofAt = map.roofAt;
   ParticlePool.groundAt = map.heightAt;
   rig.attachMouse(canvas);
   const audio = new GameAudio();

@@ -406,7 +406,10 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     // Guard rails: both sides of bridges, and the side where the ground falls away; never across a
     // junction. A highway has them all along, and a concrete barrier on its central reserve.
     const hw = road.def.width / 2;
-    const clearOf = (i: number, r0: number): boolean => !junctions.some(([jx, jz]) => (road.x[i]! - jx) ** 2 + (road.z[i]! - jz) ** 2 < r0 * r0);
+    const tun = road.tunnel;
+    // Not in a tunnel (its walls), nor right at a junction.
+    const clearOf = (i: number, r0: number): boolean =>
+      !(tun && i >= tun[0] - 3 && i <= tun[1] + 3) && !junctions.some(([jx, jz]) => (road.x[i]! - jx) ** 2 + (road.z[i]! - jz) ** 2 < r0 * r0);
     const gap = 20 + (highway ? hw : 0);
     for (const side of [1, -1]) {
       const off = (hw + 0.7) * side;

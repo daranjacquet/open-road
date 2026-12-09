@@ -373,7 +373,14 @@ function openHairpins(pts: [number, number][], radius: number): [number, number]
  * Control points for a road through the waypoints, following the terrain within `plan.grade`.
  * Consecutive points are at least ~14 m apart so the curve through them stays smooth.
  */
-export function planRoute(waypoints: [number, number][], height: (x: number, z: number) => number, extra: CostField, plan: RoutePlan): [number, number][] {
+export function planRoute(
+  waypoints: [number, number][],
+  height: (x: number, z: number) => number,
+  extra: CostField,
+  plan: RoutePlan,
+  /** Legs laid straight rather than over the ground (a tunnel). */
+  straight: (a: [number, number], b: [number, number]) => boolean = () => false,
+): [number, number][] {
   const out: [number, number][] = [];
   // The legs already laid, bucketed: a later leg keeps clear of them (except where it starts,
   // on the end of the previous one).
@@ -393,14 +400,23 @@ export function planRoute(waypoints: [number, number][], height: (x: number, z: 
   };
   const avoid: CostField = (x, z) => (laid.size && nearLaid(x, z) ? Infinity : extra(x, z));
   for (let k = 0; k + 1 < waypoints.length; k++) {
-    const path = spacedLeg(waypoints[k]!, waypoints[k + 1]!, height, avoid, plan);
+    const wa = waypoints[k]!;
+    const wb = waypoints[k + 1]!;
+    const direct = straight(wa, wb);
+    let path: [number, number][];
+    if (direct) {
+      // Points every ~20 m keep the curve through them straight.
+      const steps = Math.max(1, Math.round(Math.hypot(wb[0] - wa[0], wb[1] - wa[1]) / 20));
+      path = [];
+      for (let s = 0; s <= steps; s++) path.push([wa[0] + ((wb[0] - wa[0]) * s) / steps, wa[1] + ((wb[1] - wa[1]) * s) / steps]);
+    } else path = spacedLeg(wa, wb, height, avoid, plan);
     for (const [px, pz] of path) {
       const kk = key(Math.floor(px / B), Math.floor(pz / B));
       const list = laid.get(kk);
       if (list) list.push([px, pz]);
       else laid.set(kk, [[px, pz]]);
     }
-    const pts = thin(path, 3.5);
+    const pts = direct ? path : thin(path, 3.5);
     for (let i = k === 0 ? 0 : 1; i < pts.length; i++) {
       const p = pts[i]!;
       const last = out[out.length - 1];

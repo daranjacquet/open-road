@@ -77,6 +77,8 @@ export class Game {
   private readonly res: StepResult = { steps: 0, alpha: 0 };
   /** Simulated seconds (lap times use physics time, not the wall clock). */
   private simTime = 0;
+  /** Eased 0..1: how far the camera is in under a tunnel (see `GameScene.shelter`). */
+  private shelter = 0;
   private physMs = 0;
   private last = performance.now();
   private locIndex = 0;
@@ -469,7 +471,14 @@ export class Game {
   step(cmd: DriveInput): void {
     const cars = this.cars;
     const driving = this.mode === 'car';
-    for (let i = 0; i < cars.length; i++) if (!cars[i]!.stowed) cars[i]!.fixedUpdate(FIXED_DT, driving ? this.inputFor(cars[i]!, cmd) : IDLE);
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i]!;
+      if (c.stowed) continue;
+      // In a tunnel the car drives through the hillside's heightfield (its walls and road hold it).
+      const p = c.vehicle.body.translation();
+      c.vehicle.setTerrainContact(!this.d.map.inTunnel(p.x, p.y, p.z));
+      c.fixedUpdate(FIXED_DT, driving ? this.inputFor(c, cmd) : IDLE);
+    }
     const plane = this.plane;
     plane?.fixedUpdate(FIXED_DT, driving ? PARKED : this.flightCmd);
     // The aircraft's velocity going into the step: a crash stops it within the step.
@@ -645,6 +654,11 @@ export class Game {
       map.update(now / 1000, gs.camera, player.view.pos);
     }
     player.effects.shake = 0;
+    // Under a tunnel's vault the sky's light fades (eyes adjusting: over about half a second).
+    const cam = gs.camera.position;
+    const covered = map.inTunnel(cam.x, cam.y, cam.z) ? 1 : 0;
+    this.shelter += (covered - this.shelter) * Math.min(1, frameDt * 4);
+    gs.shelter(this.shelter);
     plane?.detail(gs.camera.position);
     this.lap('camera');
     gs.renderer.render(gs.scene, gs.camera);

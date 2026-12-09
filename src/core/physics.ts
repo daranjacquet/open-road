@@ -37,10 +37,14 @@ export const GROUP = {
   PROP: 0x0008,
   /** Visible-shell colliders of cars: only crumple-zone rays can see them (never the solver). */
   OUTLINE: 0x0010,
+  /** The terrain's heightfield (a car in a tunnel drives through it). */
+  TERRAIN: 0x0020,
   /** Membership of crumple-zone rays. */
   RAY: 0x8000,
   /** Ray queries for suspension only hit these. */
-  GROUND_RAY: 0x0001 | 0x0008,
+  GROUND_RAY: 0x0001 | 0x0008 | 0x0020,
+  /** Everything fixed: built world and terrain. */
+  SOLID: 0x0001 | 0x0020,
 } as const;
 
 export function groups(member: number, filter: number): number {

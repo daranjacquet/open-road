@@ -165,6 +165,16 @@ export class Vehicle {
     return d.setDensity(0).setFriction(0.35).setRestitution(0.05).setCollisionGroups(groups(GROUP.CHASSIS, 0xffff));
   }
 
+  /** False while in a tunnel: the car (and its wheels) go through the hillside's heightfield. */
+  private terrainContact = true;
+
+  setTerrainContact(on: boolean): void {
+    if (on === this.terrainContact) return;
+    this.terrainContact = on;
+    const g = groups(GROUP.CHASSIS, on ? 0xffff : 0xffff & ~GROUP.TERRAIN);
+    for (const c of this.core) c?.setCollisionGroups(g);
+  }
+
   private static outlineDesc(d: RAPIER.ColliderDesc): RAPIER.ColliderDesc {
     return d.setDensity(0).setCollisionGroups(groups(GROUP.OUTLINE, GROUP.RAY));
   }
@@ -179,6 +189,7 @@ export class Vehicle {
     if (c && this.core[index]) {
       world.removeCollider(this.core[index], false);
       this.core[index] = world.createCollider(Vehicle.coreDesc(c), this.body);
+      if (!this.terrainContact) this.core[index].setCollisionGroups(groups(GROUP.CHASSIS, 0xffff & ~GROUP.TERRAIN));
     }
     const o = RAPIER.ColliderDesc.convexHull(outline);
     if (o && this.outline[index]) {
@@ -684,7 +695,7 @@ export class Vehicle {
       const maxToi = w.susp.maxLen + R;
       const hit = w.detached
         ? null
-        : world.castRayAndGetNormal(ray, maxToi, true, undefined, groups(0xffff, GROUP.GROUND_RAY), undefined, body);
+        : world.castRayAndGetNormal(ray, maxToi, true, undefined, groups(0xffff, this.terrainContact ? GROUP.GROUND_RAY : GROUP.GROUND_RAY & ~GROUP.TERRAIN), undefined, body);
       if (hit) {
         const len = clamp(hit.timeOfImpact - R, w.susp.minLen, w.susp.maxLen);
         w.hit = true;

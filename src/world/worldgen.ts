@@ -302,7 +302,10 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     let points = waypoints;
     if (def.plan) {
       const baked = opts.replan ? undefined : BAKED_ROUTES[def.id];
-      points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : planRoute(waypoints, natural, routeCost(roads), def.plan);
+      points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : planRoute(waypoints, natural, routeCost(roads), def.plan, (a, b) => {
+            const t = def.tunnel;
+            return !!t && a[0] === t.from[0] && a[1] === t.from[1] && b[0] === t.to[0] && b[1] === t.to[1];
+          });
       if (opts.planned) opts.planned[def.id] = points.map((p) => [p[0], p[1]] as [number, number]);
     }
     const pinned = { ...def, points };

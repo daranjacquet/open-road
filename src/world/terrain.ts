@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { GROUP, groups, type Physics } from '../core/physics';
 import type { Heightmap } from './heightmap';
+import type { Hole } from './tunnel';
 
 /** Cells per chunk side (512 m chunks over a 1536-cell grid: 12 x 12 chunks). */
 const CHUNK = 128;
@@ -24,6 +25,9 @@ export interface TerrainView {
   dispose(): void;
 }
 
+/** Tunnel mouths the terrain shader can cut (two per tunnel). */
+const MAX_HOLES = 4;
+
 /** The heightfield collider: the open ground everywhere (its grip comes from the surface map). */
 export function createTerrainCollider(physics: Physics, hm: Heightmap): void {
   const { RAPIER, world } = physics;
@@ -32,7 +36,7 @@ export function createTerrainCollider(physics: Physics, hm: Heightmap): void {
     RAPIER.ColliderDesc.heightfield(hm.n, hm.n, hm.heights, { x: hm.size, y: 1, z: hm.size }, RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES)
       .setFriction(1.0)
       .setRestitution(0)
-      .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
+      .setCollisionGroups(groups(GROUP.TERRAIN, 0xffff)),
     body,
   );
   physics.groundColliders.add(collider.handle);
@@ -151,7 +155,7 @@ function noiseTexture(size: number, seed: number, smooth: boolean, k: number): T
  * flat chunk grids from the height texture, and whose colour mixes grass, forest floor, fields,
  * dirt, sand, rock on steep slopes and stony meadows on the summits.
  */
-function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture): THREE.MeshStandardMaterial {
+function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[]): THREE.MeshStandardMaterial {
   const ground = groundDetail();
   const heightTex = new THREE.DataTexture(hm.heights, hm.verts, hm.verts, THREE.RedFormat, THREE.FloatType);
   heightTex.magFilter = heightTex.minFilter = THREE.NearestFilter;
@@ -169,6 +173,10 @@ function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture): THREE.MeshSta
     uHalf: { value: hm.half },
     uVerts: { value: hm.verts },
     uLast: { value: hm.verts - 1 },
+    // Tunnel mouths: the ground is not drawn inside these boxes (centre; along axis; half sizes).
+    uHoleC: { value: Array.from({ length: MAX_HOLES }, (_, k) => new THREE.Vector3(holes[k]?.x ?? 0, holes[k]?.y ?? -1e5, holes[k]?.z ?? 0)) },
+    uHoleD: { value: Array.from({ length: MAX_HOLES }, (_, k) => new THREE.Vector2(holes[k]?.dx ?? 1, holes[k]?.dz ?? 0)) },
+    uHoleS: { value: Array.from({ length: MAX_HOLES }, (_, k) => new THREE.Vector3(holes[k]?.ha ?? 0, holes[k]?.hl ?? 0, holes[k]?.hh ?? 0)) },
   };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   mat.name = 'terrain';
@@ -216,8 +224,21 @@ vec3 gDetailN = vec3(0.0);
 uniform float uCell;
 uniform float uHalf;
 uniform float uVerts;
+uniform vec3 uHoleC[${MAX_HOLES}];
+uniform vec2 uHoleD[${MAX_HOLES}];
+uniform vec3 uHoleS[${MAX_HOLES}];
 varying vec3 vTWorld;
 varying vec3 vTNormal;`,
+      )
+      .replace(
+        '#include <clipping_planes_fragment>',
+        /* glsl */ `#include <clipping_planes_fragment>
+for (int k = 0; k < ${MAX_HOLES}; k++) {
+  vec3 hd = vTWorld - uHoleC[k];
+  float ha = dot(hd.xz, uHoleD[k]);
+  float hl = hd.x * uHoleD[k].y - hd.z * uHoleD[k].x;
+  if (abs(ha) < uHoleS[k].x && abs(hl) < uHoleS[k].y && abs(hd.y) < uHoleS[k].z) discard;
+}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -277,7 +298,7 @@ varying vec3 vTNormal;`,
 normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
       );
   };
-  mat.customProgramCacheKey = () => 'terrain-v4';
+  mat.customProgramCacheKey = () => 'terrain-v5';
   mat.userData.textures = [heightTex, splat, uniforms.uDetail.value, uniforms.uNoise.value, ground.shade, ground.slope, ground.patch];
   return mat;
 }
@@ -293,10 +314,10 @@ export function splatTexture(hm: Heightmap, data: Uint8Array): THREE.DataTexture
 }
 
 /** The visible terrain: 8 x 8 chunks, each drawn at the level of detail its distance calls for. */
-export function createTerrainView(hm: Heightmap, splat: THREE.DataTexture): TerrainView {
+export function createTerrainView(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[] = []): TerrainView {
   const group = new THREE.Group();
   group.name = 'terrain';
-  const material = terrainMaterial(hm, splat);
+  const material = terrainMaterial(hm, splat, holes);
   const geos = LODS.map((_, l) => chunkGeometry(l, hm.cell));
   const per = hm.n / CHUNK;
   const span = CHUNK * hm.cell;

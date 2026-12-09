@@ -209,7 +209,7 @@ export class PartsManager {
         .setMass(p.rule.mass)
         .setFriction(0.5)
         .setRestitution(0.2)
-        .setCollisionGroups(groups(GROUP.PART, GROUP.WORLD | GROUP.PROP | GROUP.PART)),
+        .setCollisionGroups(groups(GROUP.PART, GROUP.SOLID | GROUP.PROP | GROUP.PART)),
       body,
     );
     const v = this.vehicle.body.velocityAtPoint({ x: _w.x, y: _w.y, z: _w.z });
@@ -251,7 +251,7 @@ export class PartsManager {
         .setMass(24)
         .setFriction(0.8)
         .setRestitution(0.35)
-        .setCollisionGroups(groups(GROUP.PART, GROUP.WORLD | GROUP.PROP | GROUP.PART)),
+        .setCollisionGroups(groups(GROUP.PART, GROUP.SOLID | GROUP.PROP | GROUP.PART)),
       body,
     );
     const lv = v.body.velocityAtPoint({ x: _w.x, y: _w.y, z: _w.z });

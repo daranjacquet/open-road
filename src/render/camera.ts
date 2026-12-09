@@ -35,7 +35,10 @@ export class CameraRig {
   /** Debug/photo pose relative to the car (chassis frame); overrides the mode when set. */
   photo: { offset: THREE.Vector3; target: THREE.Vector3 } | null = null;
   /** Ground height under a point (the camera never goes below it). Installed by the map. */
-  groundAt: (x: number, z: number) => number = () => 0;
+  /** Ground under (x, z) for something at height y (a tunnel's floor when y is inside it). */
+  groundAt: (x: number, z: number, y?: number) => number = () => 0;
+  /** Highest the camera may go at (x, z) for a target at height y (a tunnel's vault). */
+  roofAt: (x: number, z: number, y: number) => number = () => Infinity;
   /** Transient shake amplitude (metres), decays on its own. Set by crashes. */
   shake = 0;
   /** Mouse orbit around the car (right button held), on top of the chase direction. */
@@ -149,8 +152,9 @@ export class CameraRig {
       _pivot.set(0, 0.6, 0).applyQuaternion(quat).add(pos);
       const flat = Math.cos(elev) * range;
       _p.set(_pivot.x - Math.sin(yaw) * flat, _pivot.y + Math.sin(elev) * range, _pivot.z - Math.cos(yaw) * flat);
-      const floor = this.groundAt(_p.x, _p.z) + 0.5;
+      const floor = this.groundAt(_p.x, _p.z, _pivot.y) + 0.5;
       if (_p.y < floor) _p.y = floor;
+      _p.y = Math.min(_p.y, this.roofAt(_p.x, _p.z, _pivot.y));
       this.camera.position.copy(_p);
       _up.set(0, 1, 0).applyQuaternion(this.airQuat);
       this.camera.up.set(0, 1, 0).lerp(_up, 0.35).normalize();
@@ -220,7 +224,8 @@ export class CameraRig {
       const flat = Math.cos(elev) * range;
       _p.set(_pivot.x - Math.sin(yaw) * flat, _pivot.y + Math.sin(elev) * range, _pivot.z - Math.cos(yaw) * flat);
       // Keep the camera above the ground (slide in along the ray rather than clipping).
-      const floor = this.groundAt(_p.x, _p.z) + 0.35;
+      const floor = this.groundAt(_p.x, _p.z, _pivot.y) + 0.35;
+      _p.y = Math.min(_p.y, this.roofAt(_p.x, _p.z, _pivot.y));
       if (_p.y < floor) {
         const t = Math.max(0, (_pivot.y - floor) / Math.max(_pivot.y - _p.y, 1e-3));
         _p.lerpVectors(_pivot, _p, t);

@@ -11,6 +11,7 @@ import { buildSigns } from './signs';
 import { buildStages, type Stage } from './stages';
 import { SurfaceMap } from './surface';
 import { createTerrainCollider, createTerrainView, splatTexture } from './terrain';
+import { buildTunnels, TUNNEL_ROOF, tunnelMaterials, tunnelsOf } from './tunnel';
 import { buildTrack, trackMaterials, type BuiltTrack } from './track';
 import { createVegetation } from './vegetation';
 import { createWater } from './water';
@@ -47,8 +48,15 @@ export interface GameMap {
   overview: Overview;
   /** Time spent building each part (ms), for the boot report. */
   buildTimes: Record<string, number>;
-  /** Ground height (terrain only, not bridges or buildings). */
-  heightAt(x: number, z: number): number;
+  /**
+   * Ground height (terrain only, not bridges or buildings). Given a height `y` (what stands
+   * there), inside a tunnel it is the tunnel's floor rather than the hillside above.
+   */
+  heightAt(x: number, z: number, y?: number): number;
+  /** In a tunnel (the hillside's heightfield is not solid there). */
+  inTunnel(x: number, y: number, z: number): boolean;
+  /** Just under a tunnel's vault at (x, z), for something at height y in it; else Infinity. */
+  roofAt(x: number, z: number, y: number): number;
   /** Per frame: terrain detail and culling, trees, traffic lights, knocked-over furniture, water. */
   update(seconds: number, camera: THREE.Camera, player: THREE.Vector3): void;
   isOutside(x: number, y: number, z: number): boolean;
@@ -75,7 +83,12 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   const world = worldFromData(data);
   const { hm } = world;
   createTerrainCollider(physics, hm);
-  const terrain = createTerrainView(hm, splatTexture(hm, data.splat));
+  const tunnels = tunnelsOf(world.roads);
+  const terrain = createTerrainView(
+    hm,
+    splatTexture(hm, data.splat),
+    tunnels.flatMap((t) => t.holes),
+  );
   group.add(terrain.group);
   lap('terrain');
 
@@ -102,6 +115,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
 
   const roads = buildRoads(physics, world.roads, hm, surface, roadMaterials());
   group.add(roads.group);
+  group.add(buildTunnels(physics, tunnels, tunnelMaterials()));
   const places = buildPlaces(physics, hm, world.roads, surface, placeMaterials(asphalt));
   group.add(places.group);
   buildSigns(physics, hm, places.group);
@@ -167,7 +181,23 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     stands: places.stands,
     overview,
     buildTimes: times,
-    heightAt: (x, z) => hm.heightAt(x, z),
+    heightAt: (x, z, y) => {
+      if (y !== undefined) {
+        for (const t of tunnels) {
+          const f = t.floor(x, y, z);
+          if (f !== null) return f;
+        }
+      }
+      return hm.heightAt(x, z);
+    },
+    inTunnel: (x, y, z) => tunnels.some((t) => t.inside(x, y, z)),
+    roofAt: (x, z, y) => {
+      for (const t of tunnels) {
+        const f = t.floor(x, y, z);
+        if (f !== null) return f + TUNNEL_ROOF;
+      }
+      return Infinity;
+    },
     update(seconds, camera, player) {
       camera.getWorldPosition(camPos);
       for (const c of cullers) {

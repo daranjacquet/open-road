@@ -48,8 +48,12 @@ export interface RoadDef {
   plan?: RoutePlan;
   /** Lowest height of the road over the sea (default 2 m): a bridge's deck clears the boats. */
   deck?: number;
-  /** A stretch under the ground (fractions of the length): the terrain stays whole above it. */
-  tunnel?: [number, number];
+  /**
+   * A tunnel: the leg between these two waypoints is laid straight, level with the ground at its
+   * ends; where the hillside is at least TUNNEL_COVER above it the road runs underground and the
+   * terrain stays whole over it.
+   */
+  tunnel?: { from: [number, number]; to: [number, number] };
 }
 
 export interface RoadLineData {
@@ -61,6 +65,7 @@ export interface RoadLineData {
   tz: Float64Array;
   ground: Float64Array;
   bridge: Uint8Array;
+  tunnel: [number, number] | null;
   n: number;
   length: number;
   step: number;
@@ -98,6 +103,8 @@ export class RoadLine {
   readonly ground: Float64Array;
   /** True where the road crosses a gap on a bridge (too much fill for an embankment). */
   readonly bridge: Uint8Array;
+  /** First and last sample underground (the portals), if the road has a tunnel. */
+  tunnel: [number, number] | null = null;
   readonly n: number;
   readonly length: number;
   readonly step: number;
@@ -174,6 +181,15 @@ export class RoadLine {
   private profile(): void {
     const { n, ground, y, def, ds } = this;
     y.set(ground);
+    // A tunnel's straight runs level with the ground at its two ends, whatever is above.
+    let straight: [number, number] | null = null;
+    if (def.tunnel) {
+      const a = this.nearest(...def.tunnel.from).i;
+      const b = this.nearest(...def.tunnel.to).i;
+      straight = [Math.min(a, b), Math.max(a, b)];
+      const [sa, sb] = straight;
+      for (let i = sa; i <= sb; i++) y[i] = ground[sa]! + ((ground[sb]! - ground[sa]!) * (i - sa)) / Math.max(1, sb - sa);
+    }
     const box = (half: number): void => {
       const src = Float64Array.from(y);
       const k = Math.max(1, Math.round(half / ds));
@@ -241,6 +257,20 @@ export class RoadLine {
     box(6);
     limit();
     for (let i = 0; i < n; i++) this.bridge[i] = y[i]! - ground[i]! > BRIDGE_FILL ? 1 : 0;
+    if (straight) {
+      // Underground from the first to the last sample with enough rock over it.
+      let a = -1;
+      let b = -1;
+      for (let i = straight[0]; i <= straight[1]; i++) {
+        if (ground[i]! - y[i]! < TUNNEL_COVER) continue;
+        if (a < 0) a = i;
+        b = i;
+      }
+      if (a >= 0 && b > a) {
+        this.tunnel = [a, b];
+        for (let i = a; i <= b; i++) this.bridge[i] = 0;
+      }
+    }
     // Where a road joins another one, an embankment rather than a bridge stub.
     const nearEnd = Math.round(40 / ds);
     if (def.startY !== undefined) for (let i = 0; i < Math.min(n, nearEnd); i++) this.bridge[i] = 0;
@@ -268,8 +298,8 @@ export class RoadLine {
 
   /** The sampled arrays, for sending the road to or from a worker. */
   toData(): RoadLineData {
-    const { def, x, z, y, tx, tz, ground, bridge, n, length, step, ds, closed } = this;
-    return { def, x, z, y, tx, tz, ground, bridge, n, length, step, ds, closed };
+    const { def, x, z, y, tx, tz, ground, bridge, tunnel, n, length, step, ds, closed } = this;
+    return { def, x, z, y, tx, tz, ground, bridge, tunnel, n, length, step, ds, closed };
   }
 
   /** A road rebuilt from `toData()` output, without resampling. */
@@ -380,6 +410,9 @@ export function roadSurfaces(roads: RoadLine[]): SurfaceY[] {
   return roads.map((road, r) => junctionSurface(road, roads.slice(0, r)));
 }
 
+/** Rock over a tunnel's roof at its portals (m from the road surface). */
+export const TUNNEL_COVER = 9;
+
 /** Bucket size of the nearest-sample lookup (m). */
 const NEAR_CELL = 32;
 
@@ -423,7 +456,10 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
     // Near the road every sample counts; further out (the slopes of the earthworks) one sample
     // in COARSE, its slab run on to meet the next one: a quarter of the work.
     const near = BERM + 12;
+    const tun = road.tunnel;
     for (let i = 0; i < road.n; i += every) {
+      // Underground: the hillside stays whole (the portals' cuttings come from the samples outside).
+      if (tun && i >= tun[0] && i <= tun[1]) continue;
       const coarse = (i / every) % COARSE === 0;
       const rx = road.x[i]!;
       const rz = road.z[i]!;

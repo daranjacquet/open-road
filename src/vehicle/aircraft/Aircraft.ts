@@ -387,7 +387,7 @@ export class Aircraft {
     const world = this.physics.world;
     this.ray.origin = { x: _com.x, y: _com.y, z: _com.z };
     this.ray.dir = { x: 0, y: -1, z: 0 };
-    const below = world.castRay(this.ray, 400, true, undefined, groups(0xffff, GROUP.WORLD), undefined, body);
+    const below = world.castRay(this.ray, 400, true, undefined, groups(0xffff, GROUP.SOLID), undefined, body);
     st.agl = below ? below.timeOfImpact : 400;
     st.altitude = _com.y;
     st.vs = _vel.y;
@@ -551,7 +551,7 @@ export class Aircraft {
     if (!jet && !this.propBroken && st.rpm > 200) {
       this.ray.origin = { x: _p.x, y: _p.y, z: _p.z };
       this.ray.dir = { x: -_up.x, y: -_up.y, z: -_up.z };
-      const hit = world.castRay(this.ray, e.radius, true, undefined, groups(0xffff, GROUP.WORLD), undefined, body);
+      const hit = world.castRay(this.ray, e.radius, true, undefined, groups(0xffff, GROUP.SOLID), undefined, body);
       if (hit && hit.timeOfImpact < e.radius * 0.97) this.detach('prop', 'impact');
     }
 
@@ -757,7 +757,7 @@ export class Aircraft {
       _p.set(...d.pos).applyQuaternion(_q).add(_pos);
       this.ray.origin = { x: _p.x, y: _p.y, z: _p.z };
       this.ray.dir = { x: -_up.x, y: -_up.y, z: -_up.z };
-      const hit = world.castRayAndGetNormal(this.ray, d.travel + d.radius, true, undefined, groups(0xffff, GROUP.WORLD), undefined, body);
+      const hit = world.castRayAndGetNormal(this.ray, d.travel + d.radius, true, undefined, groups(0xffff, GROUP.SOLID), undefined, body);
       const prev = settled ? w.length : null;
       if (!hit) {
         w.length = Math.min(d.travel, w.length + dt * 2);
