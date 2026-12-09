@@ -17,6 +17,15 @@ describe('baked road layouts', () => {
       );
       return;
     }
-    expect(planned).toEqual(BAKED_ROUTES);
+    // Within a millimetre: the last bits of the floating-point maths differ between machines (the
+    // CI runs on another CPU and OS than the bake).
+    expect(Object.keys(planned).sort()).toEqual(Object.keys(BAKED_ROUTES).sort());
+    for (const [id, pts] of Object.entries(planned)) {
+      const baked = BAKED_ROUTES[id]!;
+      expect(pts.length, id).toBe(baked.length);
+      let worst = 0;
+      pts.forEach((p, k) => (worst = Math.max(worst, Math.abs(p[0] - baked[k]![0]), Math.abs(p[1] - baked[k]![1]))));
+      expect(worst, id).toBeLessThan(1e-3);
+    }
   }, 60_000);
 });
