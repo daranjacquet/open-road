@@ -91,8 +91,9 @@ road under the ridge.
   inside the city, no two in the same place). `PREVIEW_CITY=1` draws the lots on the island preview.
 - Second pass (same day):
   - Villages (`places.ts`): the fishing village on the cape and the farming village in the west,
-    each a church on its square with lanes out of it (one to the nearest road) lined with houses
-    facing them; barns on the farming village's outer lanes, its lanes dirt.
+    each a church on the corner of its square, where two real streets cross (roads in `layout.ts`,
+    joined to the network), lined with houses facing them; barns on the farming village's outer
+    streets, a gravel lane and a farm track out to the farmyard.
   - Pavements: city streets (`isCityStreet`) get a granite kerb and 3.2 m of concrete slabs instead
     of a gravel and grass verge (`street` material, `URBAN` define in `asphaltDetail`).
   - The downtown floor's slabs are drawn by the terrain shader (`uPaved`), not a plane over it

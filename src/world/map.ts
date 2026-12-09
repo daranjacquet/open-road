@@ -139,8 +139,15 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
 
   const road = (id: string): RoadLine => world.roads.find((r) => r.def.id === id)!;
   /** On a road `s` m from its start, in the right-hand lane (the slow lane of a highway), heading along it. */
-  const onRoad = (name: string, id: string, s: number): Location => {
+  const onRoad = (name: string, id: string, s0: number): Location => {
     const r = road(id);
+    // The flattest spot within 80 m (a car left on a slope rolls away).
+    let s = s0;
+    for (let d = -80; d <= 80; d += r.ds) {
+      const q = s0 + d;
+      if (!r.closed && (q < 10 || q > r.length - 10)) continue;
+      if (Math.abs(r.slope(r.wrap(Math.round(q / r.ds)))) < Math.abs(r.slope(r.wrap(Math.round(s / r.ds)))) - 1e-3) s = q;
+    }
     const p = r.at(s);
     const i = r.wrap(Math.round(s / r.ds));
     const off = (r.def.lanes ?? 1) >= 2 ? -(HIGHWAY.shoulder - HIGHWAY.lane / 2) : -r.def.width / 4;

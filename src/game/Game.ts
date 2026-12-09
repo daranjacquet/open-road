@@ -115,6 +115,7 @@ export class Game {
     const s = this.safe;
     this.player.repair();
     this.player.vehicle.placeAt(s.x, s.y + 1.0, s.z, s.yaw);
+    this.parked = true;
     this.race.reset();
     this.d.hud.toast(message);
   }
@@ -293,6 +294,7 @@ export class Game {
     // On whatever is there (a road over the pad, a bridge deck), never inside it.
     const y = this.surfaceBelow(loc.x, loc.z, Math.max(loc.y, this.d.map.heightAt(loc.x, loc.z)));
     this.player.vehicle.placeAt(loc.x, y + 1.0, loc.z, loc.yaw);
+    this.parked = true;
     this.safe = { x: loc.x, y, z: loc.z, yaw: loc.yaw };
     this.race.reset();
     this.d.hud.toast(loc.name);
@@ -480,8 +482,17 @@ export class Game {
   // ---- simulation -----------------------------------------------------------------------------------
 
   private inputFor(c: GameCar, cmd: DriveInput): DriveInput {
-    return c === this.player ? cmd : IDLE;
+    if (c !== this.player) return IDLE;
+    // Just placed somewhere: the handbrake holds the car (on a slope it would roll away) until
+    // the driver touches the throttle or the brake.
+    if (this.parked) {
+      if (cmd.throttle > 0.05 || cmd.brake > 0.05) this.parked = false;
+      else return { ...cmd, handbrake: 1 };
+    }
+    return cmd;
   }
+  /** Handbrake held after a teleport or respawn, until the driver accelerates or brakes. */
+  private parked = true;
 
   /** One fixed physics step for every car and the aircraft. */
   step(cmd: DriveInput): void {
@@ -570,7 +581,10 @@ export class Game {
     }
     if (input.pressed('Enter') && this.canBoard()) this.boardPlane();
     const v = this.player.vehicle;
-    if (input.pressed('Shift+KeyR')) this.player.respawn();
+    if (input.pressed('Shift+KeyR')) {
+      this.player.respawn();
+      this.parked = true;
+    }
     else if (input.pressed('KeyR')) v.recover();
     if (input.pressed('KeyC')) this.d.rig.cycle();
     if (input.pressed('KeyV')) this.nextCar();

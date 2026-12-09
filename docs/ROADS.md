@@ -108,7 +108,30 @@ Engine notes learnt on the way:
   south, square and climbing steadily; the summit trail leaves it from a straight leg on the
   ridge.
 - Rally stages: longer, with `meander` and more waypoints through the hills. Foothills about
-  4.1 km and 46 corners, Forest about 4.5 km and 57 corners; no straight over about 100 m.
+  3.8 km (rerouted north so it never crosses the tunnel road), Forest about 4.5 km and 57 corners; no straight over about 100 m.
+
+## Fourth review (junctions, villages, physics cost)
+
+- Level crossings: a road that meets an earlier one away from its ends (`RoadLine.crossings`) is
+  pinned to the other road's surface across its width plus 3 m, with a ramp out of it, never a
+  bridge there; its verges fold on the other road's asphalt and its lamps and rails stop. A
+  highway or slip road is never crossed on the level (the village access takes an interchange).
+  The check (`tests/worldgen.test.ts`, "where roads meet"): any meeting away from the ends is
+  level (under 5 cm) or at least 5 m apart.
+- `drawnHead`: the first legs kept as drawn (the tunnel road forks off the mountain road square);
+  `drawn` the same at the tail (airport, circuit access). The Grand Prix circuit's wall has a gate
+  where its access road comes in (`TrackDef.gate`).
+- Villages: their streets are roads (`fishing-high-street` on from the harbour road,
+  `fishing-cross-street`, `farming-village` off the island highway, `farming-lane`, `farm-track`
+  to the farmyard), with the church on a corner of the square and houses lining both sides.
+- Physics: barriers, circuit walls and tunnel walls/walkways/roof collide as chords (one box per
+  straight-enough run, `chords.ts`) instead of a box per sample; the step went from about 1 ms to
+  0.4 ms. Ribbons, barriers and metro track are merged per 500 m cell and material (draw calls
+  about a third). Street furniture that would start inside another collider is hidden at load
+  (`settle`), so nothing falls over by itself.
+- Spawns: a teleport lands on whatever collider is under the spot (`surfaceBelow`), road spots
+  pick the flattest place within 80 m, and the handbrake holds the car after a teleport or a
+  respawn until the driver accelerates or brakes.
 
 ## Temporary during the review
 

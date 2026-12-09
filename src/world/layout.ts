@@ -459,6 +459,63 @@ export const ROADS: RoadDef[] = [
     points: [[2689, -960], [2813, -869], [2920, -811], [3067, -763], [3227, -711], [3387, -657], [3493, -623], [3587, -707], [3640, -880]],
   },
   { id: 'stunt', name: 'Stunt park road', width: 8, maxGrade: 0.08, points: [[2200, -560], [2195, -250], [2187, 45]] },
+
+  // ---- villages: their streets (houses line them, see places.ts) ------------------------------------
+  {
+    // On from the harbour road across the north coast road (a crossroads), up through the square.
+    id: 'fishing-high-street',
+    name: 'Fishing village',
+    width: 6.5,
+    lines: false,
+    maxGrade: 0.09,
+    smoothing: 20,
+    points: [[573, -3120], [574, -3190], [571, -3250], [560, -3320], [548, -3352]],
+  },
+  {
+    // Across the square, east and west, to the last houses.
+    id: 'fishing-cross-street',
+    name: 'Fishing village',
+    width: 5.5,
+    lines: false,
+    maxGrade: 0.1,
+    smoothing: 16,
+    points: [[468, -3266], [520, -3254], [572, -3240], [628, -3232], [684, -3214]],
+  },
+  {
+    // Off the island highway (an interchange, the village is inside the ring), through the square.
+    id: 'farming-village',
+    name: 'Farming village',
+    width: 6,
+    lines: false,
+    maxGrade: 0.08,
+    smoothing: 70,
+    plan: { grade: 0.07, hairpin: 18 },
+    ramps: 'start',
+    drawn: 2,
+    points: [[-2542, 415], [-2330, 208], [-2267, 160], [-2190, 104]],
+  },
+  {
+    // A farm lane across the square.
+    id: 'farming-lane',
+    name: 'Farming village',
+    width: 5,
+    lines: false,
+    maxGrade: 0.1,
+    smoothing: 16,
+    sections: [[0, 'gravel']],
+    points: [[-2214, 236], [-2267, 160], [-2327, 84]],
+  },
+  {
+    // On from the lane's end, across the fields to the farm's yard.
+    id: 'farm-track',
+    name: 'Farm track',
+    width: 4.5,
+    lines: false,
+    maxGrade: 0.1,
+    sections: [[0, 'gravel']],
+    plan: { grade: 0.09, hairpin: 14 },
+    points: [[-2327, 84], [-2693, -470]],
+  },
 ];
 
 // ---- places -------------------------------------------------------------------------------------------

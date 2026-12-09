@@ -209,6 +209,8 @@ export class RoadLine {
       bore = [Math.min(a, b) - pad, Math.max(a, b) + pad];
     }
     for (const o of earlier) {
+      // Never across a highway or its slip roads on the level (the checks catch any that does).
+      if ((o.def.lanes ?? 1) >= 2 || o.def.edge) continue;
       let prev = 0;
       for (let i = margin; i < this.n - margin; i++) {
         const near = o.nearest(this.x[i]!, this.z[i]!);
