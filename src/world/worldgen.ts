@@ -436,7 +436,13 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
       return Math.max(padFloor(x, z), over, shore);
     };
     // A road forking off at a slant keeps beside the one it runs into (the last end's road).
-    const host = def.merge ? roads.find((r) => r.nearest(...points[points.length - 1]!).dist < 1) : undefined;
+    // A road forking off at a slant keeps beside the one it runs into (the last end's road); a slip
+    // road beside the highway it leaves and rejoins.
+    const host = def.merge
+      ? roads.find((r) => r.nearest(...points[points.length - 1]!).dist < 1)
+      : def.edge
+        ? roads.find((r) => r.nearest(...points[0]!).dist < r.def.width / 2 + def.width / 2 + 1)
+        : undefined;
     roads.push(new RoadLine(pinned, natural, floorAt, host));
   }
   lap('roads');

@@ -218,38 +218,56 @@ export class RoadLine {
   }
 
   /**
-   * Where a `merge` road runs alongside the road it forks from, the heights each sample may take:
-   * the two stay level while their edges are close and part at no more than an embankment's
-   * slope (left at different heights, the ground between them ended in a wall).
+   * Where a road runs alongside the one it forks from (a `merge` road's last end, a slip road's
+   * two ends beside the highway), the heights each sample may take: the two stay level while
+   * their edges are close and part at no more than an embankment's slope (left at different
+   * heights, the ground between them ended in a wall).
    */
   private mergeBand(): { lo: Float64Array; hi: Float64Array } | undefined {
     const host = this.host;
-    if (!this.def.merge || !host || this.closed) return undefined;
+    if (!(this.def.merge || this.def.edge) || !host || this.closed) return undefined;
     const { n, ds } = this;
-    const end = host.nearest(this.x[n - 1]!, this.z[n - 1]!);
-    if (end.dist > 1) return undefined;
+    const edges = this.def.width / 2 + host.def.width / 2;
     const lo = new Float64Array(n).fill(-Infinity);
     const hi = new Float64Array(n).fill(Infinity);
-    // The other road's height beside each sample, and how far from it this one may stand.
-    const base = new Float64Array(n);
-    let first = n;
-    const edges = this.def.width / 2 + host.def.width / 2;
-    for (let i = n - 1; i >= 0; i--) {
-      const q = host.nearest(this.x[i]!, this.z[i]!);
-      // The same stretch of the other road (not a leg of it further down the hill), until they
-      // are far enough apart for any slope.
-      const along = (n - 1 - i) * ds;
-      if (Math.abs(q.i - end.i) * host.ds > along + 40) break;
-      const room = Math.max(0, q.dist - edges - 2 * BERM) * FILL_SLOPE * 0.8;
-      if (room > 30) break;
-      base[i] = host.y[q.i]!;
-      lo[i] = base[i]! - room;
-      hi[i] = base[i]! + room;
-      first = i;
+    // The other road's height beside each constrained sample, and how far it may stand from it.
+    const base = new Float64Array(n).fill(NaN);
+    const near = (a: number, b: number): number => {
+      const d = Math.abs(a - b);
+      return host.closed ? Math.min(d, host.n - d) : d;
+    };
+    const ends = this.def.edge ? [0, n - 1] : [n - 1];
+    let any = false;
+    for (const e of ends) {
+      const end = host.nearest(this.x[e]!, this.z[e]!);
+      if (end.dist > edges + 1) continue;
+      const step = e === 0 ? 1 : -1;
+      for (let i = e; i >= 0 && i < n; i += step) {
+        const q = host.nearest(this.x[i]!, this.z[i]!);
+        // The same stretch of the other road (not a leg of it further down the hill), until they
+        // are far enough apart for any slope.
+        if (near(q.i, end.i) * host.ds > Math.abs(i - e) * ds + 40) break;
+        const room = Math.max(0, q.dist - edges - 2 * BERM) * FILL_SLOPE * 0.8;
+        if (room > 30) break;
+        base[i] = host.y[q.i]!;
+        lo[i] = Math.max(lo[i]!, base[i]! - room);
+        hi[i] = Math.min(hi[i]!, base[i]! + room);
+        any = true;
+      }
     }
-    if (first >= n) return undefined;
-    // (Further back the grade still bounds it: measured from where the two stopped running side by side.)
-    base.fill(base[first]!, 0, first);
+    if (!any) return undefined;
+    // Between (and beyond) the stretches beside it, measured from the nearest one.
+    let prev = -1;
+    for (let i = 0; i <= n; i++) {
+      if (i < n && Number.isNaN(base[i]!)) continue;
+      // A gap from prev to i: the two sides joined in a straight line (or held level at an end).
+      for (let j = prev + 1; j < i; j++) {
+        if (prev < 0) base[j] = base[i]!;
+        else if (i >= n) base[j] = base[prev]!;
+        else base[j] = base[prev]! + ((base[i]! - base[prev]!) * (j - prev)) / (i - prev);
+      }
+      prev = i;
+    }
     // Reachable within the road's grade (with room to round its vertical curves): it starts to
     // close in on the other road's height early enough, never in a step.
     const g = (this.def.maxGrade ?? 0.09) * 0.7 * ds;
@@ -264,14 +282,15 @@ export class RoadLine {
       }
     }
     // The room either side rounded where it starts to open (the clamp must not put a kink back
-    // into the profile); the other road's own height is kept, exact where the two overlap.
+    // into the profile); the other road's own height is kept, exact where the two meet.
     const k = Math.round(30 / ds);
+    const fromEnd = (i: number): number => Math.min(...ends.map((e) => Math.abs(i - e) * ds));
     for (const [v, sign] of [
       [hi, 1],
       [lo, -1],
     ] as const) {
       const room = new Float64Array(n);
-      for (let i = 0; i < n; i++) room[i] = Math.max(0, (v[i]! - base[i]!) * sign);
+      for (let i = 0; i < n; i++) room[i] = Math.min(1e3, Math.max(0, (v[i]! - base[i]!) * sign));
       for (let pass = 0; pass < 3; pass++) {
         const src = Float64Array.from(room);
         for (let i = 0; i < n; i++) {
@@ -284,7 +303,7 @@ export class RoadLine {
           room[i] = sum / cnt;
         }
       }
-      for (let i = 0; i < n; i++) v[i] = base[i]! + sign * room[i]! * smoothstep(0, 30, (n - 1 - i) * ds);
+      for (let i = 0; i < n; i++) v[i] = base[i]! + sign * room[i]! * smoothstep(0, 30, fromEnd(i));
     }
     return { lo, hi };
   }

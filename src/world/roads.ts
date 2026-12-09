@@ -342,23 +342,33 @@ interface Clip {
  * that asphalt), and closes to nothing where it lies wholly on it.
  */
 function mergeClip(road: RoadLine, before: RoadLine[]): Clip | undefined {
-  if (!road.def.merge || road.closed) return undefined;
+  if (!(road.def.merge || road.def.edge) || road.closed) return undefined;
   const last = road.n - 1;
-  const host = before.find((o) => o.nearest(road.x[last]!, road.z[last]!).dist < 1);
+  const ends = road.def.edge ? [0, last] : [last];
+  const hw = road.def.width / 2;
+  const host = before.find((o) => o.nearest(road.x[ends[0]!]!, road.z[ends[0]!]!).dist < o.def.width / 2 + hw + 1);
   if (!host) return undefined;
-  const end = host.nearest(road.x[last]!, road.z[last]!).i;
   const left = new Float32Array(road.n).fill(Infinity);
   const right = new Float32Array(road.n).fill(-Infinity);
   const hostHw = host.def.width / 2;
-  const reach = hostHw + road.def.width / 2 + SHOULDER + 1;
-  for (let i = last; i >= 0; i--) {
-    const q = host.nearest(road.x[i]!, road.z[i]!);
-    // The same stretch of the other road, while the two are still close.
-    if (Math.abs(q.i - end) * host.ds > (last - i) * road.ds + 40 || q.dist > reach + 30) break;
-    if (q.dist > reach) continue;
-    const side = (host.x[q.i]! - road.x[i]!) * road.leftX(i) + (host.z[q.i]! - road.z[i]!) * road.leftZ(i);
-    if (side > 0) left[i] = side - hostHw;
-    else right[i] = side + hostHw;
+  const reach = hostHw + hw + SHOULDER + 1;
+  const apart = (a: number, b: number): number => {
+    const d = Math.abs(a - b);
+    return host.closed ? Math.min(d, host.n - d) : d;
+  };
+  for (const e of ends) {
+    const end = host.nearest(road.x[e]!, road.z[e]!);
+    if (end.dist > hostHw + hw + 1) continue;
+    const step = e === 0 ? 1 : -1;
+    for (let i = e; i >= 0 && i <= last; i += step) {
+      const q = host.nearest(road.x[i]!, road.z[i]!);
+      // The same stretch of the other road, while the two are still close.
+      if (apart(q.i, end.i) * host.ds > Math.abs(i - e) * road.ds + 40 || q.dist > reach + 30) break;
+      if (q.dist > reach) continue;
+      const side = (host.x[q.i]! - road.x[i]!) * road.leftX(i) + (host.z[q.i]! - road.z[i]!) * road.leftZ(i);
+      if (side > 0) left[i] = side - hostHw;
+      else right[i] = side + hostHw;
+    }
   }
   return { left, right };
 }
