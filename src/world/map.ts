@@ -72,7 +72,7 @@ export interface GameMap {
 }
 
 /**
- * Terrain, roads, city, circuits, places, forests and the lake, on top of the test area, from the
+ * Terrain, roads, city, circuits, places, forests and the lake, from the
  * world data computed by the worker (`loadWorldData`).
  */
 export function createMap(physics: Physics, data: WorldData): GameMap {

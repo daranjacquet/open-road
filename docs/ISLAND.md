@@ -37,7 +37,7 @@ Working plan for the new world. Branch `island`; merged into `main` once the isl
 | Stunt park | east plain | ramps, loop, half-pipe, container jump, targets |
 | Circuits | Grand Prix (south-west plain), drift (near the port) | kept from the old map |
 | Secrets | everywhere | caves, wrecks, hidden viewpoints, collectibles |
-| Ring highway | ~400 m inland all around | 2 x 2 lanes, viaducts, junctions |
+| Ring highway | ~400 m inland all around | 2 x 2 lanes, viaducts, diamond interchanges with two roundabouts (see docs/ROADS.md) |
 
 ## Systems (approved)
 

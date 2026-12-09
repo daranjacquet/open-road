@@ -15,7 +15,6 @@ import type { DriveInput } from '../vehicle/Vehicle';
 import type { GameMap, Location } from '../world/map';
 import { STUNT_PARK } from '../world/layout';
 import { LIMIT, SPAWN } from '../world/map';
-import type { WorldProps } from '../world/props';
 import { CARS, carById } from './catalog';
 import { buildParkedAircraft, F16, GameAircraft, PARKED } from './GameAircraft';
 import { GameCar, IDLE } from './GameCar';
@@ -25,7 +24,6 @@ export interface GameDeps {
   physics: Physics;
   gs: GameScene;
   map: GameMap;
-  props: WorldProps;
   input: Input;
   rig: CameraRig;
   hud: Hud;
@@ -127,7 +125,7 @@ export class Game {
     this.d = deps;
     const { physics, gs } = deps;
     this.player = new GameCar(physics, gs.scene, carById(Game.savedCarId()), SPAWN.x, SPAWN.z, SPAWN.yaw, undefined, deps.map.heightAt(SPAWN.x, SPAWN.z));
-    // The target cars (B puts them back), on the stunt park with the test props.
+    // The target cars (B puts them back), on the stunt park.
     const P = STUNT_PARK;
     this.dummies = [
       new GameCar(physics, gs.scene, CARS[0]!, P.x, P.z + 22, Math.PI, 0x8a8f96, deps.map.heightAt(P.x, P.z + 22)),
@@ -576,7 +574,6 @@ export class Game {
     }
     for (const c of this.cars) c.updateVisuals(performance.now() + 1e6, 1, 0.016, vh);
     this.plane?.updateVisuals(1, 0.016);
-    this.d.props.update();
   }
 
   private handleKeys(): void {
@@ -633,7 +630,7 @@ export class Game {
       this.last = now;
       return;
     }
-    const { gs, map, hud, rig, audio, debug, props, resolution } = this.d;
+    const { gs, map, hud, rig, audio, debug, resolution } = this.d;
     const frameDt = Math.min(Math.max((now - this.last) / 1000, 0), 0.1);
     this.last = now;
     resolution.sample(frameDt);
@@ -675,7 +672,6 @@ export class Game {
     for (const c of this.cars) c.updateVisuals(now, this.res.alpha, frameDt, vh);
     const plane = this.plane;
     plane?.updateVisuals(this.res.alpha, frameDt);
-    props.update();
     this.lap('visuals');
     const player = this.player;
     if (flying && plane) {

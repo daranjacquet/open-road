@@ -616,10 +616,14 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     const minZ = Math.min(...road.z) - 60;
     const maxZ = Math.max(...road.z) + 60;
     const others = roads.filter((o) => o !== road && o.x.some((x, k) => x > minX && x < maxX && o.z[k]! > minZ && o.z[k]! < maxZ));
+    // (Not a road passing over or under this one: a bridge's rails run on over the highway.)
     const onOther = (i: number, off: number): boolean => {
       const px = road.x[i]! + road.leftX(i) * off;
       const pz = road.z[i]! + road.leftZ(i) * off;
-      return others.some((o) => o.nearest(px, pz).dist < o.def.width / 2 + 1.5);
+      return others.some((o) => {
+        const q = o.nearest(px, pz);
+        return q.dist < o.def.width / 2 + 1.5 && Math.abs(o.y[q.i]! - road.y[i]!) < 3;
+      });
     };
     for (const side of [1, -1]) {
       const off = (hw + 0.7) * side;
@@ -652,7 +656,28 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       const b = Math.min(road.n - 1, j + 1);
       decks.push(deckGeometry(road, a, b));
       const spacing = Math.round(28 / ds);
-      for (let k = i + Math.round(spacing / 2); k < j; k += spacing) {
+      // Never a pier on a road below (an overpass): one in the highway's central reserve instead.
+      const under = road.def.overpass ? roads.filter((o) => (o.def.lanes ?? 1) >= 2) : (road.def.lanes ?? 1) >= 2 ? roads.filter((o) => o.def.beneath) : [];
+      const below = (k: number): boolean =>
+        under.some((o) => {
+          const q = o.nearest(road.x[k]!, road.z[k]!);
+          return q.dist < o.def.width / 2 + 1.5 && o.y[q.i]! < road.y[k]! - 3;
+        });
+      const piers: number[] = [];
+      for (let k = i + Math.round(spacing / 2); k < j; k += spacing) if (!below(k)) piers.push(k);
+      for (const o of road.def.overpass ? under : []) {
+        let best = -1;
+        let bd = 2;
+        for (let k = i; k < j; k++) {
+          const d = o.nearest(road.x[k]!, road.z[k]!).dist;
+          if (d < bd) {
+            bd = d;
+            best = k;
+          }
+        }
+        if (best >= 0) piers.push(best);
+      }
+      for (const k of piers) {
         if (susp && k >= susp.start && k <= susp.end) continue;
         const top = road.y[k]! - 1.2;
         const ground = hm.heightAt(road.x[k]!, road.z[k]!) - 1;

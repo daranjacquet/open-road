@@ -456,7 +456,9 @@ export const ROADS: RoadDef[] = [
     maxGrade: 0.07,
     deck: 15,
     suspension: true,
+    // (Off the east interchange's far roundabout: its own would have run into that one's slip roads.)
     ramps: 'start',
+    via: 'village',
     points: [[2689, -960], [2813, -869], [2920, -811], [3067, -763], [3227, -711], [3387, -657], [3493, -623], [3587, -707], [3640, -880]],
   },
   { id: 'stunt', name: 'Stunt park road', width: 8, maxGrade: 0.08, points: [[2200, -560], [2195, -250], [2187, 45]] },
@@ -532,7 +534,10 @@ export const ROADS: RoadDef[] = [
     maxGrade: 0.08,
     smoothing: 70,
     plan: { grade: 0.07, hairpin: 18 },
+    // (Off the west interchange's far roundabout, then along the highway: one of its own would
+    // have run into that one's slip roads.)
     ramps: 'start',
+    via: 'west',
     drawn: 2,
     points: [[-2542, 415], [-2330, 208], [-2267, 160], [-2190, 104]],
   },
@@ -582,7 +587,7 @@ export const PLACES = {
   downtown: { x: 1300 * S, z: 1310 * S },
 };
 
-/** The test props' origin (crash wall, barriers, crates...): on the stunt park's pad. */
+/** The middle of the stunt park's pad (teleport, target cars). */
 export const STUNT_PARK = { x: PLACES.stuntPark.x, y: 16, z: PLACES.stuntPark.z + 20 };
 
 /**

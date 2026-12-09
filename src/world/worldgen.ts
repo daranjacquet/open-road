@@ -221,29 +221,46 @@ function naturalField(size: number, shore: ShoreField): (x: number, z: number) =
   };
 }
 
+/** An interchange's layout (m): roundabouts' centres out from the highway's centre line, their radius. */
+/** An interchange's layout (m): the roundabouts' radius and roadway, the slip roads' width, the bridge's height over the highway. */
+export const INTERCHANGE = { radius: 24, ring: 7, ramp: 7, clearance: 7.2 } as const;
+
+/** A stretch of the highway taken by a slip road beside it (sample indices, on one side). */
+interface Claim {
+  highway: RoadLine;
+  side: number;
+  from: number;
+  to: number;
+}
+
+/** Whether samples a..b and c..d of a road overlap (round a loop too). */
+function overlaps(road: RoadLine, a: number, b: number, c: number, d: number): boolean {
+  if (!road.closed) return a <= d && c <= b;
+  const n = road.n;
+  for (const k of [-n, 0, n]) if (a + k <= d && c <= b + k) return true;
+  return false;
+}
+
 /**
- * An interchange where `road` meets `highway` at `at`, on the side towards `toward`: one slip road
- * leaves the near carriageway (traffic keeps right), runs beside it, swings out in a wide loop and
- * comes back to merge into it, tangent both ways. The road starts at the loop's far point (the
- * knot) instead of on the highway.
+ * Where a road meeting the highway at `at` used to start (the far point of the one-sided loop that
+ * stood there before the interchanges): the loop itself, for laying out the network as before (the
+ * planned roads' baked layouts start from it and steered round it), and its point.
  */
-function interchange(highway: RoadLine, at: [number, number], toward: [number, number], road: RoadDef): { ramp: RoadDef; knot: [number, number] } {
+function anchorLoop(highway: RoadLine, at: [number, number], toward: [number, number], road: RoadDef): { loop: RoadDef; knot: [number, number] } {
   const i0 = highway.nearest(at[0], at[1]).i;
   const lx = highway.leftX(i0);
   const lz = highway.leftZ(i0);
   const side = lx * (toward[0] - at[0]) + lz * (toward[1] - at[1]) >= 0 ? 1 : -1;
   const hw = highway.def.width / 2;
   const rw = 7;
-  // On the left of the highway's direction, traffic runs the other way (right-hand traffic).
   const dir = -side;
   const p = (along: number, lat: number): [number, number] => {
     const i = highway.wrap(i0 + Math.round((dir * along) / highway.ds));
     return [highway.x[i]! + highway.leftX(i) * side * lat, highway.z[i]! + highway.leftZ(i) * side * lat];
   };
-  // Its lane overlaps the hard shoulder by half a metre (no gap, no barrier between them).
   const beside = hw + rw / 2 - 0.5;
   const knot = p(0, hw + 84);
-  const ramp: RoadDef = {
+  const loop: RoadDef = {
     id: `${road.id}-ramps`,
     name: `${road.name} interchange`,
     width: rw,
@@ -252,7 +269,137 @@ function interchange(highway: RoadLine, at: [number, number], toward: [number, n
     edge: true,
     points: [p(-240, beside), p(-170, beside), p(-105, hw + 16), p(-50, hw + 66), knot, p(50, hw + 66), p(105, hw + 16), p(170, beside), p(240, beside)],
   };
-  return { ramp, knot };
+  return { loop, knot };
+}
+
+/**
+ * A diamond interchange (as in France, a roundabout either side) for a road that starts at `start`,
+ * beside `highway`: a bridge carries a road over the highway between two raised roundabouts, the
+ * near one through `start`, and each carriageway has its exit, which leaves it upstream after a
+ * deceleration lane, and its entry, which joins it downstream along an acceleration lane (traffic
+ * keeps right). Returns the roads to lay before the road itself: the roundabouts first, then the
+ * bridge and the slip roads.
+ */
+function interchange(
+  highway: RoadLine,
+  start: [number, number],
+  /** The way the road leaves `start` (unit, in the ground plane). */
+  heading: [number, number],
+  /** Where the road goes on to (it decides over or under the highway with the land around). */
+  toward: [number, number],
+  road: RoadDef,
+  claimed: Claim[],
+  terrain: (x: number, z: number) => number,
+): RoadDef[] {
+  const { radius: R, ring, ramp: rw, clearance } = INTERCHANGE;
+  const hw = highway.def.width / 2;
+  const hy = (i: number): number => highway.y[highway.wrap(i)]!;
+  const step = (m: number): number => Math.round(m / highway.ds);
+  const i0 = highway.nearest(start[0], start[1]).i;
+  const tx = highway.tx[i0]!;
+  const tz = highway.tz[i0]!;
+  const lx = highway.leftX(i0);
+  const lz = highway.leftZ(i0);
+  // The near roundabout's centre: the road leaves it square, at `start`. Its side of the highway,
+  // how far out it stands and how far along.
+  const offX = start[0] - heading[0] * R - highway.x[i0]!;
+  const offZ = start[1] - heading[1] * R - highway.z[i0]!;
+  const near = offX * lx + offZ * lz >= 0 ? 1 : -1;
+  const out = Math.abs(offX * lx + offZ * lz);
+  const along = offX * tx + offZ * tz;
+  // The road's way out, as an angle on the near roundabout (0 down the highway, pi/2 away from it).
+  const roadAngle = Math.atan2((heading[0] * lx + heading[1] * lz) * near, heading[0] * tx + heading[1] * tz);
+  // A point `a` m down the highway (its own direction) and `l` m to its left.
+  const p = (a: number, l: number): [number, number] => {
+    const i = highway.wrap(i0 + Math.round(a / highway.ds));
+    return [highway.x[i]! + highway.leftX(i) * l, highway.z[i]! + highway.leftZ(i) * l];
+  };
+  // Over the highway where it runs on the level or in a cutting, under it where it is on an
+  // embankment (the land either side lies below it): the roundabouts nearer the ground.
+  const lay = (side: number): number => terrain(highway.x[i0]! + tx * along + lx * side * out, highway.z[i0]! + tz * along + lz * side * out);
+  const beneath = (lay(1) + lay(-1) + 2 * terrain(toward[0], toward[1])) / 4 < highway.y[i0]! - 1;
+  const top = highway.y[i0]! + (beneath ? -clearance : clearance);
+  const name = `${road.name} interchange`;
+  const defs: RoadDef[] = [];
+  const rings: { side: number; at: (a: number, l: number) => [number, number]; angle: (t: number, r?: number) => [number, number] }[] = [];
+  for (const side of [near, -near]) {
+    // Square across the highway from each other (the near one exactly through `start`).
+    const c: [number, number] = [highway.x[i0]! + tx * along + lx * side * out, highway.z[i0]! + tz * along + lz * side * out];
+    // On the roundabout's circle: `a` along the highway, `l` out from it (unit directions).
+    const at = (a: number, l: number): [number, number] => [c[0] + (tx * a + lx * side * l) * R, c[1] + (tz * a + lz * side * l) * R];
+    // At an angle round it (0 down the highway, pi/2 away from it), `r` out from its centre.
+    const angle = (t: number, r: number = R): [number, number] => {
+      const f = r / R;
+      return at(Math.cos(t) * f, Math.sin(t) * f);
+    };
+    rings.push({ side, at, angle });
+    // Round from where the road leaves (the near one), the point furthest from the highway (the far
+    // one: another road may leave there).
+    const t0 = side === near ? roadAngle : Math.PI / 2;
+    const pts: [number, number][] = [];
+    for (let k = 0; k < 8; k++) pts.push(angle(t0 + (k * Math.PI) / 4));
+    if (side === near) pts[0] = start;
+    defs.push({ id: `${road.id}-ring-${side === near ? 'near' : 'far'}`, name, width: ring, closed: true, island: true, noBridges: true, interchange: true, level: top, points: pts });
+  }
+  // The bridge, from one roundabout to the other, straight across.
+  const a0 = rings[0]!.at(0, -1);
+  const a1 = rings[1]!.at(0, -1);
+  const mid = (f: number): [number, number] => [a0[0] + (a1[0] - a0[0]) * f, a0[1] + (a1[1] - a0[1]) * f];
+  defs.push({ id: `${road.id}-bridge`, name, width: 10, linear: true, overpass: !beneath, beneath, interchange: true, points: [a0, mid(0.2), mid(0.4), mid(0.6), mid(0.8), a1] });
+  // The slip roads, each laid from the highway to its roundabout (a slip road's first end is the
+  // one beside the highway). Right-hand traffic: the carriageway on the highway's left runs
+  // against its direction.
+  const beside = hw + rw / 2 - 0.5;
+  for (const { side, angle } of rings) {
+    // Down the traffic on this side's carriageway.
+    const d = -side;
+    // Where the slip road comes onto the roundabout, square to it: on the side it comes from, or
+    // between there and the bridge if the road leaves the near one there.
+    const attach = (dir: number): number => {
+      const t = dir > 0 ? 0 : Math.PI;
+      if (side !== near) return t;
+      const gap = Math.abs(Math.atan2(Math.sin(roadAngle - t), Math.cos(roadAngle - t)));
+      return gap < 0.7 ? (dir > 0 ? -Math.PI / 4 : (-3 * Math.PI) / 4) : t;
+    };
+    const lat = (l: number): number => side * l;
+    // Long enough to climb (or drop) to the roundabout at an easy grade, after the 80 m of its
+    // deceleration (acceleration) lane beside the carriageway. It stays level with the highway
+    // until it has swung out clear of its earthworks. Where the highway itself climbs steeply,
+    // the slip road may climb a little more steeply too.
+    // Never alongside another interchange's slip road: one that would be is cut short, steeper.
+    const free = (dir: number, u: number): boolean => {
+      const a = i0 + step(along + dir * (u + 30));
+      const b = i0 + step(along + dir * (u - 120));
+      return !claimed.some((c) => c.side === lat(1) && c.highway === highway && overlaps(highway, Math.min(a, b), Math.max(a, b), c.from, c.to));
+    };
+    const ramp = (dir: number): { points: [number, number][]; grade: number } => {
+      const reach = (grade: number): number => {
+        let u = 290;
+        while (u < 900 && Math.abs(top - hy(i0 + step(dir * (u - 160)))) > grade * 0.6 * (u - 200)) u += 10;
+        return u;
+      };
+      let grade = 0.06;
+      let u = reach(grade);
+      if (u > 600) {
+        grade = 0.08;
+        u = reach(grade);
+      }
+      if (!free(dir, u)) {
+        grade = 0.09;
+        while (u > 240 && !free(dir, u)) u -= 10;
+      }
+      claimed.push({ highway, side: lat(1), from: i0 + step(along + dir * u) - (dir > 0 ? step(140) : 0), to: i0 + step(along + dir * u) + (dir > 0 ? 0 : step(140)) });
+      const c = u - 160;
+      const t = attach(dir);
+      return { grade, points: [p(dir * u + along, lat(beside)), p(dir * (u - 80) + along, lat(beside)), p(dir * c + along, lat(hw + 26)), p(dir * (c + R + 24) * 0.5 + along, lat(out - 4)), angle(t, R + 24), angle(t)] };
+    };
+    const exit = ramp(-d);
+    const entry = ramp(d);
+    const tag = side === near ? 'near' : 'far';
+    defs.push({ id: `${road.id}-exit-${tag}`, name, width: rw, maxGrade: exit.grade, smoothing: 30, edge: true, interchange: true, lines: false, points: exit.points });
+    defs.push({ id: `${road.id}-entry-${tag}`, name, width: rw, maxGrade: entry.grade, smoothing: 30, edge: true, interchange: true, lines: false, points: entry.points });
+  }
+  return defs;
 }
 
 /**
@@ -343,7 +490,14 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     return p ? p.y + ROAD_ON_PAD : -Infinity;
   };
   const roads: RoadLine[] = [];
-  // Slip roads come first (an interchange's loop), then the road that starts or ends on it.
+  // The network as it was laid out before the interchanges (each a one-sided loop then): the
+  // planned roads are aimed and steered against it, so their baked layouts still hold.
+  const legacy: RoadLine[] = [];
+  // The stretches of highway the slip roads have taken.
+  const claimed: Claim[] = [];
+  // Roads redrawn at an interchange, and their line before (for the legacy network).
+  const shapeBefore = new Map<RoadDef, [number, number][]>();
+  // An interchange's roads come first, then the road that starts or ends on it.
   const queue: RoadDef[] = [];
   for (const d of ROADS) {
     if (opts.only && !opts.only.includes(d.id)) continue;
@@ -351,23 +505,71 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
   }
   for (let q = 0; q < queue.length; q++) {
     let def = queue[q]!;
+    let via: RoadLine | undefined;
     if (def.ramps && !def.edge) {
       const k = def.ramps === 'start' ? 0 : def.points.length - 1;
       const toward = def.points[def.ramps === 'start' ? 1 : def.points.length - 2]!;
       const highway = roads.find((r) => (r.def.lanes ?? 1) >= 2 && r.nearest(def.points[k]![0], def.points[k]![1]).dist < 150);
-      if (highway) {
-        const { ramp, knot } = interchange(highway, def.points[k]!, toward, def);
+      via = def.via ? roads.find((r) => r.def.id === `${def.via}-ring-far`) : undefined;
+      if (highway && via) {
+        // Its own loop as it was (the network is planned against it), the far roundabout of the
+        // other road's interchange for real (below, once its layout is known).
+        const { loop, knot } = anchorLoop(highway, def.points[k]!, toward, def);
+        legacy.push(new RoadLine(loop, natural));
         const points = def.points.map((p) => [...p] as [number, number]);
         points[k] = knot;
-        // Build the loop now, the road itself right after it.
-        queue.splice(q + 1, 0, { ...def, points, ramps: undefined });
-        def = ramp;
+        def = { ...def, points };
+      } else if (highway) {
+        // The road starts where it did, on the old loop's far point; the interchange is built
+        // round that point.
+        const { loop, knot } = anchorLoop(highway, def.points[k]!, toward, def);
+        legacy.push(new RoadLine(loop, natural));
+        let start = knot;
+        for (const r of legacy) {
+          const near = r.nearest(knot[0], knot[1]);
+          if (near.dist < 45 && !(r.tunnel && near.i >= r.tunnel[0] && near.i <= r.tunnel[1])) {
+            start = [r.x[near.i]!, r.z[near.i]!];
+            break;
+          }
+        }
+        // The way the road leaves: square out from the highway, or as its baked layout goes.
+        const ox = start[0] - highway.x[highway.nearest(start[0], start[1]).i]!;
+        const oz = start[1] - highway.z[highway.nearest(start[0], start[1]).i]!;
+        const ol = Math.hypot(ox, oz);
+        let heading: [number, number] = [ox / ol, oz / ol];
+        const baked = def.plan ? BAKED_ROUTES[def.id] : undefined;
+        if (baked) {
+          const route = def.ramps === 'start' ? baked : [...baked].reverse();
+          const on = route.find((p) => Math.hypot(p[0] - start[0], p[1] - start[1]) > 20);
+          if (on) {
+            const l = Math.hypot(on[0] - start[0], on[1] - start[1]);
+            heading = [(on[0] - start[0]) / l, (on[1] - start[1]) / l];
+          }
+        }
+        const defs = interchange(highway, start, heading, toward, def, claimed, natural);
+        const points = def.points.map((p) => [...p] as [number, number]);
+        points[k] = start;
+        const road = { ...def, points, ramps: undefined };
+        // A drawn road leaves the roundabout square to it (a planned one is aimed so already); the
+        // network is still planned against its line as it was.
+        if (!def.plan) {
+          const ring = defs[0]!.points;
+          const cx = ring.reduce((a, p) => a + p[0], 0) / ring.length;
+          const cz = ring.reduce((a, p) => a + p[1], 0) / ring.length;
+          const l = Math.hypot(start[0] - cx, start[1] - cz);
+          const radial: [number, number] = [start[0] + ((start[0] - cx) / l) * 35, start[1] + ((start[1] - cz) / l) * 35];
+          road.points = def.ramps === 'start' ? [start, radial, ...points.slice(1)] : [...points.slice(0, -1), radial, start];
+          shapeBefore.set(road, points);
+        }
+        // Build the interchange now, the road itself right after it.
+        queue.splice(q + 1, 0, ...defs.slice(1), road);
+        def = defs[0]!;
       }
     }
     // An end that lands on an earlier road is moved exactly onto its centre line and takes its
     // height there, so the two meet without a gap or a step.
-    const join = (p: [number, number]): number | undefined => {
-      for (const r of roads) {
+    const join = (p: [number, number], among = roads): number | undefined => {
+      for (const r of among) {
         const near = r.nearest(p[0], p[1]);
         if (def.edge) {
           // A slip road's end beside the highway: it stays there, at the highway's height.
@@ -390,9 +592,10 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     // a right angle rather than running alongside.
     const waypoints = def.points.map((p) => [...p] as [number, number]);
     if (!def.closed) {
+      // (Against the network as it was: the layout of a planned road is baked from there.)
       const approach = (end: [number, number], toward: [number, number]): [number, number] | undefined => {
-        if (join(end) === undefined || !def.plan) return undefined;
-        for (const r of roads) {
+        if (join(end, def.plan ? legacy : roads) === undefined || !def.plan) return undefined;
+        for (const r of legacy) {
           const near = r.nearest(end[0], end[1]);
           if (near.dist > 1) continue;
           const nx = r.leftX(near.i);
@@ -415,13 +618,60 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
       const baked = opts.replan ? undefined : BAKED_ROUTES[def.id];
       const tail = waypoints.slice(waypoints.length - 1 - (def.drawn ?? 0));
       const head = waypoints.slice(0, 1 + (def.drawnHead ?? 0));
-      points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : keepOut(planRoute(waypoints, natural, routeCost(roads), def.plan, (a, b) => {
+      points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : keepOut(planRoute(waypoints, natural, routeCost(legacy), def.plan, (a, b) => {
             const t = def.tunnel;
             if (tail.length > 1 && tail.includes(a) && tail.includes(b)) return true;
             if (head.length > 1 && head.includes(a) && head.includes(b)) return true;
             return !!t && a[0] === t.from[0] && a[1] === t.from[1] && b[0] === t.to[0] && b[1] === t.to[1];
           }), def.plan.hairpin ?? 14);
       if (opts.planned) opts.planned[def.id] = points.map((p) => [p[0], p[1]] as [number, number]);
+    }
+    // Off another road's interchange: from its far roundabout, out square to it, then on to where
+    // the road went from its own (its first leg, square off the old loop, left out).
+    if (via) {
+      const p0: [number, number] = [via.x[0]!, via.z[0]!];
+      let cx = 0;
+      let cz = 0;
+      for (let i = 0; i < via.n; i++) {
+        cx += via.x[i]! / via.n;
+        cz += via.z[i]! / via.n;
+      }
+      const l = Math.hypot(p0[0] - cx, p0[1] - cz);
+      const nx = (p0[0] - cx) / l;
+      const nz = (p0[1] - cz) / l;
+      // Then rounds towards where it goes on (a bend of some 60 m radius, not a corner), joining its
+      // layout where that heads on the same way (a planned one went out square from the highway
+      // first: it would turn back).
+      const from = def.ramps === 'start' ? points : [...points].reverse();
+      const headTo = (t: [number, number]): [number, number][] => {
+        let ax = t[0] - p0[0];
+        let az = t[1] - p0[1];
+        const dot = ax * nx + az * nz;
+        ax -= nx * dot;
+        az -= nz * dot;
+        const al = Math.hypot(ax, az) || 1;
+        return [p0, [p0[0] + nx * 30, p0[1] + nz * 30], [p0[0] + nx * 75 + (ax / al) * 45, p0[1] + nz * 75 + (az / al) * 45]];
+      };
+      let at = 1;
+      let best = -2;
+      for (let j = 1; j < from.length - 1 && def.plan; j++) {
+        const t = from[j]!;
+        const h = headTo(t)[2]!;
+        const ix = t[0] - h[0];
+        const iz = t[1] - h[1];
+        const il = Math.hypot(ix, iz);
+        const ox = from[j + 1]![0] - t[0];
+        const oz = from[j + 1]![1] - t[1];
+        const cos = (ix * ox + iz * oz) / (il * Math.hypot(ox, oz));
+        if (il > 60 && cos > best + 0.02) {
+          best = cos;
+          at = j;
+        }
+        if (best > 0.9) break;
+      }
+      const rest = from.slice(at);
+      const head = headTo(rest[0]!);
+      points = def.ramps === 'start' ? [...head, ...rest] : [...rest.reverse(), ...head.reverse()];
     }
     // A highway loop drawn through a few points: relaxed into long, even curves.
     if (def.closed && (def.lanes ?? 1) >= 2) points = relaxLoop(points, 4);
@@ -451,7 +701,21 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
       : def.edge
         ? roads.find((r) => r.nearest(...points[0]!).dist < r.def.width / 2 + def.width / 2 + 1)
         : undefined;
-    roads.push(new RoadLine(pinned, natural, floorAt, host, undefined, roads));
+    const line = new RoadLine(pinned, natural, floorAt, host, undefined, roads);
+    roads.push(line);
+    // Under a highway: it crosses on a bridge, its abutments out beyond this road's verges.
+    if (def.beneath) {
+      for (const h of roads) {
+        if ((h.def.lanes ?? 1) < 2) continue;
+        for (let i = 0; i < h.n; i++) {
+          const q = line.nearest(h.x[i]!, h.z[i]!);
+          if (q.dist < def.width / 2 + 9 && line.y[q.i]! < h.y[i]! - 4) h.bridge[i] = 1;
+        }
+      }
+    }
+    const before = shapeBefore.get(queue[q]!);
+    if (before) legacy.push(new RoadLine({ ...def, points: before }, natural));
+    else if (!def.interchange) legacy.push(line);
   }
   lap('roads');
   const roadEdge = carveRoads(hm, roads, inStartPad);
@@ -493,14 +757,17 @@ function raiseIslands(hm: Heightmap, roads: RoadLine[]): void {
         hm.heights[hm.index(ix, iz)] = ring.y[q.i]! + ISLAND.kerb - 0.05 + ISLAND.mound * smoothstep(rim, rim + 18, q.dist);
       }
     }
-    // Level round the monument in the middle (the ring itself may slope a little).
+    // Level round the monument in the middle (the ring itself may slope a little), well inside the
+    // kerb on a small island.
     const top = hm.heightAt(cx, cz);
+    const outer = Math.min(16, rad - rim - 1);
+    const inner = Math.min(10, outer - 4);
     for (let ix = lo; ix <= hi; ix++) {
       for (let iz = loZ; iz <= hiZ; iz++) {
         const d = Math.hypot(hm.coord(ix) - cx, hm.coord(iz) - cz);
-        if (d > 16) continue;
+        if (d > outer) continue;
         const k = hm.index(ix, iz);
-        hm.heights[k] = top + (hm.heights[k]! - top) * smoothstep(10, 16, d);
+        hm.heights[k] = top + (hm.heights[k]! - top) * smoothstep(inner, outer, d);
       }
     }
   }

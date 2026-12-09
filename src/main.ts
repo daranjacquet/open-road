@@ -17,8 +17,6 @@ import { Garage, PLANE_ID } from './ui/garage';
 import { Hud } from './ui/hud';
 import { surfaceLookup } from './world/ground';
 import { createMap } from './world/map';
-import { createWorldProps } from './world/props';
-import { STUNT_PARK } from './world/layout';
 import { loadWorldData } from './world/worlddata';
 
 /** Boot phases and their duration (ms), logged once and exposed as `window.game.boot`. */
@@ -68,9 +66,6 @@ async function boot(): Promise<void> {
   const gs = createScene(canvas);
   const resolution = new AdaptiveResolution(gs.renderer);
   physics.surfaceAt = surfaceLookup(null);
-  // The test props (crash wall, barriers, crates, barrels, cones, tyres) on the stunt park.
-  const props = createWorldProps(physics, STUNT_PARK);
-  gs.scene.add(props.group);
   mark('scene');
   status('Building the world…');
   const data = await worldData;
@@ -89,7 +84,7 @@ async function boot(): Promise<void> {
   audio.muted = false;
   mark('rig+audio');
 
-  const game = new Game({ physics, gs, map, props, input: new Input(), rig, hud, audio, debug, resolution, onFatal: showFatal });
+  const game = new Game({ physics, gs, map, input: new Input(), rig, hud, audio, debug, resolution, onFatal: showFatal });
   mark('cars-built');
   hud.attachMap(map.overview, map.locations, (loc) => game.teleport(loc));
 

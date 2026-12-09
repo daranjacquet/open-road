@@ -133,6 +133,35 @@ Engine notes learnt on the way:
   pick the flattest place within 80 m, and the handbrake holds the car after a teleport or a
   respawn until the driver accelerates or brakes.
 
+## Fifth review (interchanges as in real life, test area removed)
+
+- Every road meeting the ring highway (`ramps` on its def) takes a **diamond interchange with two
+  roundabouts**, built by `interchange()` in worldgen.ts (`INTERCHANGE`: roundabouts of 24 m
+  radius, 7 m ring, 7 m slip roads, 7.2 m clearance):
+  - one roundabout each side of the highway, square across from each other, both held level
+    (`RoadDef.level`) with the bridge between them;
+  - over the highway (`overpass`: a bridge across, piers in the central reserve) where it runs on
+    the level or in a cutting; under it (`beneath`: the highway crosses on a bridge) where it is on
+    an embankment, so the roundabouts stay near the ground;
+  - four slip roads, right-hand traffic: an 80 m deceleration or acceleration lane beside the
+    carriageway, then a swing out clear of its earthworks and a climb (or drop) at 6% (8% where
+    the highway itself climbs), long enough to reach the roundabout; each comes onto it square;
+  - the road leaves its roundabout square, on the side it goes (a drawn road gets a radial first
+    leg, a planned one the heading of its baked route).
+- Neighbouring interchanges never overlap: the stretch of highway each slip road takes is claimed
+  (`Claim`), and a later one is cut short and steeper (9%). Two roads meeting the highway close
+  together on opposite sides share one interchange (`via`): the islet road leaves the village
+  interchange's far roundabout, the farming village road the west one's.
+- The planned routes are unchanged (`routes.baked.ts` is not rebaked: the planner is chaotic, a
+  tiny change cascades through the network). The planner still sees each road as it was (the old
+  ramp loop and first legs, kept in a `legacy` network of ghost lines that is never built).
+- Roundabout islands on raised rings: the levelled middle stays well inside the kerb.
+- The old test area (crash wall, barriers, pillars, ramps, speed bumps, crates, barrels, cones,
+  tyres: `props.ts`) is gone; the stunt park and its two target cars stay.
+- Checked in the game: a car driven by a script takes the exit, the roundabout, the bridge, the
+  other roundabout and the entry back onto the highway on the mountain, village, west and north
+  avenue interchanges, and passes under the highway at the airport one, never leaving the asphalt.
+
 ## Temporary during the review
 
 - (Done in phase 3: the old grid city is gone, the city is built on the bay, see docs/ISLAND.md.)

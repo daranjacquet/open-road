@@ -71,8 +71,18 @@ export interface RoadDef {
    * near carriageway, loops out and rejoins it, and this road starts (ends) on that loop.
    */
   ramps?: 'start' | 'end';
+  /** With `ramps`: it leaves from the far roundabout of this road's interchange (two roads, one each side, share it). */
+  via?: string;
   /** A slip road: its ends stay where drawn, beside the highway (not moved onto its centre line). */
   edge?: boolean;
+  /** It crosses over a highway: on a bridge from one side to the other, whatever the fill. */
+  overpass?: boolean;
+  /** It passes under a highway, which crosses it on a bridge. */
+  beneath?: boolean;
+  /** A loop held at this height all round (an interchange's roundabout, level with its bridge). */
+  level?: number;
+  /** Part of an interchange (laid with the road it serves; the route planner does not steer round it). */
+  interchange?: boolean;
 }
 
 export interface RoadLineData {
@@ -185,7 +195,7 @@ export class RoadLine {
       this.tz[i] = dz / l;
     }
     this.crossings = this.findCrossings(earlier);
-    this.profile();
+    this.profile(earlier);
   }
 
   /** Level crossings with earlier roads: this road's sample, the other road and its sample there. */
@@ -288,9 +298,12 @@ export class RoadLine {
     };
     const ends = this.def.edge ? [0, n - 1] : [n - 1];
     let any = false;
+    // The ends actually beside it (a slip road from the highway up to a roundabout has one).
+    const beside: number[] = [];
     for (const e of ends) {
       const end = host.nearest(this.x[e]!, this.z[e]!);
       if (end.dist > edges + 1) continue;
+      beside.push(e);
       const step = e === 0 ? 1 : -1;
       for (let i = e; i >= 0 && i < n; i += step) {
         const q = host.nearest(this.x[i]!, this.z[i]!);
@@ -335,7 +348,7 @@ export class RoadLine {
     // The room either side rounded where it starts to open (the clamp must not put a kink back
     // into the profile); the other road's own height is kept, exact where the two meet.
     const k = Math.round(30 / ds);
-    const fromEnd = (i: number): number => Math.min(...ends.map((e) => Math.abs(i - e) * ds));
+    const fromEnd = (i: number): number => Math.min(...beside.map((e) => Math.abs(i - e) * ds));
     for (const [v, sign] of [
       [hi, 1],
       [lo, -1],
@@ -360,7 +373,7 @@ export class RoadLine {
   }
 
   /** Height profile: terrain averaged over about 100 m, grade-limited, ends pinned. */
-  private profile(): void {
+  private profile(earlier: RoadLine[]): void {
     const { n, ground, y, def, ds } = this;
     y.set(ground);
     // A tunnel's straight runs level with the ground at its two ends, whatever is above.
@@ -392,6 +405,11 @@ export class RoadLine {
         y[i] = (prefix[b + 1]! - prefix[a]!) / (b - a + 1);
       }
     };
+    if (def.level !== undefined) {
+      y.fill(def.level);
+      this.bridge.fill(0);
+      return;
+    }
     if (def.linear) {
       const y0 = def.startY ?? ground[0]!;
       const y1 = def.endY ?? ground[n - 1]!;
@@ -537,6 +555,18 @@ export class RoadLine {
       }
       // Carry on after the span as padded (not inside it: that would pad it again and again).
       i = end + 1;
+    }
+    // Over a highway: a bridge across its carriageways, shoulders and berms, the abutments out
+    // beyond them (an embankment there would bury the highway's edge).
+    if (def.overpass) {
+      for (const o of earlier) {
+        if ((o.def.lanes ?? 1) < 2) continue;
+        const reach = o.def.width / 2 + 16;
+        for (let i = 0; i < n; i++) {
+          const q = o.nearest(this.x[i]!, this.z[i]!);
+          if (q.dist < reach && y[i]! - o.y[q.i]! > 4) this.bridge[i] = 1;
+        }
+      }
     }
   }
 
