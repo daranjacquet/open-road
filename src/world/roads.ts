@@ -331,7 +331,7 @@ const _n = new THREE.Vector3();
 
 /** Visible ribbon of samples [a, b] (b may run past the last sample of a loop): verges, asphalt,
  * and skirts down to the ground. */
-function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY): THREE.BufferGeometry {
+function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY, folded?: Uint8Array): THREE.BufferGeometry {
   const hw = road.def.width / 2;
   const total = road.def.width + 2 * SHOULDER;
   const pos: number[] = [];
@@ -356,8 +356,11 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY)
     _l.set(lx, 0, lz);
     _n.crossVectors(_t, _l).normalize();
     const v = (s * ds) / PERIOD;
+    // On the road it runs into, no verge and no skirt: they would show on that road's asphalt.
+    const fold = !!folded?.[i];
     for (const c of cols) {
-      pos.push(road.x[i]! + lx * c.off, surfaceY(i, Math.sign(c.off) * Math.min(Math.abs(c.off), hw)) + c.dy, road.z[i]! + lz * c.off);
+      const off = fold ? Math.sign(c.off) * hw : c.off;
+      pos.push(road.x[i]! + lx * off, surfaceY(i, Math.sign(c.off) * Math.min(Math.abs(c.off), hw)) + (fold ? -0.005 : c.dy), road.z[i]! + lz * off);
       nor.push(_n.x, _n.y, _n.z);
       uv.push(c.u, v);
       rd.push(c.off, hw);
@@ -368,10 +371,11 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY)
       [cols[0]!, 1],
       [cols[3]!, -1],
     ] as const) {
-      const sx = road.x[i]! + lx * c.off;
-      const sz = road.z[i]! + lz * c.off;
-      const y = surfaceY(i, Math.sign(c.off) * hw);
-      pos.push(sx, y + c.dy, sz, sx, y + c.dy - 1.6, sz);
+      const off = fold ? Math.sign(c.off) * hw : c.off;
+      const sx = road.x[i]! + lx * off;
+      const sz = road.z[i]! + lz * off;
+      const y = surfaceY(i, Math.sign(c.off) * hw) + (fold ? -0.005 : c.dy);
+      pos.push(sx, y, sz, sx, fold ? y : y - 1.6, sz);
       nor.push(lx * side, 0, lz * side, lx * side, 0, lz * side);
       uv.push(c.u, v, c.u, v);
       rd.push(c.off, hw, c.off, hw);
@@ -456,6 +460,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   const lamps: Lamp[] = [];
   const pillars: THREE.Matrix4[] = [];
   const decks: THREE.BufferGeometry[] = [];
+  const walls: number[] = [];
   let suspMats: SuspensionMaterials | undefined;
 
   // Where roads meet: the ends of every open road (they start or stop on another one, or in a
@@ -467,8 +472,23 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r]!;
     const ds = road.ds;
-    const surfaceY = junctionSurface(road, roads.filter((_, k) => k < r));
+    const before = roads.filter((_, k) => k < r);
+    const surfaceY = junctionSurface(road, before);
     surfaces.push(surfaceY);
+    // Its samples on an earlier road's asphalt or verge, where it starts or ends on that road.
+    const folded = new Uint8Array(road.n);
+    if (!road.closed) {
+      for (const end of [0, road.n - 1]) {
+        const main = before.find((o) => o.nearest(road.x[end]!, road.z[end]!).dist < 1);
+        if (!main) continue;
+        const reach = Math.ceil((main.def.width / 2 + SHOULDER + 2) / road.ds);
+        for (let k = 0; k <= reach; k++) {
+          const i = end === 0 ? k : road.n - 1 - k;
+          if (i < 0 || i >= road.n) break;
+          if (main.nearest(road.x[i]!, road.z[i]!).dist < main.def.width / 2 + SHOULDER) folded[i] = 1;
+        }
+      }
+    }
     const highway = (road.def.lanes ?? 1) >= 2;
     // A loop's last piece runs back to its first sample. Pieces also break where the surface
     // changes (mixed asphalt and gravel roads).
@@ -485,7 +505,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       }
       const gravel = kind === 'gravel';
       const paved = highway ? mats.highway : road.def.lines === false ? mats.plain : mats.asphalt;
-      const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY), gravel ? mats.gravel : paved);
+      const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY, folded), gravel ? mats.gravel : paved);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
@@ -529,6 +549,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     }
     if (highway) barriers.push({ road, surface: surfaceY, ranges: rangesWhere(road, (i) => clearOf(i, gap)), off: 0, kind: 'concrete' });
     if (road.def.lamps) lamps.push(...placeLamps(road, hm, (i) => clearOf(i, 24)));
+    retainingWalls(road, surfaceY, hm, others, walls);
 
     // Bridges: a concrete deck under the road and pillars down to the ground (a suspension
     // bridge hangs from its towers instead).
@@ -568,6 +589,17 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   }
 
   junctionFillets(roads, surfaces, physics, body, mats, group);
+  if (walls.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(walls, 3));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mats.concrete);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.matrixAutoUpdate = false;
+    group.add(m);
+  }
   if (decks.length) {
     for (const g of decks) {
       const m = new THREE.Mesh(g, mats.concrete);
@@ -619,6 +651,26 @@ function junctionFillets(roads: RoadLine[], surfaces: SurfaceY[], physics: Physi
       const tz = main.tz[m]!;
       // The main road's edge on the spur's side.
       const sideM = -(dx * main.leftX(m) + dz * main.leftZ(m)) >= 0 ? 1 : -1;
+      // Where it carries on from the main road's end, a round joint: the two square ends leave
+      // no notch on the outside of the bend.
+      if (!main.closed && (m <= 2 || m >= main.n - 3)) {
+        const out = surfaceOf(main, m) === 'gravel' ? gravel : asphalt;
+        const rad = Math.min(hw, main.def.width / 2) + 0.2;
+        const yJ = (x: number, z: number): number => {
+          const along = (x - main.x[m]!) * main.tx[m]! + (z - main.z[m]!) * main.tz[m]!;
+          return main.y[m]! + main.slope(m) * along - 0.03;
+        };
+        for (let k = 0; k < 16; k++) {
+          const a0 = (k / 16) * Math.PI * 2;
+          const a1 = ((k + 1) / 16) * Math.PI * 2;
+          const x0 = jx + Math.sin(a0) * rad;
+          const z0 = jz + Math.cos(a0) * rad;
+          const x1 = jx + Math.sin(a1) * rad;
+          const z1 = jz + Math.cos(a1) * rad;
+          // Upward winding: (p0 - c) x (p1 - c) points up.
+          out.push(jx, yJ(jx, jz), jz, x0, yJ(x0, z0), z0, x1, yJ(x1, z1), z1);
+        }
+      }
       const ex = jx + main.leftX(m) * (main.def.width / 2) * sideM;
       const ez = jz + main.leftZ(m) * (main.def.width / 2) * sideM;
       for (const side of [1, -1]) {
@@ -634,6 +686,10 @@ function junctionFillets(roads: RoadLine[], surfaces: SurfaceY[], physics: Physi
         const cz = pz - dz * u;
         // Along the main edge, away from the spur on this side.
         const away = tx * nx + tz * nz >= 0 ? 1 : -1;
+        // Not past the main road's end (a road that ends where others carry on): nothing to round.
+        if (!main.closed && ((m >= main.n - 3 && away > 0) || (m <= 2 && away < 0))) continue;
+        // A corner far down a narrow wedge is the two roads' own overlap: no fillet either.
+        if (u > 4 * R) continue;
         const ax = cx - dx * R;
         const az = cz - dz * R;
         const bx = cx + tx * away * R;
@@ -696,6 +752,57 @@ function junctionFillets(roads: RoadLine[], surfaces: SurfaceY[], physics: Physi
     group.add(mesh);
     const idx = new Uint32Array(pos.length / 3).map((_, i) => i);
     world.createCollider(RAPIER.ColliderDesc.trimesh(Float32Array.from(pos), idx).setFriction(1).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
+  }
+}
+
+/**
+ * Retaining walls: where the ground beside a road falls away faster than an embankment can (a
+ * slip road climbing beside the highway it crosses, a fork on a steep hillside), a concrete wall
+ * from the verge down into the ground instead of the 1.6 m skirt and a gap under it; and where a
+ * road runs at the foot of a cliff (another road's embankment beside it), a wall holding the
+ * ground up. Not on bridges or in tunnels, nor on another road's asphalt.
+ */
+function retainingWalls(road: RoadLine, surfaceY: SurfaceY, hm: Heightmap, others: RoadLine[], out: number[]): void {
+  const hw = road.def.width / 2;
+  // Just outside the skirt it hides.
+  const off = hw + SHOULDER + 0.04;
+  const tun = road.tunnel;
+  const last = road.closed ? road.n : road.n - 1;
+  for (const side of [1, -1]) {
+    // Wall at sample i: x, z, its top and its foot (and whether it holds the ground up beside
+    // the road, or the road up above the ground); undefined where none is needed.
+    const at = (s: number): [number, number, number, number, boolean] | undefined => {
+      const i = road.wrap(s);
+      if (road.bridge[i] === 1 || (tun && i >= tun[0] - 2 && i <= tun[1] + 2)) return undefined;
+      const lx = road.leftX(i) * side;
+      const lz = road.leftZ(i) * side;
+      const x = road.x[i]! + lx * off;
+      const z = road.z[i]! + lz * off;
+      const y = surfaceY(i, side * hw) - ROAD_SINK + 0.02;
+      // The ground a little way out, where the skirt would leave a gap.
+      const below = Math.min(hm.heightAt(x, z), hm.heightAt(x + lx * 1.5, z + lz * 1.5));
+      // And a hillside rising steeper than a cutting (an embankment's foot against a cliff).
+      const above = hm.heightAt(x + lx * 2, z + lz * 2);
+      const fill = y - below > 0.6;
+      const cut = !fill && above - y > 3;
+      if (!fill && !cut) return undefined;
+      // (Not standing on another road's asphalt: a junction, where the roads meet level.)
+      if (others.some((o) => o.nearest(x, z).dist < o.def.width / 2 + 0.3)) return undefined;
+      return fill ? [x, y, z, Math.max(below - 0.6, y - 14), true] : [x, Math.min(above + 0.4, y + 14), z, y - 0.3, false];
+    };
+    let prev = at(0);
+    for (let s = 1; s <= last; s++) {
+      const cur = at(s);
+      if (prev && cur && prev[4] === cur[4]) {
+        const [ax, at0, az, ab] = prev;
+        const [bx, bt, bz, bb] = cur;
+        // A fill wall faces out from the road, a cut wall faces the road.
+        const outward = cur[4] ? side > 0 : side < 0;
+        const quad = outward ? [ax, at0, az, bx, bt, bz, ax, ab, az, bx, bt, bz, bx, bb, bz, ax, ab, az] : [ax, at0, az, ax, ab, az, bx, bt, bz, bx, bt, bz, ax, ab, az, bx, bb, bz];
+        out.push(...quad);
+      }
+      prev = cur;
+    }
   }
 }
 
