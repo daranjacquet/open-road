@@ -4,11 +4,11 @@
  */
 import { Heightmap } from './heightmap';
 import { erode, naturalHeight, ShoreField } from './island';
-import { CELL, CELLS, DRIFT, PADS, padDistance, padInset, RACE, RESERVOIR, reservoirDistance, ROADS, WATER_LEVEL, WORLD_SIZE, type Pad } from './layout';
+import { CELL, CELLS, DRIFT, NO_ROADS, PADS, padDistance, padInset, RACE, RESERVOIR, reservoirDistance, ROADS, WATER_LEVEL, WORLD_SIZE, type Pad } from './layout';
 import { smoothstep } from './noise';
 import { carveRoads, ISLAND, RoadLine, type RoadDef } from './roadline';
 import { BAKED_ROUTES } from './routes.baked';
-import { planRoute } from './routeplan';
+import { planRoute, relax } from './routeplan';
 import { TrackLine, type TrackDef } from './track';
 
 /** Height of a road surface above a flat area (just above the asphalt and ground there). */
@@ -407,11 +407,11 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     if (def.plan) {
       const baked = opts.replan ? undefined : BAKED_ROUTES[def.id];
       const tail = waypoints.slice(waypoints.length - 1 - (def.drawn ?? 0));
-      points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : planRoute(waypoints, natural, routeCost(roads), def.plan, (a, b) => {
+      points = baked ? baked.map((p) => [p[0], p[1]] as [number, number]) : keepOut(planRoute(waypoints, natural, routeCost(roads), def.plan, (a, b) => {
             const t = def.tunnel;
             if (tail.length > 1 && tail.includes(a) && tail.includes(b)) return true;
             return !!t && a[0] === t.from[0] && a[1] === t.from[1] && b[0] === t.to[0] && b[1] === t.to[1];
-          });
+          }), def.plan.hairpin ?? 14);
       if (opts.planned) opts.planned[def.id] = points.map((p) => [p[0], p[1]] as [number, number]);
     }
     // A highway loop drawn through a few points: relaxed into long, even curves.
@@ -488,4 +488,30 @@ function raiseIslands(hm: Heightmap, roads: RoadLine[]): void {
       }
     }
   }
+}
+
+/**
+ * A planned line moved off ground no road may cross (NO_ROADS): its points inside a circle go out
+ * to 14 m beyond it, straight away from its centre, and the line is relaxed again. A local detour
+ * round it; the rest of the route stays as planned.
+ */
+function keepOut(points: [number, number][], minRadius: number): [number, number][] {
+  let line = points;
+  // (Relaxing pulls the inside of the bend back in a little: push and relax until it stays out.)
+  for (let pass = 0; pass < 6; pass++) {
+    let moved = false;
+    line = line.map(([x, z]): [number, number] => {
+      for (const [cx, cz, r] of NO_ROADS) {
+        const d = Math.hypot(x - cx, z - cz);
+        if (d >= r + 14) continue;
+        moved = true;
+        const k = (r + 14) / Math.max(d, 1e-3);
+        return [cx + (x - cx) * k, cz + (z - cz) * k];
+      }
+      return [x, z];
+    });
+    if (!moved) break;
+    line = relax(line, minRadius);
+  }
+  return line;
 }

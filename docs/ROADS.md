@@ -43,6 +43,30 @@ Engine notes learnt on the way:
 - hairpins tighter than `plan.hairpin` are opened by splaying their legs apart (pushing the apex
   forward would sharpen them).
 
+## Second review (junctions, touge, roundabout, lamps)
+
+- Touge: all of it on the main massif, from the mountain road's end up the east face, along the
+  ridge below the summit (about 370 m), down the north face in switchbacks to the highway; the
+  highway's north-west corner moved north, off the massif's flank. The tunnel's north exit runs
+  level along the hillside into the touge (`merge`, `drawn` legs: points followed as drawn).
+- Tunnel: the crumple zones' rays ignore the hillside's heightfield in the tunnel, as the chassis
+  does (they wrecked the car at the portals); no tree in a tunnel mouth. Tested by driving a car
+  with its crumple zones through both ways.
+- Junctions: corner fillets stop at a road's end and skip narrow wedges; a road carrying on from
+  another's end gets a round joint; a road's verges and skirts fold away on the asphalt it runs
+  into; concrete retaining walls where a verge stands over a drop or at the foot of a cliff
+  (slip roads beside the highway), instead of green skirt walls and gaps.
+- Earthworks between roads at different heights: road beds exact; only a road that overlaps
+  another's bed cuts into it.
+- The central square is a real roundabout (`island`): kerbed, paved apron, raised mound, an
+  obelisk in a flower bed, a ring of trees, splitter islands and give-way lines at each entry.
+- Every lamp post can be knocked over: the road lamps are sleeping bodies like the city's, their
+  foot clear of the ground's collider (touching a slope woke them and tipped them over), never on
+  another road.
+- `NO_ROADS`: circles round the two towers of the buried old downtown that stand out of the
+  massif; a planned route is pushed round them locally (`keepOut`). A check in the game: a ball
+  at car height along every road meets no fixed collider but the highway's central barrier.
+
 ## Temporary during the review
 
 - The old grid city (left from the pre-island map) is still built, buried in the mountains east of

@@ -40,6 +40,16 @@ const movedLoop = (pts: [number, number][]): [number, number][] => {
 };
 
 /** The reservoir in the north-east valley, held by the dam on its north side. */
+/**
+ * Ground no road may cross: the old downtown's two tallest towers (city.ts grid blocks [2, 2] and
+ * [2, 3]) stand out of the eastern massif since the island relief rose round them. Circles round
+ * their footprints (64 m square): x, z, radius.
+ */
+export const NO_ROADS: readonly (readonly [number, number, number])[] = [
+  [588, -420, 50],
+  [562, -540, 50],
+];
+
 export const RESERVOIR = { x: 110 * S, z: -1090 * S, rx: 250 * S, rz: 175 * S, y: 92 };
 
 /** Distance (m) from the reservoir's shore at (x, z): negative on the water. */
@@ -272,7 +282,7 @@ export const ROADS: RoadDef[] = [
     noBridges: true,
     width: 7.5,
     maxGrade: 0.11,
-    smoothing: 16,
+    smoothing: 20,
     ramps: 'end',
     plan: { grade: 0.09, cell: 10, turn: 300, hairpin: 16, gap: 55 },
     stage: { name: 'Touge pass', start: 0.03, finish: 0.95 },

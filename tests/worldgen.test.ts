@@ -5,7 +5,7 @@ import { CARS } from '../src/game/catalog';
 import { GameCar } from '../src/game/GameCar';
 import { loadModels } from './helpers/models';
 import { Vehicle } from '../src/vehicle/Vehicle';
-import { DRIFT, LIMIT, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from '../src/world/layout';
+import { DRIFT, LIMIT, NO_ROADS, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from '../src/world/layout';
 import { roadSurfaces, TUNNEL_COVER } from '../src/world/roadline';
 import { createTerrainCollider } from '../src/world/terrain';
 import { TrackLine } from '../src/world/track';
@@ -238,6 +238,17 @@ describe('road quality', () => {
       // A few spots where two roads' earthworks meet may be off by a little more.
       expect(bad, `${r.def.id}: worst ${worst.toFixed(2)} m at ${at}`).toBeLessThanOrEqual(Math.max(1, count * 0.02));
       expect(worst, `${r.def.id} at ${at}`).toBeLessThan(2.5);
+    }
+  });
+});
+
+describe('ground kept clear', () => {
+  it('has no road across the towers that stand out of the massif', () => {
+    for (const r of world.roads) {
+      for (let i = 0; i < r.n; i++) {
+        const inside = NO_ROADS.some(([x, z, rad]) => Math.hypot(r.x[i]! - x, r.z[i]! - z) < rad);
+        expect(inside, `${r.def.id} sample ${i}`).toBe(false);
+      }
     }
   });
 });

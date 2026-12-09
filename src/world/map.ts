@@ -217,6 +217,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
       water.update(seconds);
       city.update(seconds);
       city.furniture.update();
+      roads.furniture.update();
     },
     isOutside(x, y, z) {
       return Math.abs(x) > LIMIT || Math.abs(z) > LIMIT || y < -40;

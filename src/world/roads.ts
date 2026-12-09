@@ -6,6 +6,7 @@ import { ISLAND, junctionSurface, ROAD_SINK, surfaceOf, type RoadLine, type Surf
 import { DIRT, type SurfaceMap } from './surface';
 import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { buildBarriers, rangesWhere, type BarrierRun } from './barriers';
+import { Furniture, local } from './furniture';
 import { buildSuspension, suspensionMaterials, suspensionOf, type SuspensionMaterials } from './suspension';
 
 /** Gravel verge on each side of the asphalt (m). */
@@ -445,6 +446,8 @@ export interface BuiltRoads {
   rails: number;
   /** Street lamps: where their light hangs (for night lighting). */
   lamps: Lamp[];
+  /** The lamp posts, which a car knocks over (synced by the map). */
+  furniture: Furniture;
 }
 
 /**
@@ -548,7 +551,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       barriers.push({ road, surface: surfaceY, ranges: rangesWhere(road, need), off, kind: 'rail' });
     }
     if (highway) barriers.push({ road, surface: surfaceY, ranges: rangesWhere(road, (i) => clearOf(i, gap)), off: 0, kind: 'concrete' });
-    if (road.def.lamps) lamps.push(...placeLamps(road, hm, (i) => clearOf(i, 24)));
+    if (road.def.lamps) lamps.push(...placeLamps(road, hm, (i) => clearOf(i, 24), [road, ...others]));
     retainingWalls(road, surfaceY, hm, others, walls);
 
     // Bridges: a concrete deck under the road and pillars down to the ground (a suspension
@@ -620,11 +623,16 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     pm.receiveShadow = true;
     group.add(pm);
   }
-  if (lamps.length) group.add(buildLamps(physics, body, lamps, mats));
+  const furniture = new Furniture();
+  if (lamps.length) {
+    lampPosts(furniture, lamps, mats);
+    furniture.finish(physics);
+    group.add(furniture.group);
+  }
   const built = buildBarriers(physics, barriers, { rail: mats.rail, post: mats.post, concrete: mats.barrier });
   group.add(built);
   const rails = barriers.reduce((sum, b) => sum + b.ranges.reduce((t, [a, c]) => t + c - a, 0), 0);
-  return { group, rails, lamps };
+  return { group, rails, lamps, furniture };
 }
 
 /**
@@ -1037,9 +1045,12 @@ function deckGeometry(road: RoadLine, a: number, b: number): THREE.BufferGeometr
 
 /** A street lamp: the foot of its pole, and its head hanging over the road. */
 export interface Lamp {
+  /** Foot of the post (its body's origin). */
   x: number;
   y: number;
   z: number;
+  /** The ground there, if below the foot: the pole is drawn down to it. */
+  ground?: number;
   /** Head position. */
   hx: number;
   hy: number;
@@ -1049,11 +1060,24 @@ export interface Lamp {
 
 const LAMP_HEIGHT = 7;
 
+/** The highest corner of the heightmap cell around (x, z), and of its neighbours' edges. */
+function cellTop(hm: Heightmap, x: number, z: number): number {
+  let top = -Infinity;
+  for (const dx of [-0.15, 0.15]) {
+    for (const dz of [-0.15, 0.15]) {
+      const ix = Math.floor((x + dx + hm.size / 2) / hm.cell);
+      const iz = Math.floor((z + dz + hm.size / 2) / hm.cell);
+      for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) top = Math.max(top, hm.get(ix + a, iz + b));
+    }
+  }
+  return top;
+}
+
 /**
  * Lamps along a mountain road: on the outside of every hairpin, and every ~70 m on the side
  * where the ground falls away (behind the guard rail), the arm reaching over the asphalt.
  */
-function placeLamps(road: RoadLine, hm: Heightmap, ok: (i: number) => boolean): Lamp[] {
+function placeLamps(road: RoadLine, hm: Heightmap, ok: (i: number) => boolean, near: RoadLine[]): Lamp[] {
   const out: Lamp[] = [];
   const hw = road.def.width / 2;
   const k = Math.round(10 / road.ds);
@@ -1063,10 +1087,16 @@ function placeLamps(road: RoadLine, hm: Heightmap, ok: (i: number) => boolean): 
     const off = (hw + 1.7) * side;
     const x = road.x[i]! + road.leftX(i) * off;
     const z = road.z[i]! + road.leftZ(i) * off;
+    // Not on a road (another, or another stretch of this one round a hairpin).
+    if (near.some((o) => o.nearest(x, z).dist < o.def.width / 2 + SHOULDER + 0.2)) return;
     const reach = 1.9;
     out.push({
       x,
-      y: Math.min(road.y[i]!, hm.heightAt(x, z)) - 0.3,
+      // The post is a body that sleeps until hit: its foot clear of the ground's collider (any
+      // triangle of the cell it stands in; touching a slope from the start would wake it and tip
+      // it over), and the pole drawn down into the ground.
+      y: cellTop(hm, x, z) + 0.04,
+      ground: hm.heightAt(x, z),
       z,
       hx: x - road.leftX(i) * reach * side,
       hy: road.y[i]! + LAMP_HEIGHT - 0.2,
@@ -1095,37 +1125,31 @@ function placeLamps(road: RoadLine, hm: Heightmap, ok: (i: number) => boolean): 
   return out;
 }
 
-/** Poles, arms and sodium heads, instanced; a collider per pole. */
-function buildLamps(physics: Physics, body: RAPIER.RigidBody, lamps: Lamp[], mats: RoadMaterials): THREE.Group {
-  const { RAPIER, world } = physics;
-  const group = new THREE.Group();
-  group.name = 'lamps';
-  const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.11, 1, 8).translate(0, 0.5, 0), mats.post, lamps.length);
-  const arm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), mats.post, lamps.length);
-  const head = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.12, 0.62), mats.lamp, lamps.length);
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const v = new THREE.Vector3();
-  const sc = new THREE.Vector3();
-  lamps.forEach((l, k) => {
-    q.setFromAxisAngle(up, l.yaw);
+/**
+ * Lamp posts: pole, arm and head on a body that sleeps until a car knocks it over (the same as
+ * the city's), its foot on the ground beside the verge.
+ */
+export function lampPosts(fur: Furniture, lamps: Lamp[], mats: Pick<RoadMaterials, 'post' | 'lamp'>): void {
+  fur.defineMesh('pole', new THREE.CylinderGeometry(0.07, 0.11, 1, 8).translate(0, 0.5, 0), mats.post);
+  fur.defineMesh('arm', new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), mats.post);
+  fur.defineMesh('head', new THREE.BoxGeometry(0.34, 0.12, 0.62), mats.lamp, false);
+  for (const l of lamps) {
     const h = l.hy + 0.15 - l.y;
-    pole.setMatrixAt(k, m.compose(v.set(l.x, l.y, l.z), q, sc.set(1, h, 1)));
     const reach = Math.hypot(l.hx - l.x, l.hz - l.z);
-    arm.setMatrixAt(k, m.compose(v.set(l.x, l.hy + 0.15, l.z), q, sc.set(1, 1, reach + 0.1)));
-    head.setMatrixAt(k, m.compose(v.set(l.hx, l.hy, l.hz), q, sc.set(1, 1, 1)));
-    world.createCollider(
-      RAPIER.ColliderDesc.cylinder(h / 2, 0.12)
-        .setTranslation(l.x, l.y + h / 2, l.z)
-        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-      body,
-    );
-  });
-  for (const im of [pole, arm, head]) {
-    im.computeBoundingSphere();
-    im.castShadow = im !== head;
-    group.add(im);
+    const sink = Math.max(0, l.y - (l.ground ?? l.y)) + 0.3;
+    fur.place({
+      x: l.x,
+      y: l.y,
+      z: l.z,
+      yaw: l.yaw,
+      halfHeight: h / 2,
+      radius: 0.12,
+      mass: 140,
+      parts: [
+        { mesh: 'pole', local: local(0, -sink, 0, 0, 1, h + sink, 1) },
+        { mesh: 'arm', local: local(0, h, 0, 0, 1, 1, reach + 0.1) },
+        { mesh: 'head', local: local(0, h - 0.15, reach) },
+      ],
+    });
   }
-  return group;
 }
