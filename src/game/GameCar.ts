@@ -34,7 +34,7 @@ export class GameCar {
   readonly effects: Effects;
   /** Current garage setup (stock until `applyTune`). */
   tune: Tune;
-  private readonly spawn: { x: number; z: number; yaw: number };
+  private readonly spawn: { x: number; y: number; z: number; yaw: number };
   private readonly crushNear = (x: number, y: number, z: number): number => this.crush.crushNear(x, y, z);
   /** Metal on asphalt, concrete, rock or another car sparks; on grass or dirt it does not. */
   private readonly hardGround = (s: Scrape): boolean =>
@@ -48,8 +48,10 @@ export class GameCar {
     z: number,
     yaw: number,
     paint?: number,
+    /** The ground at (x, z): the car is set down on it. */
+    y = 0,
   ) {
-    this.spawn = { x, z, yaw };
+    this.spawn = { x, y, z, yaw };
     this.tune = stockTune(def.cfg);
     this.vehicle = new Vehicle(physics, def.cfg, x, z, yaw);
     this.model = buildCarModel(def.id, paint);
@@ -66,6 +68,11 @@ export class GameCar {
     scene.add(this.effects.group);
     this.parts.onGlassBreak = (p) => this.effects.glassBurst(p);
     this.view.update(1);
+    // Set down on the ground (built after the body, which starts at ride height over y = 0).
+    if (y) {
+      this.vehicle.placeAt(x, y + 1.0, z, yaw);
+      this.view.update(1);
+    }
   }
 
   /** One physics step for this car (before `physics.step()`): driving forces, crumple zones, imprints. */
@@ -116,7 +123,7 @@ export class GameCar {
 
   respawn(): void {
     this.repair();
-    this.vehicle.placeAt(this.spawn.x, 1.0, this.spawn.z, this.spawn.yaw);
+    this.vehicle.placeAt(this.spawn.x, this.spawn.y + 1.0, this.spawn.z, this.spawn.yaw);
   }
 
   dispose(): void {

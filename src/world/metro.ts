@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { WATER_LEVEL } from './layout';
@@ -153,10 +154,16 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
   deck.castShadow = true;
   deck.receiveShadow = true;
   group.add(deck);
+  // Static pieces merged per material (few draw calls): ballast, rails, stations.
+  const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const keep = (geo: THREE.BufferGeometry, mat: THREE.Material): void => {
+    if (!parts.has(mat)) parts.set(mat, []);
+    parts.get(mat)!.push(geo.index ? geo.toNonIndexed() : geo);
+  };
   for (const track of [-1.9, 1.9]) {
     // Ballast bed, then two rails.
-    group.add(new THREE.Mesh(sweep(line, [[track - 1.4, 0.06], [track + 1.4, 0.06]]), dark));
-    for (const r of [-0.72, 0.72]) group.add(new THREE.Mesh(sweep(line, [[track + r - 0.04, 0.22], [track + r + 0.04, 0.22]]), steel));
+    keep(sweep(line, [[track - 1.4, 0.06], [track + 1.4, 0.06]]), dark);
+    for (const r of [-0.72, 0.72]) keep(sweep(line, [[track + r - 0.04, 0.22], [track + r + 0.04, 0.22]]), steel);
   }
   // Deck colliders: boxes 12 m long along the line.
   for (let i = 0; i < line.length; i += 2) {
@@ -218,12 +225,7 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
     const at = (across: number, up: number, along: number): THREE.Vector3 =>
       new THREE.Vector3(f.x + f.tz * across + f.tx * along, f.y + up, f.z - f.tx * across + f.tz * along);
     const box = (w: number, h: number, d: number, p: THREE.Vector3, mat: THREE.Material, collide = true): void => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      m.position.copy(p);
-      m.rotation.y = yaw;
-      m.castShadow = true;
-      m.receiveShadow = true;
-      group.add(m);
+      keep(new THREE.BoxGeometry(w, h, d).rotateY(yaw).translate(p.x, p.y, p.z), mat);
       if (collide) {
         solid(
           RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2)
@@ -244,6 +246,13 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
       const h = f.y + 1.1 - gy + 1;
       box(4, h, 6, new THREE.Vector3(st.x, gy + h / 2 - 1, st.z), concrete);
     }
+  }
+
+  for (const [mat, list] of parts) {
+    const m = new THREE.Mesh(mergeGeometries(list.map((g) => { g.deleteAttribute('uv'); return g; }))!, mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
   }
 
   // ---- the train: three cars shuttling from end to end, stopping at every station ----

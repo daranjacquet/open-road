@@ -476,6 +476,9 @@ export const PLACES = {
   downtown: { x: 1300 * S, z: 1310 * S },
 };
 
+/** The test props' origin (crash wall, barriers, crates...): on the stunt park's pad. */
+export const STUNT_PARK = { x: PLACES.stuntPark.x, y: 16, z: PLACES.stuntPark.z + 20 };
+
 /**
  * Inside the obstacle-free approach to either end of the runway: 1200 m out from each end, 80 m
  * either side of the centre line at the end, widening by 15 %. No trees grow there.

@@ -28,7 +28,7 @@ export interface WorldProps {
  * Test-world props. Static: crash wall, jersey barriers, pillars, ramps, speed bumps.
  * Dynamic: crates, barrels, cones, tyres (instanced; sleeping bodies cost almost nothing).
  */
-export function createWorldProps(physics: Physics): WorldProps {
+export function createWorldProps(physics: Physics, at: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }): WorldProps {
   const { RAPIER, world } = physics;
   const group = new THREE.Group();
   group.name = 'props';
@@ -37,7 +37,11 @@ export function createWorldProps(physics: Physics): WorldProps {
   const concrete = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.95 });
   const stripe = new THREE.MeshStandardMaterial({ color: 0xd9381e, roughness: 0.8 });
 
-  const staticBox = (cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, mat: THREE.Material, rotX = 0, rotY = 0): THREE.Mesh => {
+  // Laid out round (0, 0, 0), moved to `at`.
+  const staticBox = (lx: number, ly: number, lz: number, hx: number, hy: number, hz: number, mat: THREE.Material, rotX = 0, rotY = 0): THREE.Mesh => {
+    const cx = lx + at.x;
+    const cy = ly + at.y;
+    const cz = lz + at.z;
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, rotY, 0, 'YXZ'));
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(cx, cy, cz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }));
     world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.9).setCollisionGroups(STATIC_GROUPS()), body);
@@ -53,7 +57,7 @@ export function createWorldProps(physics: Physics): WorldProps {
   // --- crash-test wall: thick, tall, wide ------------------------------------------------------------
   staticBox(0, 1.8, 62, 14, 1.8, 1.0, concrete);
   const band = new THREE.Mesh(new THREE.BoxGeometry(28.02, 0.35, 2.02), stripe);
-  band.position.set(0, 1.0, 62);
+  band.position.set(at.x, at.y + 1.0, at.z + 62);
   group.add(band);
 
   // --- jersey barriers lining the straight, slightly angled --------------------------------------------
@@ -64,11 +68,13 @@ export function createWorldProps(physics: Physics): WorldProps {
   }
 
   // --- pillars ---------------------------------------------------------------------------------------------
-  for (const [x, z] of [[-9, 24], [9, 24], [-9, 40], [9, 40]] as const) {
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, 2, z));
+  for (const [lx, lz] of [[-9, 24], [9, 24], [-9, 40], [9, 40]] as const) {
+    const x = lx + at.x;
+    const z = lz + at.z;
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, at.y + 2, z));
     world.createCollider(RAPIER.ColliderDesc.cylinder(2, 0.4).setCollisionGroups(STATIC_GROUPS()), body);
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 4, 20), concrete);
-    m.position.set(x, 2, z);
+    m.position.set(x, at.y + 2, z);
     m.castShadow = true;
     group.add(m);
   }
@@ -82,7 +88,8 @@ export function createWorldProps(physics: Physics): WorldProps {
 
   // --- dynamic props -----------------------------------------------------------------------------------------
   const addDyn = (mesh: THREE.InstancedMesh, desc: RAPIER.RigidBodyDesc, col: RAPIER.ColliderDesc, yOffset = 0): void => {
-    const body = world.createRigidBody(desc);
+    const t = desc.translation;
+    const body = world.createRigidBody(desc.setTranslation(t.x + at.x, t.y + at.y, t.z + at.z));
     world.createCollider(col.setCollisionGroups(PROP_GROUPS()).setFriction(0.7).setRestitution(0.12), body);
     dyn.push({ body, mesh, index: dyn.filter((d) => d.mesh === mesh).length, yOffset });
   };

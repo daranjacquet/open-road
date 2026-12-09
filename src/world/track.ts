@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { boxAlong, chords } from './chords';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { ASPHALT, type SurfaceMap } from './surface';
 
@@ -246,7 +247,7 @@ export function buildTrack(physics: Physics, def: TrackDef, surface: SurfaceMap,
   // Walls: boxes laid every 6 m at the edge of the run-off, skipped where the offset line would
   // fold back over the track (inside of tight corners).
   const off = hw + def.runoff;
-  const segs: { x: number; z: number; len: number; yaw: number; side: number; k: number }[] = [];
+  const segs: { x: number; z: number; len: number; yaw: number; side: number; k: number; a: { x: number; z: number } }[] = [];
   for (const side of [-1, 1]) {
     let prev: { x: number; z: number } | null = null;
     let k = 0;
@@ -261,7 +262,7 @@ export function buildTrack(physics: Physics, def: TrackDef, surface: SurfaceMap,
         const dx = px - prev.x;
         const dz = pz - prev.z;
         const len = Math.hypot(dx, dz);
-        if (len > 0.5 && len < 14) segs.push({ x: (px + prev.x) / 2, z: (pz + prev.z) / 2, len: len + 0.15, yaw: Math.atan2(dx, dz), side, k: k++ });
+        if (len > 0.5 && len < 14) segs.push({ x: (px + prev.x) / 2, z: (pz + prev.z) / 2, len: len + 0.15, yaw: Math.atan2(dx, dz), side, k: k++, a: prev });
       }
       prev = ok ? { x: px, z: pz } : null;
     }
@@ -281,15 +282,30 @@ export function buildTrack(physics: Physics, def: TrackDef, surface: SurfaceMap,
     m.compose(new THREE.Vector3(s.x, h / 2 + (armco ? 0.15 : 0), s.z), q, new THREE.Vector3(t, h, s.len));
     wallMesh.setMatrixAt(i, m);
     if (!armco) wallMesh.setColorAt(i, s.k % 2 ? red : white);
-    world.createCollider(
-      RAPIER.ColliderDesc.cuboid(t / 2 + 0.05, (h + (armco ? 0.15 : 0)) / 2, s.len / 2)
-        .setTranslation(s.x, (h + (armco ? 0.15 : 0)) / 2, s.z)
-        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-        .setFriction(0.45)
-        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-      wallBody,
-    );
   });
+  // Colliders: each unbroken run of boxes as chords within 15 cm of it (far fewer colliders).
+  let run: { x: number; y: number; z: number }[] = [];
+  const flushRun = (): void => {
+    for (const [a, b] of chords(run, 0.15, 40)) {
+      world.createCollider(
+        boxAlong(RAPIER, run[a]!, run[b]!, t / 2 + 0.05, (h + (armco ? 0.15 : 0)) / 2, 0.075)
+          .setFriction(0.45)
+          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
+        wallBody,
+      );
+    }
+    run = [];
+  };
+  segs.forEach((s, i) => {
+    const prev = segs[i - 1];
+    const end = { x: 2 * s.x - s.a.x, y: 0, z: 2 * s.z - s.a.z };
+    if (!prev || prev.side !== s.side || Math.hypot(2 * prev.x - prev.a.x - s.a.x, 2 * prev.z - prev.a.z - s.a.z) > 0.01) {
+      flushRun();
+      run.push({ x: s.a.x, y: 0, z: s.a.z });
+    }
+    run.push(end);
+  });
+  flushRun();
   wallMesh.castShadow = true;
   wallMesh.receiveShadow = true;
   group.add(wallMesh);

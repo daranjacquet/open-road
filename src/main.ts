@@ -15,9 +15,10 @@ import { createScene } from './render/scene';
 import { warmUp } from './render/warmup';
 import { Garage, PLANE_ID } from './ui/garage';
 import { Hud } from './ui/hud';
-import { createGround } from './world/ground';
+import { surfaceLookup } from './world/ground';
 import { createMap } from './world/map';
 import { createWorldProps } from './world/props';
+import { STUNT_PARK } from './world/layout';
 import { loadWorldData } from './world/worlddata';
 
 /** Boot phases and their duration (ms), logged once and exposed as `window.game.boot`. */
@@ -66,8 +67,9 @@ async function boot(): Promise<void> {
 
   const gs = createScene(canvas);
   const resolution = new AdaptiveResolution(gs.renderer);
-  gs.scene.add(createGround(physics).group);
-  const props = createWorldProps(physics);
+  physics.surfaceAt = surfaceLookup(null);
+  // The test props (crash wall, barriers, crates, barrels, cones, tyres) on the stunt park.
+  const props = createWorldProps(physics, STUNT_PARK);
   gs.scene.add(props.group);
   mark('scene');
   status('Building the world…');

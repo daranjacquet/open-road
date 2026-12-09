@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { boxAlong, chords, type P3 } from './chords';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { ROAD_SINK, type RoadLine } from './roadline';
 
@@ -183,48 +184,20 @@ export function buildTunnels(physics: Physics, tunnels: Tunnel[], mats: TunnelMa
     tube.matrixAutoUpdate = false;
     group.add(tube);
 
-    // Walls (and the vault, for a car on its roof): boxes every few metres.
-    const seg = Math.max(2, Math.round(6 / road.ds));
-    for (let i = first; i < last; i += seg) {
-      const j = Math.min(last, i + seg);
-      const len = Math.hypot(road.x[j]! - road.x[i]!, road.z[j]! - road.z[i]!);
-      const yaw = Math.atan2(road.x[j]! - road.x[i]!, road.z[j]! - road.z[i]!);
-      q.setFromAxisAngle(up, yaw);
-      const mx = (road.x[i]! + road.x[j]!) / 2;
-      const mz = (road.z[i]! + road.z[j]!) / 2;
-      const my = (road.y[i]! + road.y[j]!) / 2;
-      const lx = road.leftX(i);
-      const lz = road.leftZ(i);
-      const rot = { x: q.x, y: q.y, z: q.z, w: q.w };
-      for (const side of [-1, 1]) {
-        world.createCollider(
-          RAPIER.ColliderDesc.cuboid(0.5, CROWN / 2, len / 2 + 0.1)
-            .setTranslation(mx + lx * (w + 0.5) * side, my + CROWN / 2, mz + lz * (w + 0.5) * side)
-            .setRotation(rot)
-            .setFriction(0.3)
-            .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-          body,
-        );
+    // Walls, raised walkways and the vault (for a car on its roof): boxes along chords of the
+    // road that stay within 8 cm of it (few colliders, each pitched with the slope).
+    const along = (off: number, dy: number, hx: number, hy: number, friction: number): void => {
+      const pts: P3[] = [];
+      for (let i = first; i <= last; i++) pts.push({ x: road.x[i]! + road.leftX(i) * off, y: road.y[i]! + dy, z: road.z[i]! + road.leftZ(i) * off });
+      for (const [ka, kb] of chords(pts, 0.08, 40)) {
+        world.createCollider(boxAlong(RAPIER, pts[ka]!, pts[kb]!, hx, hy, 0.1).setFriction(friction).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
       }
-      for (const side of [-1, 1]) {
-        // The raised walkways.
-        const off = (hw + WALL / 2) * side;
-        world.createCollider(
-          RAPIER.ColliderDesc.cuboid(WALL / 2, 0.2, len / 2 + 0.1)
-            .setTranslation(mx + lx * off, my - ROAD_SINK + 0.12, mz + lz * off)
-            .setRotation(rot)
-            .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-          body,
-        );
-      }
-      world.createCollider(
-        RAPIER.ColliderDesc.cuboid(w, 0.5, len / 2 + 0.1)
-          .setTranslation(mx, my + CROWN + 0.5, mz)
-          .setRotation(rot)
-          .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-        body,
-      );
+    };
+    for (const side of [-1, 1]) {
+      along((w + 0.5) * side, 0, 0.5, CROWN / 2, 0.3);
+      along((hw + WALL / 2) * side, -ROAD_SINK - 0.08, WALL / 2, 0.2, 0.5);
     }
+    along(0, CROWN, w, 0.5, 0.5);
 
     // Lights: two rows of lamps up in the vault, every 10 m, staggered.
     const every = Math.round(10 / road.ds);

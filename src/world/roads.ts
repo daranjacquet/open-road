@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
 import type { Heightmap } from './heightmap';
@@ -14,6 +15,8 @@ import { buildSuspension, suspensionMaterials, suspensionOf, type SuspensionMate
 const SHOULDER = 1.3;
 /** Samples per mesh piece (about 240 m): pieces are culled on their own. */
 const PIECE = 120;
+/** Ribbon pieces are merged per square this size (m) and per material. */
+const RIBBON_CELL = 500;
 /** Texture period along the road (m): one centre dash and its gap. */
 const PERIOD = 12;
 
@@ -542,6 +545,8 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   for (const road of roads) if (!road.closed) junctions.push([road.x[0]!, road.z[0]!], [road.x[road.n - 1]!, road.z[road.n - 1]!]);
   const surfaces: SurfaceY[] = [];
 
+  // Ribbons, merged per square and per material once all are built (few draw calls, still culled).
+  const pieces: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r]!;
     const ds = road.ds;
@@ -579,10 +584,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       }
       const gravel = kind === 'gravel';
       const paved = highway ? mats.highway : isCityStreet(road.def.id) ? mats.street : road.def.lines === false ? mats.plain : mats.asphalt;
-      const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY, folded, clip, gravel), gravel ? mats.gravel : paved);
-      mesh.receiveShadow = true;
-      mesh.matrixAutoUpdate = false;
-      group.add(mesh);
+      pieces.push({ geo: pieceGeometry(road, a, b, surfaceY, folded, clip, gravel), mat: gravel ? mats.gravel : paved });
       const col = pieceCollider(physics, body, road, a, b, surfaceY);
       // Gravel is open ground for the tyres: its grip comes from the surface map (dirt).
       if (gravel) physics.groundColliders.add(col.handle);
@@ -699,6 +701,29 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     lampPosts(furniture, lamps, mats);
     furniture.finish(physics);
     group.add(furniture.group);
+  }
+  {
+    const cells = new Map<string, Map<THREE.Material, THREE.BufferGeometry[]>>();
+    for (const p of pieces) {
+      const c = p.geo.boundingSphere!.center;
+      const k = `${Math.floor(c.x / RIBBON_CELL)},${Math.floor(c.z / RIBBON_CELL)}`;
+      let cell = cells.get(k);
+      if (!cell) cells.set(k, (cell = new Map()));
+      let list = cell.get(p.mat);
+      if (!list) cell.set(p.mat, (list = []));
+      list.push(p.geo);
+    }
+    for (const cell of cells.values()) {
+      for (const [mat, list] of cell) {
+        const geo = list.length === 1 ? list[0]! : mergeGeometries(list)!;
+        if (list.length > 1) for (const g of list) g.dispose();
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.receiveShadow = true;
+        mesh.matrixAutoUpdate = false;
+        group.add(mesh);
+      }
+    }
   }
   const built = buildBarriers(physics, barriers, { rail: mats.rail, post: mats.post, concrete: mats.barrier });
   group.add(built);
@@ -1146,7 +1171,7 @@ export interface Lamp {
 const LAMP_HEIGHT = 7;
 
 /** The highest corner of the heightmap cell around (x, z), and of its neighbours' edges. */
-function cellTop(hm: Heightmap, x: number, z: number): number {
+export function cellTop(hm: Heightmap, x: number, z: number): number {
   let top = -Infinity;
   for (const dx of [-0.15, 0.15]) {
     for (const dz of [-0.15, 0.15]) {

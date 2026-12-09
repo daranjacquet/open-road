@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GROUP, groups, type Physics } from '../core/physics';
 import type { RoadLine, SurfaceY } from './roadline';
+import { boxAlong, chords } from './chords';
 
 /**
  * Barriers along a road: steel guard rails (a W-beam on posts), and the concrete central reserve
@@ -75,6 +76,18 @@ function newBuilder(): Builder {
   return { pos: [], nor: [], col: [], idx: [] };
 }
 
+/** Appends `src` to `dst` (indices shifted). */
+function append(dst: Builder, src: Builder): void {
+  const base = dst.pos.length / 3;
+  for (const v of src.pos) dst.pos.push(v);
+  for (const v of src.nor) dst.nor.push(v);
+  for (const v of src.col) dst.col.push(v);
+  for (const k of src.idx) dst.idx.push(k + base);
+}
+
+/** Barrier meshes are merged per square this size (m) and per material: few draw calls, still culled. */
+const CELL = 500;
+
 function flush(b: Builder, mat: THREE.Material, group: THREE.Group): void {
   if (!b.idx.length) return;
   const g = new THREE.BufferGeometry();
@@ -137,8 +150,16 @@ export function buildBarriers(physics: Physics, runs: BarrierRun[], mats: { rail
   const group = new THREE.Group();
   group.name = 'barriers';
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
+  const cells = new Map<string, Map<THREE.Material, Builder>>();
+  const into = (x: number, z: number, mat: THREE.Material, src: Builder): void => {
+    if (!src.idx.length) return;
+    const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    let c = cells.get(k);
+    if (!c) cells.set(k, (c = new Map()));
+    let b = c.get(mat);
+    if (!b) c.set(mat, (b = newBuilder()));
+    append(b, src);
+  };
   for (const run of runs) {
     const { road, surface, off } = run;
     const hw = road.def.width / 2;
@@ -191,29 +212,32 @@ export function buildBarriers(physics: Physics, runs: BarrierRun[], mats: { rail
             skin.idx.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
           }
         }
-        // Posts every 4 m, and colliders a segment long.
-        for (let k = 0; k + 1 < samples.length; k++) {
-          const ra = ring(samples[k]!);
-          const rb = ring(samples[k + 1]!);
-          const len = Math.hypot(rb.x - ra.x, rb.z - ra.z);
-          if (len < 0.2) continue;
-          const yaw = Math.atan2(rb.x - ra.x, rb.z - ra.z);
-          if (!concrete) addBox(posts, ra.x, ra.y + 0.35, ra.z, 0.05, 0.42, 0.08, yaw);
-          q.setFromAxisAngle(up, yaw);
-          const h = concrete ? 0.45 : 0.42;
+        // Posts every 4 m; colliders one box per chord that stays within 8 cm of the barrier.
+        const pts = samples.map(ring);
+        if (!concrete) {
+          for (let k = 0; k + 1 < pts.length; k++) {
+            const ra = pts[k]!;
+            const rb = pts[k + 1]!;
+            if (Math.hypot(rb.x - ra.x, rb.z - ra.z) >= 0.2) addBox(posts, ra.x, ra.y + 0.35, ra.z, 0.05, 0.42, 0.08, Math.atan2(rb.x - ra.x, rb.z - ra.z));
+          }
+        }
+        for (const [ka, kb] of chords(pts, 0.08, 30)) {
+          const ra = pts[ka]!;
+          const rb = pts[kb]!;
+          if (Math.hypot(rb.x - ra.x, rb.z - ra.z) < 0.2) continue;
           world.createCollider(
-            RAPIER.ColliderDesc.cuboid(concrete ? 0.25 : 0.12, h, len / 2 + 0.05)
-              .setTranslation((ra.x + rb.x) / 2, (ra.y + rb.y) / 2 + h, (ra.z + rb.z) / 2)
-              .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+            boxAlong(RAPIER, ra, rb, concrete ? 0.25 : 0.12, concrete ? 0.45 : 0.42, 0.05)
               .setFriction(0.35)
               .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
             body,
           );
         }
-        flush(skin, concrete ? mats.concrete : mats.rail, group);
-        flush(posts, mats.post, group);
+        const mid = ring((p0 + p1) / 2);
+        into(mid.x, mid.z, concrete ? mats.concrete : mats.rail, skin);
+        into(mid.x, mid.z, mats.post, posts);
       }
     }
   }
+  for (const c of cells.values()) for (const [mat, b] of c) flush(b, mat, group);
   return group;
 }

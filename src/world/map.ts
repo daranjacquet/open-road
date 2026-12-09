@@ -3,7 +3,7 @@ import type { Physics } from '../core/physics';
 import { createCity, type City } from './city';
 import { corners } from './cityplan';
 import { noiseFill, surfaceLookup, tileTexture } from './ground';
-import { DRIFT, LIMIT, RACE, WORLD_SIZE } from './layout';
+import { DRIFT, LIMIT, RACE, STUNT_PARK, WORLD_SIZE } from './layout';
 import { drawOverview, type Overview } from './overview';
 import { buildPlaces, placeMaterials } from './places';
 import type { RoadLine } from './roadline';
@@ -112,7 +112,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     group.add(tr.group);
     return tr;
   });
-  const city = createCity(physics, surface, data.city, world.roads, (x, z) => hm.heightAt(x, z));
+  const city = createCity(physics, surface, data.city, world.roads, hm);
   group.add(city.group);
   lap('city');
 
@@ -170,6 +170,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     spot('Airfield runway'),
     { ...spot('F-16'), name: 'Fly the F-16 (runway 27)', aircraft: true },
     spot('Farm'),
+    { name: 'Stunt park', x: STUNT_PARK.x, y: STUNT_PARK.y, z: STUNT_PARK.z, yaw: 0 },
     spot('Quarry'),
     ...stages.map((s) => {
       // On the road 60 m before the start gantry, facing it.
@@ -183,6 +184,11 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   const cullers: { obj: THREE.Object3D; rect: [number, number, number, number]; max: number }[] = [
     { obj: city.details, rect: city.bounds, max: 700 },
   ];
+  // Poles that stand in something fixed would be shoved over at the first step: one step to fill
+  // the scene queries, then each is checked, set upright and put to sleep (or removed).
+  physics.world.step();
+  const fallen = city.furniture.settle(physics) + roads.furniture.settle(physics);
+  if (fallen) console.info(`[map] ${fallen} poles stood in something and were removed`);
   const camPos = new THREE.Vector3();
   return {
     group,

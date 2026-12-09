@@ -4,7 +4,9 @@ import { isCityStreet, type CityPlan, type Lot } from './cityplan';
 import { buildCarPark, buildPlaza } from './cityextras';
 import { Furniture, local } from './furniture';
 import { buildMetro } from './metro';
+import type { Heightmap } from './heightmap';
 import type { RoadLine } from './roadline';
+import { cellTop } from './roads';
 import { rect, Skyscrapers, twinTower, type Band, type Poly, type TowerSpec } from './skyscrapers';
 import { ASPHALT, type SurfaceMap } from './surface';
 
@@ -260,7 +262,7 @@ function poly(l: Foot, inset = 0): Poly {
 }
 
 /** The city on the bay (laid out by `planCity` in the world worker). */
-export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan, roads: readonly RoadLine[], ground: (x: number, z: number) => number): City {
+export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan, roads: readonly RoadLine[], hm: Heightmap): City {
   const { RAPIER, world } = physics;
   const group = new THREE.Group();
   group.name = 'city';
@@ -485,22 +487,40 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     }
   }
   const streets = roads.filter((r) => isCityStreet(r.def.id));
-  const lamp = (x: number, y: number, z: number, armYaw: number): void => {
+  // Poles stand on the pavement beyond the road's collider (its shoulder ends 1.3 m out), their
+  // bodies asleep until hit: the foot just clear of the ground's collider (any triangle of its
+  // cell; touching a slope from the start would wake it and tip it over), the pole drawn down
+  // into the ground, and never against a street tree.
+  const POLE = 1.75;
+  const footOf = (x: number, z: number): { y: number; sink: number } => {
+    const y = cellTop(hm, x, z) + 0.04;
+    return { y, sink: y - hm.heightAt(x, z) + 0.3 };
+  };
+  const byTree = (x: number, z: number): boolean => plan.trees.some(([tx, tz]) => Math.abs(tx - x) < 1.4 && Math.abs(tz - z) < 1.4);
+  /** On a road's collider (asphalt and its 1.3 m shoulders), this street's or another's. */
+  const onRoad = (x: number, z: number): boolean => roads.some((r) => r.nearest(x, z).dist < r.def.width / 2 + 1.5);
+  /** A lamp post whose head hangs `head` m above the road. */
+  const lamp = (x: number, z: number, head: number, armYaw: number): void => {
+    if (byTree(x, z) || onRoad(x, z)) return;
+    const { y, sink } = footOf(x, z);
+    const h = Math.max(5, head - y);
     fur.place({
-      x, y, z, yaw: armYaw, halfHeight: 3.6, radius: 0.13, mass: 140,
+      x, y, z, yaw: armYaw, halfHeight: h / 2, radius: 0.13, mass: 140,
       parts: [
-        { mesh: 'pole', local: local(0, 0, 0, 0, 1, 7.4, 1) },
-        { mesh: 'arm', local: local(0, 7.3, 0, 0, 1, 1, 1.8) },
-        { mesh: 'lamp', local: local(0, 7.22, 1.75) },
+        { mesh: 'pole', local: local(0, -sink, 0, 0, 1, h + 0.1 + sink, 1) },
+        { mesh: 'arm', local: local(0, h, 0, 0, 1, 1, 2.9) },
+        { mesh: 'lamp', local: local(0, h - 0.08, 2.85) },
       ],
     });
   };
   /** A traffic light facing the traffic travelling along (dx, dz). */
-  const light = (x: number, y: number, z: number, dx: number, dz: number, grp: 'A' | 'B'): void => {
+  const light = (x: number, z: number, dx: number, dz: number, grp: 'A' | 'B'): void => {
+    if (byTree(x, z) || onRoad(x, z)) return;
+    const { y, sink } = footOf(x, z);
     fur.place({
       x, y, z, yaw: Math.atan2(-dx, -dz), halfHeight: 2.2, radius: 0.12, mass: 160,
       parts: [
-        { mesh: 'pole', local: local(0, 0, 0, 0, 1.2, 4.4, 1.2) },
+        { mesh: 'pole', local: local(0, -sink, 0, 0, 1.2, 4.4 + sink, 1.2) },
         { mesh: 'tlbox', local: local(0, 3.9, 0.12) },
         { mesh: `tl${grp}red`, local: local(0, 4.22, 0.27) },
         { mesh: `tl${grp}amber`, local: local(0, 3.9, 0.27) },
@@ -533,13 +553,13 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
       const dx = s.tx[k]! * sgn;
       const dz = s.tz[k]! * sgn;
       // Right of the travel direction: -(left of the tangent) * sgn.
-      light(s.x[k]! - s.leftX(k) * sgn * (hw + 0.9), s.y[k]!, s.z[k]! - s.leftZ(k) * sgn * (hw + 0.9), dx, dz, 'B');
+      light(s.x[k]! - s.leftX(k) * sgn * (hw + POLE), s.z[k]! - s.leftZ(k) * sgn * (hw + POLE), dx, dz, 'B');
       const q = main.nearest(ex, ez);
       if (junctions.some(([r, i]) => r === main && Math.abs(i - q.i) * main.ds < 20)) continue;
       junctions.push([main, q.i]);
       for (const dir of [1, -1]) {
         const j = main.closed ? main.wrap(q.i - dir * Math.round((hw + 4) / main.ds)) : Math.max(0, Math.min(main.n - 1, q.i - dir * Math.round((hw + 4) / main.ds)));
-        light(main.x[j]! - main.leftX(j) * dir * (mhw + 0.9), main.y[j]!, main.z[j]! - main.leftZ(j) * dir * (mhw + 0.9), main.tx[j]! * dir, main.tz[j]! * dir, 'A');
+        light(main.x[j]! - main.leftX(j) * dir * (mhw + POLE), main.z[j]! - main.leftZ(j) * dir * (mhw + POLE), main.tx[j]! * dir, main.tz[j]! * dir, 'A');
       }
     }
   }
@@ -548,18 +568,18 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     const hw = s.def.width / 2;
     const step = Math.round(22 / s.ds);
     for (let i = step, side = 1; i < s.n - step; i += step, side = -side) {
-      const x = s.x[i]! + s.leftX(i) * side * (hw + 0.6);
-      const z = s.z[i]! + s.leftZ(i) * side * (hw + 0.6);
+      const x = s.x[i]! + s.leftX(i) * side * (hw + POLE);
+      const z = s.z[i]! + s.leftZ(i) * side * (hw + POLE);
       if (nearOther(s, x, z, 14)) continue;
       // The arm reaches out over the road.
-      lamp(x, s.y[i]!, z, Math.atan2(-s.leftX(i) * side, -s.leftZ(i) * side));
+      lamp(x, z, s.y[i]! + 7.3, Math.atan2(-s.leftX(i) * side, -s.leftZ(i) * side));
     }
   }
   fur.finish(physics);
   details.add(fur.group);
 
   // ---- the elevated metro along the waterfront ----
-  const metro = buildMetro(physics, roads, ground);
+  const metro = buildMetro(physics, roads, (x, z) => hm.heightAt(x, z));
   if (metro) group.add(metro.group);
 
   // Traffic-light cycle: the through roads (A) and the streets running into them (B) take turns.

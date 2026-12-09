@@ -23,6 +23,9 @@ interface Item {
   body: RAPIER.RigidBody;
   parts: { mesh: THREE.InstancedMesh; index: number; local: THREE.Matrix4 }[];
   synced: boolean;
+  spec: ItemSpec;
+  /** Removed by `settle` (it stood in something). */
+  gone?: boolean;
 }
 
 const _m = new THREE.Matrix4();
@@ -31,6 +34,7 @@ const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
 const _one = new THREE.Vector3(1, 1, 1);
 const UP = new THREE.Vector3(0, 1, 0);
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**
  * Street furniture on poles (lamps, signs, traffic lights): dynamic bodies that sleep until a car
@@ -91,15 +95,51 @@ export class Furniture {
         const index = mesh.count++;
         return { mesh, index, local: p.local };
       });
-      this.items.push({ body, parts, synced: false });
+      this.items.push({ body, parts, synced: false, spec: s });
     }
     this.specs.length = 0;
     this.update();
   }
 
+  /**
+   * After a world step (scene queries see every collider then): an item whose pole stands in
+   * something fixed (a wall, a rail, another road) would be pushed out and tip over once woken, so
+   * it goes. The others are left alone (moving a sleeping body wakes it). Heightfields are not seen
+   * by shape queries: poles are stood on the terrain's cell top. Returns how many went.
+   */
+  settle(physics: Physics): number {
+    const { RAPIER, world } = physics;
+    let gone = 0;
+    for (const it of this.items) {
+      const s = it.spec;
+      _q.setFromAxisAngle(UP, s.yaw);
+      const rot = { x: _q.x, y: _q.y, z: _q.z, w: _q.w };
+      let hit = false;
+      world.intersectionsWithShape(
+        { x: s.x, y: s.y + s.halfHeight + 0.02, z: s.z },
+        rot,
+        new RAPIER.Cylinder(Math.max(0.05, s.halfHeight - 0.02), s.radius * 0.95),
+        () => {
+          hit = true;
+          return false;
+        },
+        RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC,
+      );
+      if (hit) {
+        it.gone = true;
+        it.body.setEnabled(false);
+        for (const p of it.parts) p.mesh.setMatrixAt(p.index, _zero);
+        gone++;
+      }
+    }
+    for (const m of this.meshes.values()) m.instanceMatrix.needsUpdate = true;
+    return gone;
+  }
+
   /** Sync the parts of bodies that moved (sleeping ones are skipped once drawn). */
   update(): void {
     for (const it of this.items) {
+      if (it.gone) continue;
       const sleeping = it.body.isSleeping();
       if (sleeping && it.synced) continue;
       const t = it.body.translation();

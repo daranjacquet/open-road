@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { GameAudio } from '../audio/audio';
 import { FixedStepper, type StepResult } from '../core/loop';
 import type { FlightInput, Input } from '../core/input';
-import { FIXED_DT, type Physics } from '../core/physics';
+import { FIXED_DT, GROUP, groups, type Physics } from '../core/physics';
 import type { DebugOverlay } from '../debug/overlay';
 import type { CameraRig } from '../render/camera';
 import { aircraftLoaded, loadAircraft } from '../render/aircraft/model';
@@ -13,6 +13,7 @@ import type { Garage } from '../ui/garage';
 import type { Hud } from '../ui/hud';
 import type { DriveInput } from '../vehicle/Vehicle';
 import type { GameMap, Location } from '../world/map';
+import { STUNT_PARK } from '../world/layout';
 import { LIMIT, SPAWN } from '../world/map';
 import type { WorldProps } from '../world/props';
 import { CARS, carById } from './catalog';
@@ -124,10 +125,12 @@ export class Game {
   constructor(deps: GameDeps) {
     this.d = deps;
     const { physics, gs } = deps;
-    this.player = new GameCar(physics, gs.scene, carById(Game.savedCarId()), SPAWN.x, SPAWN.z, SPAWN.yaw);
+    this.player = new GameCar(physics, gs.scene, carById(Game.savedCarId()), SPAWN.x, SPAWN.z, SPAWN.yaw, undefined, deps.map.heightAt(SPAWN.x, SPAWN.z));
+    // The target cars (B puts them back), on the stunt park with the test props.
+    const P = STUNT_PARK;
     this.dummies = [
-      new GameCar(physics, gs.scene, CARS[0]!, 0, 22, Math.PI, 0x8a8f96),
-      new GameCar(physics, gs.scene, CARS[1]!, -15, -85, Math.PI / 2, 0xe0b020),
+      new GameCar(physics, gs.scene, CARS[0]!, P.x, P.z + 22, Math.PI, 0x8a8f96, deps.map.heightAt(P.x, P.z + 22)),
+      new GameCar(physics, gs.scene, CARS[1]!, P.x - 15, P.z - 85, Math.PI / 2, 0xe0b020, deps.map.heightAt(P.x - 15, P.z - 85)),
     ];
     this.cars = [this.player, ...this.dummies];
     for (const c of this.dummies) this.hookTowers(c);
@@ -287,10 +290,23 @@ export class Game {
     if (this.mode === 'plane') this.leavePlane(false);
     // Fallen towers stand again (and their rubble goes) whenever you go somewhere.
     this.d.map.city.skyscrapers.rebuild();
-    this.player.vehicle.placeAt(loc.x, loc.y + 1.0, loc.z, loc.yaw);
-    this.safe = { x: loc.x, y: loc.y, z: loc.z, yaw: loc.yaw };
+    // On whatever is there (a road over the pad, a bridge deck), never inside it.
+    const y = this.surfaceBelow(loc.x, loc.z, Math.max(loc.y, this.d.map.heightAt(loc.x, loc.z)));
+    this.player.vehicle.placeAt(loc.x, y + 1.0, loc.z, loc.yaw);
+    this.safe = { x: loc.x, y, z: loc.z, yaw: loc.yaw };
     this.race.reset();
     this.d.hud.toast(loc.name);
+  }
+
+  /**
+   * The top of the fixed world (road, bridge deck, ground) under (x, z), from a little above `y`:
+   * a location's height is only nominal (a road climbs over a pad, the ground banks up beside it).
+   */
+  surfaceBelow(x: number, z: number, y: number): number {
+    const { RAPIER, world } = this.d.physics;
+    const from = y + 3;
+    const hit = world.castRay(new RAPIER.Ray({ x, y: from, z }, { x: 0, y: -1, z: 0 }), 12, true, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, groups(0xffff, GROUP.SOLID));
+    return hit ? Math.max(y - 1, from - hit.timeOfImpact) : y;
   }
 
   nextLocation(): void {
