@@ -5,6 +5,7 @@
 import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { describe, it } from 'vitest';
+import { corners, planCity } from '../src/world/cityplan';
 import { generateWorld } from '../src/world/worldgen';
 
 function crc32(buf: Uint8Array): number {
@@ -106,6 +107,42 @@ describe.runIf(process.env.PREVIEW)('island preview', () => {
         rgb[o + 1] = lit ? 230 : 60;
         rgb[o + 2] = lit ? 0 : 40;
       }
+    }
+    // PREVIEW_CITY=1: the city's lots (blue downtown, orange midtown, brown old town, white houses,
+    // grey warehouses, magenta high-rises, yellow twin towers, cyan landmark, green trees).
+    if (process.env.PREVIEW_CITY) {
+      const plan = planCity(world.roads, hm);
+      const fill = (pts: [number, number][], c: [number, number, number]): void => {
+        let x0 = Infinity;
+        let x1 = -Infinity;
+        let z0 = Infinity;
+        let z1 = -Infinity;
+        for (const [x, z] of pts) {
+          x0 = Math.min(x0, x);
+          x1 = Math.max(x1, x);
+          z0 = Math.min(z0, z);
+          z1 = Math.max(z1, z);
+        }
+        for (let z = z0; z <= z1; z += px / 2) {
+          for (let x = x0; x <= x1; x += px / 2) {
+            let inside = false;
+            for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+              const [ax, az] = pts[a]!;
+              const [bx, bz] = pts[b]!;
+              if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+            }
+            const i = Math.floor((x - cx0) / px);
+            const j = Math.floor((z - cz0) / px);
+            if (!inside || i < 0 || j < 0 || i >= w || j >= w) continue;
+            rgb.set(c, (j * w + i) * 3);
+          }
+        }
+      };
+      const colours: Record<string, [number, number, number]> = { downtown: [40, 60, 210], mid: [230, 140, 20], old: [150, 50, 40], suburb: [245, 245, 245], port: [110, 110, 110] };
+      for (const l of plan.lots) fill(corners(l), l.h >= 60 ? [230, 0, 230] : colours[l.district]!);
+      for (const [x, z] of plan.twins) fill(corners({ x, z, ux: 1, uz: 0, hx: 31.7, hz: 31.7 }), [255, 230, 0]);
+      if (plan.landmark) fill(corners({ x: plan.landmark[0], z: plan.landmark[1], ux: 1, uz: 0, hx: 21, hz: 21 }), [0, 230, 230]);
+      for (const [x, z] of plan.trees) fill(corners({ x, z, ux: 1, uz: 0, hx: 1.5, hz: 1.5 }), [20, 120, 30]);
     }
     writeFileSync(process.env.PREVIEW!, png(w, w, rgb));
     for (const pt of (process.env.PROBE ?? '').split(';').filter(Boolean)) {

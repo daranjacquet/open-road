@@ -112,7 +112,5 @@ Engine notes learnt on the way:
 
 ## Temporary during the review
 
-- The old grid city (left from the pre-island map) is still built, buried in the mountains east of
-  the touge (a tower shows above a hill): it goes when the new city is built on the bay in the next
-  round, `twinTower()` called unchanged.
+- (Done in phase 3: the old grid city is gone, the city is built on the bay, see docs/ISLAND.md.)
 - Places other than the mountain village were moved with the island, not redesigned yet.

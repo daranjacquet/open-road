@@ -9,6 +9,7 @@ import { overviewPixels } from './overview';
 import { paintGround } from './paint';
 import { RoadLine, type RoadLineData } from './roadline';
 import { scatterTrees } from './vegetation-scatter';
+import { planCity, type CityPlan } from './cityplan';
 import { generateWorld } from './worldgen';
 
 export interface WorldData {
@@ -20,6 +21,8 @@ export interface WorldData {
   overview: Uint8ClampedArray;
   /** Time spent on each step (ms). */
   times: Record<string, number>;
+  /** The city on the bay: its lots and landmarks. */
+  city: CityPlan;
 }
 
 export function buildWorldData(): WorldData {
@@ -38,7 +41,9 @@ export function buildWorldData(): WorldData {
   lap('trees');
   const overview = overviewPixels(world.hm, cover.splat);
   lap('overview');
-  return { heights: world.hm.heights, roads: world.roads.map((r) => r.toData()), splat: cover.splat, trees, overview, times };
+  const city = planCity(world.roads, world.hm);
+  lap('city');
+  return { heights: world.hm.heights, roads: world.roads.map((r) => r.toData()), splat: cover.splat, trees, overview, times, city };
 }
 
 /** The buffers to move (not copy) out of the worker. */

@@ -3,14 +3,15 @@
  * sand or fields. Pure (no three.js): the terrain shader reads it as a texture, the tree scatter
  * and the tyre grip read the same numbers.
  */
+import { CITY_AREA } from './cityplan';
 import type { Heightmap } from './heightmap';
 import type { RoadLine } from './roadline';
 import { DRIFT, PADS, padDistance, PLACES, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from './layout';
 import { fbm, sampledField, smoothstep } from './noise';
 import { TrackLine } from './track';
 
-/** The city's built-up area (no forest there: parks get their own trees). */
-const CITY = { x0: 520, z0: 560, x1: 2320, z1: 1760 };
+/** The city's built-up area (no forest there: the streets and parks get their own trees). */
+const CITY = CITY_AREA;
 
 /** How much forest (0..1) the land at (x, z) carries, before roads and buildings are cut out. */
 export function forestDensity(x: number, z: number, h: number, ny: number, n = fbm(x / 380, z / 380, 3, 101) * 0.5 + 0.5): number {

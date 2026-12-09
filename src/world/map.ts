@@ -20,7 +20,8 @@ import { worldFromData, type WorldData } from './worlddata';
 export { DRIFT, LIMIT, RACE } from './layout';
 
 /** Where a new game starts: downtown, by the bay. */
-export const SPAWN = { x: 1752, y: 5, z: 1700, yaw: 0 };
+// On Sea avenue (its centre line), south of the square, facing the sea.
+export const SPAWN = { x: 1758, y: 5, z: 1700, yaw: 0 };
 
 export interface Location {
   name: string;
@@ -109,7 +110,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     group.add(tr.group);
     return tr;
   });
-  const city = createCity(physics, surface, asphalt);
+  const city = createCity(physics, surface, data.city);
   group.add(city.group);
   lap('city');
 
@@ -173,7 +174,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   // Small things only worth drawing from nearby (their instanced meshes span the whole city, so the
   // frustum alone never culls them, not even in the shadow map).
   const cullers: { obj: THREE.Object3D; rect: [number, number, number, number]; max: number }[] = [
-    { obj: city.details, rect: [293, -847, 857, 247], max: 700 },
+    { obj: city.details, rect: city.bounds, max: 700 },
   ];
   const camPos = new THREE.Vector3();
   return {

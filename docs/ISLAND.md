@@ -71,3 +71,25 @@ Network in the mountains: the village road (east plain → mountain village), th
 pass on the summit ridge → north face → reservoir → dam → north highway), the summit 4x4 trail
 (west, past the quarry, to the summit itself). The tunnel will be added in phase 2 as its own
 road under the ridge.
+
+## Phase 3: the city (first pass, December 2026)
+
+- The old grid city (buried in the massif since the island remake) is gone. The city on the bay is
+  laid out by `src/world/cityplan.ts` in the world worker over the street plan of the roads round,
+  and built by `src/world/city.ts`.
+- Lots along every city street, facing it, with a pavement in front (3.5 m from the asphalt edge);
+  then blocks filled in behind the street fronts, square to the nearest street. Districts by
+  street: downtown (the paved floor: high-rises up to ~165 m near the centre, the tallest ones can
+  come down), midtown (4-9 storeys, shops on the ground floor), the old town (narrow terraced
+  houses, 3-5 storeys), the suburbs on the hills (houses with tiled roofs), warehouses at the port.
+  The waterfront's sea side stays open.
+- Landmarks first, on free sites of the downtown floor: the twin towers (`twinTower()` called
+  unchanged, offset like the real ones across a plaza), the landmark tower, the plaza with its
+  fountain, the three-level car park.
+- Street trees on the pavements; no forest in `CITY_AREA` (`paint.ts`).
+- Checks: `tests/city.test.ts` (landmarks on the floor, every building clear of the roads, dry and
+  inside the city, no two in the same place). `PREVIEW_CITY=1` draws the lots on the island preview.
+- Still to do in phase 3: the fishing and farming villages, pavements instead of grass verges on
+  the downtown streets, traffic lights, the elevated metro, the city on the minimap. `NO_ROADS`
+  (the old towers' circles) still shapes the baked touge; drop it with the next touge rework.
+

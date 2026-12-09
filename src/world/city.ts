@@ -1,20 +1,10 @@
 import * as THREE from 'three';
 import { GROUP, groups, type Physics } from '../core/physics';
+import type { CityPlan, Lot } from './cityplan';
 import { buildCarPark, buildPlaza } from './cityextras';
-import { Furniture, local } from './furniture';
-import { rect, Skyscrapers, twinTower, type Band, type TowerSpec } from './skyscrapers';
+import { Furniture } from './furniture';
+import { rect, Skyscrapers, twinTower, type Band, type Poly, type TowerSpec } from './skyscrapers';
 import { ASPHALT, type SurfaceMap } from './surface';
-
-/** City grid: avenues run along z (at these x), streets along x (at these z). */
-export const AVENUES = [300, 410, 520, 630, 740, 850];
-export const STREETS = [-840, -720, -600, -480, -360, -240, -120, 0, 120, 240];
-const ROAD = 14;
-const HALF = ROAD / 2;
-const WALK = 3;
-/** Kerb height and the width of its bevel: low and chamfered so cars can drive up onto it. */
-const CURB = 0.08;
-const BEVEL = 0.3;
-const CENTRE = { x: 575, z: -300 };
 
 /** Deterministic random numbers (the city is the same on every load). */
 function rng(seed: number): () => number {
@@ -138,52 +128,101 @@ function shopTexture(): THREE.CanvasTexture {
   });
 }
 
-/** Builds wall and roof geometry for many boxes, merged per material. */
-class BoxBatch {
+/** A house's wall: plaster, two windows a storey per 8 m (one tile = 8 m x 3 m). */
+function houseTexture(wall: string): THREE.CanvasTexture {
+  return canvasTex(128, 48, (g) => {
+    g.fillStyle = wall;
+    g.fillRect(0, 0, 128, 48);
+    for (let k = 0; k < 2; k++) {
+      const x = 18 + k * 64;
+      g.fillStyle = '#f4f1ea';
+      g.fillRect(x - 3, 10, 34, 28);
+      g.fillStyle = '#3b4652';
+      g.fillRect(x, 13, 28, 22);
+      g.fillStyle = 'rgba(255,255,255,0.5)';
+      g.fillRect(x + 13, 13, 2, 22);
+    }
+  });
+}
+
+type Foot = Pick<Lot, 'x' | 'z' | 'ux' | 'uz' | 'hx' | 'hz'>;
+
+/** Walls, roofs and gables of buildings turned any way, merged per material. */
+class Mesher {
   readonly pos: number[] = [];
   readonly nor: number[] = [];
   readonly uv: number[] = [];
   readonly idx: number[] = [];
 
-  private quad(a: number[], b: number[], c: number[], d: number[], n: number[], uw: number, vh: number): void {
+  private quad(p: number[][], n: number[], uv: number[]): void {
     const base = this.pos.length / 3;
-    this.pos.push(...a, ...b, ...c, ...d);
-    for (let k = 0; k < 4; k++) this.nor.push(...n);
-    this.uv.push(0, 0, uw, 0, uw, vh, 0, vh);
+    for (const v of p) this.pos.push(v[0]!, v[1]!, v[2]!);
+    for (let k = 0; k < 4; k++) this.nor.push(n[0]!, n[1]!, n[2]!);
+    this.uv.push(...uv);
     this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
 
-  /** Four walls, UVs in texture tiles so windows keep their size. */
-  walls(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, tw: number, th: number, v0 = 0): void {
-    const h = (y1 - y0) / th;
-    const vb = v0;
-    const quad = (a: number[], b: number[], c: number[], d: number[], n: number[], w: number): void => {
-      const base = this.pos.length / 3;
-      this.pos.push(...a, ...b, ...c, ...d);
-      for (let k = 0; k < 4; k++) this.nor.push(...n);
-      const uw = w / tw;
-      this.uv.push(0, vb, uw, vb, uw, vb + h, 0, vb + h);
-      this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    };
-    quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], x1 - x0);
-    quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], x1 - x0);
-    quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], z1 - z0);
-    quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], z1 - z0);
+  /** Four walls from `y0` to `y1`, UVs in texture tiles (`tw` x `th` m) so windows keep their size. */
+  walls(f: Foot, y0: number, y1: number, tw: number, th: number, v0 = 0, inset = 0): void {
+    const vx = -f.uz;
+    const vz = f.ux;
+    const hx = f.hx - inset;
+    const hz = f.hz - inset;
+    const v1 = v0 + (y1 - y0) / th;
+    for (const [nx, nz, d, half] of [
+      [vx, vz, hz, hx],
+      [-vx, -vz, hz, hx],
+      [f.ux, f.uz, hx, hz],
+      [-f.ux, -f.uz, hx, hz],
+    ] as const) {
+      // Along the face, left to right seen from outside.
+      const ex = nz;
+      const ez = -nx;
+      const cx = f.x + nx * d;
+      const cz = f.z + nz * d;
+      const u = (2 * half) / tw;
+      this.quad(
+        [
+          [cx - ex * half, y0, cz - ez * half],
+          [cx + ex * half, y0, cz + ez * half],
+          [cx + ex * half, y1, cz + ez * half],
+          [cx - ex * half, y1, cz - ez * half],
+        ],
+        [nx, 0, nz],
+        [0, v0, u, v0, u, v1, 0, v1],
+      );
+    }
   }
 
-  /** Chamfered sides: from the rectangle grown by `b` at ground level up to the top edge at `h`. */
-  bevel(x0: number, x1: number, z0: number, z1: number, h: number, b: number): void {
-    const n = Math.hypot(b, h);
-    const up = b / n;
-    const out = h / n;
-    this.quad([x0 - b, 0, z1 + b], [x1 + b, 0, z1 + b], [x1, h, z1], [x0, h, z1], [0, up, out], 1, 0.1);
-    this.quad([x1 + b, 0, z0 - b], [x0 - b, 0, z0 - b], [x0, h, z0], [x1, h, z0], [0, up, -out], 1, 0.1);
-    this.quad([x1 + b, 0, z1 + b], [x1 + b, 0, z0 - b], [x1, h, z0], [x1, h, z1], [out, up, 0], 1, 0.1);
-    this.quad([x0 - b, 0, z0 - b], [x0 - b, 0, z1 + b], [x0, h, z1], [x0, h, z0], [-out, up, 0], 1, 0.1);
+  /** A flat roof at `y`. */
+  top(f: Foot, y: number, tile: number, inset = 0): void {
+    const vx = -f.uz;
+    const vz = f.ux;
+    const hx = f.hx - inset;
+    const hz = f.hz - inset;
+    const c = (a: number, b: number): number[] => [f.x + f.ux * a * hx + vx * b * hz, y, f.z + f.uz * a * hx + vz * b * hz];
+    this.quad([c(-1, 1), c(1, 1), c(1, -1), c(-1, -1)], [0, 1, 0], [0, 0, (2 * hx) / tile, 0, (2 * hx) / tile, (2 * hz) / tile, 0, (2 * hz) / tile]);
   }
 
-  top(x0: number, x1: number, y: number, z0: number, z1: number, tile: number): void {
-    this.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], [0, 1, 0], (x1 - x0) / tile, (z1 - z0) / tile);
+  /** A pitched roof from the eaves at `y` (ridge along the longer side), with an overhang. */
+  pitched(f: Foot, y: number, rise: number, gables: Mesher): void {
+    // Ridge along u: turn the footprint if it is deeper than wide.
+    const g = f.hx >= f.hz ? f : { x: f.x, z: f.z, ux: -f.uz, uz: f.ux, hx: f.hz, hz: f.hx };
+    const vx = -g.uz;
+    const vz = g.ux;
+    const o = 0.5;
+    const p = (a: number, b: number, up: number): number[] => [g.x + g.ux * a + vx * b, y + up, g.z + g.uz * a + vz * b];
+    for (const s of [1, -1]) {
+      const n = new THREE.Vector3(vx * s * rise, g.hz, vz * s * rise).normalize();
+      const L = (2 * (g.hx + o)) / 4;
+      const D = Math.hypot(g.hz + o, rise) / 4;
+      this.quad([p(-g.hx - o, 0, rise), p(g.hx + o, 0, rise), p(g.hx + o, s * (g.hz + o), -o * (rise / g.hz)), p(-g.hx - o, s * (g.hz + o), -o * (rise / g.hz))], [n.x, n.y, n.z], [0, 0, L, 0, L, D, 0, D]);
+    }
+    // The gable ends (a degenerate quad: a triangle).
+    for (const s of [1, -1]) {
+      const v = rise / 3;
+      gables.quad([p(s * g.hx, -s * g.hz, 0), p(s * g.hx, s * g.hz, 0), p(s * g.hx, 0, rise), p(s * g.hx, 0, rise)], [g.ux * s, 0, g.uz * s], [0, 0, (2 * g.hz) / 8, 0, g.hz / 8, v, g.hz / 8, v]);
+    }
   }
 
   geometry(): THREE.BufferGeometry {
@@ -201,281 +240,32 @@ export interface City {
   group: THREE.Group;
   /** Towers that come down when their ground floor is knocked out (the WTC, the landmark, high-rises). */
   skyscrapers: Skyscrapers;
-  /** Trees, rooftop clutter and street furniture (the map stops drawing them from afar). */
+  /** Trees and rooftop clutter (the map stops drawing them from afar). */
   details: THREE.Group;
   furniture: Furniture;
-  /** Advance the traffic-light cycle. */
+  /** What the city covers (x0, z0, x1, z1). */
+  bounds: [number, number, number, number];
   update(t: number): void;
 }
 
-function signTexture(draw: (g: CanvasRenderingContext2D) => void): THREE.MeshStandardMaterial {
-  const t = canvasTex(128, 128, draw);
-  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 });
+/** A footprint's corners turned into a tower band's polygon (relative to its centre). */
+function poly(l: Foot, inset = 0): Poly {
+  const vx = -l.uz;
+  const vz = l.ux;
+  return rect(l.hx - inset, l.hz - inset).map(([a, b]) => [l.ux * a + vx * b, l.uz * a + vz * b] as [number, number]);
 }
 
-export function createCity(physics: Physics, surface: SurfaceMap, asphaltMap: THREE.Texture): City {
+/** The city on the bay (laid out by `planCity` in the world worker). */
+export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan): City {
   const { RAPIER, world } = physics;
   const group = new THREE.Group();
   group.name = 'city';
   const rand = rng(1234);
-  const x0 = AVENUES[0]! - HALF;
-  const x1 = AVENUES[AVENUES.length - 1]! + HALF;
-  const z0 = STREETS[0]! - HALF;
-  const z1 = STREETS[STREETS.length - 1]! + HALF;
+  const CURB = plan.floor.y;
+  const [fx0, fz0, fx1, fz1] = plan.floor.rect;
 
-  // ---- road surface: one asphalt plane under the whole grid, plus the road from the test area ----
-  surface.fillRect(x0, z0, x1, z1, ASPHALT);
-  surface.fillRect(160, -120 - HALF, x0, -120 + HALF, ASPHALT);
-  const roadMat = new THREE.MeshStandardMaterial({ map: asphaltMap.clone(), color: 0x9a9da4, roughness: 0.92 });
-  roadMat.map!.needsUpdate = true;
-  roadMat.map!.repeat.set((x1 - x0) / 6, (z1 - z0) / 6);
-  // No polygon offset here: the pavements, parks and car parks sit on this plane, and an offset grows
-  // with distance at grazing angles until the asphalt draws over them. 1.5 cm above the grass is enough.
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2), roadMat);
-  plane.position.set((x0 + x1) / 2, 0.015, (z0 + z1) / 2);
-  plane.receiveShadow = true;
-  group.add(plane);
-  const linkMat = roadMat.clone();
-  linkMat.map = asphaltMap.clone();
-  linkMat.map.needsUpdate = true;
-  linkMat.map.repeat.set((x0 - 160) / 6, ROAD / 6);
-  const link = new THREE.Mesh(new THREE.PlaneGeometry(x0 - 160, ROAD).rotateX(-Math.PI / 2), linkMat);
-  link.position.set((160 + x0) / 2, 0.015, -120);
-  link.receiveShadow = true;
-  group.add(link);
-
-  // ---- road markings (instanced quads) ----
-  const paintMat = new THREE.MeshStandardMaterial({ color: 0xeeeee6, roughness: 0.7 });
-  paintMat.polygonOffset = true;
-  paintMat.polygonOffsetFactor = -5;
-  const marks: THREE.Matrix4[] = [];
-  const mark = (cx: number, cz: number, w: number, l: number, alongZ: boolean): void => {
-    marks.push(new THREE.Matrix4().compose(new THREE.Vector3(cx, 0.03, cz), new THREE.Quaternion(), new THREE.Vector3(alongZ ? w : l, 1, alongZ ? l : w)));
-  };
-  const segment = (fixed: number, a: number, b: number, alongZ: boolean): void => {
-    // Centre dashes.
-    for (let s = a + 6; s < b - 6; s += 9) {
-      if (alongZ) mark(fixed, s + 1.5, 0.18, 3, true);
-      else mark(s + 1.5, fixed, 0.18, 3, false);
-    }
-    // Zebra crossings and stop lines at both ends.
-    for (const [end, dir] of [
-      [a, 1],
-      [b, -1],
-    ] as const) {
-      const band = end + dir * 2.2;
-      for (let k = -HALF + 1; k <= HALF - 1; k += 1.4) {
-        if (alongZ) mark(fixed + k, band, 0.6, 3.2, true);
-        else mark(band, fixed + k, 0.6, 3.2, false);
-      }
-      // Stop line across the incoming lane (right-hand traffic).
-      const stop = end + dir * 4.4;
-      const lane = dir > 0 ? 1 : -1; // incoming lane side
-      if (alongZ) mark(fixed + (lane * HALF) / 2, stop, HALF, 0.4, false);
-      else mark(stop, fixed - (lane * HALF) / 2, HALF, 0.4, true);
-    }
-  };
-  for (const ax of AVENUES) for (let j = 0; j < STREETS.length - 1; j++) segment(ax, STREETS[j]! + HALF, STREETS[j + 1]! - HALF, true);
-  for (const sz of STREETS) for (let i = 0; i < AVENUES.length - 1; i++) segment(sz, AVENUES[i]! + HALF, AVENUES[i + 1]! - HALF, false);
-  for (let s = 166; s < x0 - 4; s += 9) mark(s + 1.5, -120, 0.18, 3, false);
-  const markMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), paintMat, marks.length);
-  marks.forEach((m, i) => markMesh.setMatrixAt(i, m));
-  markMesh.receiveShadow = true;
-  group.add(markMesh);
-
-  // ---- blocks: raised pavement, buildings, parks, car parks ----
-  const pavement = new BoxBatch();
-  const grass = new BoxBatch();
-  const lots = new BoxBatch();
-  // Buildings are merged per district (2 x 3 blocks): each district is culled on its own, in the
-  // view and in the shadow map.
-  type District = { facades: Record<Facade, BoxBatch>; roofs: BoxBatch; shops: BoxBatch };
-  const districts = new Map<string, District>();
-  const district = (i: number, j: number): District => {
-    const key = `${Math.floor(i / 2)},${Math.floor(j / 3)}`;
-    let d = districts.get(key);
-    if (!d) {
-      d = { facades: { glass: new BoxBatch(), office: new BoxBatch(), brick: new BoxBatch(), concrete: new BoxBatch() }, roofs: new BoxBatch(), shops: new BoxBatch() };
-      districts.set(key, d);
-    }
-    return d;
-  };
-  const staticBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-  const solid = (cx: number, cy: number, cz: number, hx: number, hy: number, hz: number): void => {
-    world.createCollider(
-      RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(cx, cy, cz).setFriction(0.8).setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-      staticBody,
-    );
-  };
-  /** The block slab: a prism with sloped sides (wheels roll up it, the chassis slides over it). */
-  const kerb = (ax0: number, ax1: number, az0: number, az1: number): void => {
-    const b = BEVEL;
-    const pts = new Float32Array([
-      ax0 - b, -0.02, az0 - b, ax1 + b, -0.02, az0 - b, ax1 + b, -0.02, az1 + b, ax0 - b, -0.02, az1 + b,
-      ax0, CURB, az0, ax1, CURB, az0, ax1, CURB, az1, ax0, CURB, az1,
-    ]);
-    world.createCollider(RAPIER.ColliderDesc.convexHull(pts)!.setFriction(0.8).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), staticBody);
-  };
-  let seed = 11;
-  const kinds: Facade[] = ['glass', 'office', 'brick', 'concrete'];
-  const facadeMats = Object.fromEntries(
-    kinds.map((kind) => {
-      const glass = kind === 'glass';
-      return [kind, new THREE.MeshStandardMaterial({ map: facadeTexture(kind, seed++), roughness: glass ? 0.25 : 0.85, metalness: glass ? 0.5 : 0 })];
-    }),
-  ) as Record<Facade, THREE.MeshStandardMaterial>;
-  const wtcMat = new THREE.MeshStandardMaterial({ map: twinFacadeTexture(), color: 0xe8ebef, roughness: 0.32, metalness: 0.55 });
-  /** Towers that can come down (built after the blocks). */
-  const towers: TowerSpec[] = [];
-  const trees: { x: number; z: number; s: number }[] = [];
-  const stalls: THREE.Matrix4[] = [];
-  /** Rooftop clutter: air-conditioning boxes, water tanks, antennas (instanced, no colliders). */
-  const rooftop = { ac: [] as THREE.Matrix4[], tank: [] as THREE.Matrix4[], mast: [] as THREE.Matrix4[] };
-  const special = { plaza: [2, 4], landmark: [3, 4], parking: [0, 5], wtcNorth: [2, 3], wtcSouth: [2, 2] } as const;
-  const isBlock = (b: readonly [number, number], i: number, j: number): boolean => b[0] === i && b[1] === j;
-  const roofClutter = (x0: number, x1: number, y: number, z0: number, z1: number, tall: boolean): void => {
-    const w = x1 - x0;
-    const d = z1 - z0;
-    if (tall) {
-      rooftop.mast.push(new THREE.Matrix4().compose(new THREE.Vector3(x0 + w * (0.3 + rand() * 0.4), y + 7, z0 + d * (0.3 + rand() * 0.4)), new THREE.Quaternion(), new THREE.Vector3(1, 14, 1)));
-      return;
-    }
-    const n = 1 + Math.floor(rand() * 3);
-    for (let k = 0; k < n; k++) {
-      rooftop.ac.push(new THREE.Matrix4().compose(new THREE.Vector3(x0 + 2 + rand() * (w - 4), y + 0.6, z0 + 2 + rand() * (d - 4)), new THREE.Quaternion(), new THREE.Vector3(2 + rand(), 1.2, 1.4 + rand())));
-    }
-    if (rand() < 0.35) rooftop.tank.push(new THREE.Matrix4().compose(new THREE.Vector3(x0 + 3 + rand() * (w - 6), y + 2.2, z0 + 3 + rand() * (d - 6)), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)));
-  };
-
-  for (let i = 0; i < AVENUES.length - 1; i++) {
-    for (let j = 0; j < STREETS.length - 1; j++) {
-      const bx0 = AVENUES[i]! + HALF;
-      const bx1 = AVENUES[i + 1]! - HALF;
-      const bz0 = STREETS[j]! + HALF;
-      const bz1 = STREETS[j + 1]! - HALF;
-      // Kerb and pavement: the whole block is a slab 12 cm high.
-      pavement.top(bx0, bx1, CURB, bz0, bz1, 3);
-      pavement.bevel(bx0, bx1, bz0, bz1, CURB, BEVEL);
-      kerb(bx0, bx1, bz0, bz1);
-
-      const lx0 = bx0 + WALK;
-      const lx1 = bx1 - WALK;
-      const lz0 = bz0 + WALK;
-      const lz1 = bz1 - WALK;
-      const cx = (bx0 + bx1) / 2;
-      const cz = (bz0 + bz1) / 2;
-      const { facades, roofs, shops } = district(i, j);
-      const d = Math.hypot(cx - CENTRE.x, cz - CENTRE.z);
-      if (isBlock(special.plaza, i, j)) {
-        buildPlaza(physics, group, cx, cz, CURB);
-        for (let k = 0; k < 10; k++) {
-          const a = (k / 10) * Math.PI * 2;
-          trees.push({ x: cx + Math.cos(a) * 26, z: cz + Math.sin(a) * 26, s: 0.9 + rand() * 0.3 });
-        }
-        continue;
-      }
-      if (isBlock(special.parking, i, j)) {
-        buildCarPark(physics, group, lx0, lz0, lx1, lz1, CURB);
-        continue;
-      }
-      if (isBlock(special.landmark, i, j)) {
-        // The landmark: a 170 m glass tower stepping back twice, with a spire.
-        const steps = [rect(21, 21), rect(16, 16), rect(10.5, 10.5)];
-        towers.push({
-          name: 'Landmark tower',
-          x: cx,
-          z: cz,
-          y: CURB,
-          facade: facadeMats.glass,
-          bands: [
-            { y0: 0, y1: 122, bottom: steps[0]!, top: steps[0]! },
-            { y0: 122, y1: 152, bottom: steps[1]!, top: steps[1]! },
-            { y0: 152, y1: 171.5, bottom: steps[2]!, top: steps[2]! },
-          ],
-          spire: { r: 1.1, h: 36 },
-        });
-        continue;
-      }
-      if (isBlock(special.wtcNorth, i, j) || isBlock(special.wtcSouth, i, j)) {
-        // The twin towers, one per block on either side of a street, offset like the real ones,
-        // each on a paved square with a few trees.
-        const north = isBlock(special.wtcNorth, i, j);
-        const tx = cx + (north ? 13 : -13);
-        towers.push(twinTower(north ? 'North Tower' : 'South Tower', tx, cz, CURB, wtcMat, north));
-        for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) trees.push({ x: cx + sx * 40, z: cz + sz * 44, s: 1 });
-        continue;
-      }
-      const r = rand();
-      if (r < 0.1 && d > 150) {
-        // Park.
-        grass.top(lx0, lx1, CURB + 0.01, lz0, lz1, 4);
-        const n = 10 + Math.floor(rand() * 8);
-        for (let k = 0; k < n; k++) trees.push({ x: lx0 + 4 + rand() * (lx1 - lx0 - 8), z: lz0 + 4 + rand() * (lz1 - lz0 - 8), s: 0.8 + rand() * 0.6 });
-        continue;
-      }
-      if (r < 0.18 && d > 120) {
-        // Car park.
-        lots.top(lx0, lx1, CURB + 0.01, lz0, lz1, 6);
-        for (let row = 0; row < 3; row++) {
-          const zr = lz0 + 12 + row * 32;
-          for (let x = lx0 + 4; x < lx1 - 4; x += 2.6) {
-            stalls.push(new THREE.Matrix4().compose(new THREE.Vector3(x, CURB + 0.03, zr), new THREE.Quaternion(), new THREE.Vector3(0.15, 1, 5)));
-            stalls.push(new THREE.Matrix4().compose(new THREE.Vector3(x, CURB + 0.03, zr + 11), new THREE.Quaternion(), new THREE.Vector3(0.15, 1, 5)));
-          }
-        }
-        continue;
-      }
-      // Buildings on a 2 or 3 x 2 or 3 split of the block.
-      const nx = rand() < 0.5 ? 2 : 3;
-      const nz = rand() < 0.5 ? 2 : 3;
-      const hmax = THREE.MathUtils.lerp(110, 16, THREE.MathUtils.clamp(d / 420, 0, 1));
-      for (let a = 0; a < nx; a++) {
-        for (let b = 0; b < nz; b++) {
-          const fx0 = lx0 + ((lx1 - lx0) * a) / nx + 1;
-          const fx1 = lx0 + ((lx1 - lx0) * (a + 1)) / nx - 1;
-          const fz0 = lz0 + ((lz1 - lz0) * b) / nz + 1;
-          const fz1 = lz0 + ((lz1 - lz0) * (b + 1)) / nz - 1;
-          if (rand() < 0.08) continue; // small plaza
-          const floors = Math.max(3, Math.round((hmax * (0.35 + rand() * 0.65)) / 3.5));
-          const h = floors * 3.5;
-          const kind: Facade = h > 45 ? (rand() < 0.6 ? 'glass' : 'office') : rand() < 0.5 ? 'brick' : rand() < 0.5 ? 'concrete' : 'office';
-          const y0 = CURB;
-          if (h >= TOWER_H) {
-            // A high-rise: it can come down, like the big ones.
-            const hx = (fx1 - fx0) / 2;
-            const hz = (fz1 - fz0) / 2;
-            const body = rect(hx, hz);
-            const bands: Band[] = [{ y0: 0, y1: h, bottom: body, top: body }];
-            if (rand() < 0.55) {
-              const ins = 3 + rand() * 3;
-              const h2 = Math.round((h * (0.25 + rand() * 0.35)) / 3.5) * 3.5;
-              const set = rect(hx - ins, hz - ins);
-              bands.push({ y0: h, y1: h + h2, bottom: set, top: set });
-            }
-            towers.push({ name: `Tower ${i}-${j}-${a}-${b}`, x: (fx0 + fx1) / 2, z: (fz0 + fz1) / 2, y: y0, facade: facadeMats[kind], bands });
-            continue;
-          }
-          // Low and mid-rise buildings get shops on the ground floor.
-          const shopH = kind !== 'glass' && h <= 45 ? SHOP_H : 0;
-          if (shopH) shops.walls(fx0, fx1, y0, y0 + shopH, fz0, fz1, 8, SHOP_H);
-          facades[kind].walls(fx0, fx1, y0 + shopH, y0 + h, fz0, fz1, TILE_W, TILE_H, shopH / TILE_H);
-          roofs.top(fx0, fx1, y0 + h, fz0, fz1, 8);
-          roofClutter(fx0, fx1, y0 + h, fz0, fz1, h > 60);
-          solid((fx0 + fx1) / 2, y0 + h / 2, (fz0 + fz1) / 2, (fx1 - fx0) / 2, h / 2, (fz1 - fz0) / 2);
-          // Set-back tower on the tall ones.
-          if (h > 40 && rand() < 0.55) {
-            const ins = 3 + rand() * 3;
-            const h2 = Math.round((h * (0.25 + rand() * 0.35)) / 3.5) * 3.5;
-            facades[kind].walls(fx0 + ins, fx1 - ins, y0 + h, y0 + h + h2, fz0 + ins, fz1 - ins, TILE_W, TILE_H, h / TILE_H);
-            roofs.top(fx0 + ins, fx1 - ins, y0 + h + h2, fz0 + ins, fz1 - ins, 8);
-            roofClutter(fx0 + ins, fx1 - ins, y0 + h + h2, fz0 + ins, fz1 - ins, true);
-          }
-        }
-      }
-    }
-  }
-
+  // ---- the downtown floor: paved (the streets lie a few centimetres over it) ----
+  surface.fillRect(fx0, fz0, fx1, fz1, ASPHALT);
   const pavTex = canvasTex(128, 128, (g) => {
     g.fillStyle = '#b9b6ae';
     g.fillRect(0, 0, 128, 128);
@@ -490,33 +280,173 @@ export function createCity(physics: Physics, surface: SurfaceMap, asphaltMap: TH
       g.stroke();
     }
   });
-  const grassTex = canvasTex(128, 128, (g) => {
-    g.fillStyle = '#4f7a3a';
-    g.fillRect(0, 0, 128, 128);
-    for (let k = 0; k < 400; k++) {
-      g.fillStyle = Math.random() < 0.5 ? '#5d8a43' : '#436b31';
-      g.fillRect(Math.random() * 128, Math.random() * 128, 3, 3);
-    }
+  pavTex.repeat.set((fx1 - fx0) / 3, (fz1 - fz0) / 3);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(fx1 - fx0, fz1 - fz0).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: pavTex, roughness: 0.95 }));
+  floor.position.set((fx0 + fx1) / 2, CURB + 0.012, (fz0 + fz1) / 2);
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  // ---- materials ----
+  let seed = 11;
+  const kinds: Facade[] = ['glass', 'office', 'brick', 'concrete'];
+  const facadeMats = kinds.map((kind) => {
+    const glass = kind === 'glass';
+    return new THREE.MeshStandardMaterial({ map: facadeTexture(kind, seed++), roughness: glass ? 0.25 : 0.85, metalness: glass ? 0.5 : 0 });
   });
-  const add = (b: BoxBatch, mat: THREE.Material, cast: boolean): void => {
-    if (b.pos.length === 0) return;
-    const mesh = new THREE.Mesh(b.geometry(), mat);
-    mesh.castShadow = cast;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  };
-  add(pavement, new THREE.MeshStandardMaterial({ map: pavTex, roughness: 0.95 }), false);
-  add(grass, new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }), false);
-  add(lots, new THREE.MeshStandardMaterial({ map: asphaltMap, color: 0x8f9298, roughness: 0.95 }), false);
+  const wtcMat = new THREE.MeshStandardMaterial({ map: twinFacadeTexture(), color: 0xe8ebef, roughness: 0.32, metalness: 0.55 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x5d5f63, roughness: 0.95 });
   const shopMat = new THREE.MeshStandardMaterial({ map: shopTexture(), roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.12 });
-  (shopMat as THREE.MeshStandardMaterial).emissiveMap = shopMat.map;
-  for (const d of districts.values()) {
-    for (const kind of kinds) add(d.facades[kind], facadeMats[kind], true);
-    add(d.shops, shopMat, true);
-    add(d.roofs, roofMat, false);
+  shopMat.emissiveMap = shopMat.map;
+  const houseMats = ['#e3d6b8', '#efe3a8', '#c9d3d6', '#e6c3a8'].map((c) => new THREE.MeshStandardMaterial({ map: houseTexture(c), roughness: 0.9, side: THREE.DoubleSide }));
+  const tileTex = canvasTex(64, 64, (g) => {
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, 64, 64);
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    for (let k = 0; k < 64; k += 16) g.fillRect(0, k, 64, 3);
+  });
+  const tileRoofs = [0x9a4a32, 0x5b4a44, 0x7a3a2c].map((c) => new THREE.MeshStandardMaterial({ map: tileTex, color: c, roughness: 0.85, side: THREE.DoubleSide }));
+  const shedMat = new THREE.MeshStandardMaterial({ map: facadeTexture('concrete', 91), color: 0xc8c4ba, roughness: 0.9 });
+
+  // Buildings are merged per 300 m square and per material: each square is culled on its own, in
+  // the view and in the shadow map.
+  const chunks = new Map<string, Map<THREE.Material, Mesher>>();
+  const mesher = (x: number, z: number, mat: THREE.Material): Mesher => {
+    const k = `${Math.floor(x / 300)},${Math.floor(z / 300)}`;
+    let c = chunks.get(k);
+    if (!c) chunks.set(k, (c = new Map()));
+    let m = c.get(mat);
+    if (!m) c.set(mat, (m = new Mesher()));
+    return m;
+  };
+  const staticBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+  const solid = (l: Foot, y0: number, y1: number): void => {
+    const a = Math.atan2(-l.uz, l.ux) / 2;
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(l.hx, (y1 - y0) / 2, l.hz)
+        .setTranslation(l.x, (y0 + y1) / 2, l.z)
+        .setRotation({ x: 0, y: Math.sin(a), z: 0, w: Math.cos(a) })
+        .setFriction(0.8)
+        .setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
+      staticBody,
+    );
+  };
+  const towers: TowerSpec[] = [];
+  const trees: [number, number, number, number][] = [];
+  const rooftop = { ac: [] as THREE.Matrix4[], tank: [] as THREE.Matrix4[], mast: [] as THREE.Matrix4[] };
+  const clutterAt = (l: Foot, y: number, tall: boolean): void => {
+    const vx = -l.uz;
+    const vz = l.ux;
+    const at = (a: number, b: number): THREE.Vector3 => new THREE.Vector3(l.x + l.ux * a + vx * b, y, l.z + l.uz * a + vz * b);
+    const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-l.uz, l.ux));
+    if (tall) {
+      const p = at((rand() - 0.5) * l.hx, (rand() - 0.5) * l.hz);
+      p.y += 7;
+      rooftop.mast.push(new THREE.Matrix4().compose(p, yaw, new THREE.Vector3(1, 14, 1)));
+      return;
+    }
+    const n = 1 + Math.floor(rand() * 3);
+    for (let k = 0; k < n; k++) {
+      const p = at((rand() * 2 - 1) * (l.hx - 2), (rand() * 2 - 1) * (l.hz - 2));
+      p.y += 0.6;
+      rooftop.ac.push(new THREE.Matrix4().compose(p, yaw, new THREE.Vector3(2 + rand(), 1.2, 1.4 + rand())));
+    }
+    if (rand() < 0.35) {
+      const p = at((rand() * 2 - 1) * (l.hx - 3), (rand() * 2 - 1) * (l.hz - 3));
+      p.y += 2.2;
+      rooftop.tank.push(new THREE.Matrix4().compose(p, yaw, new THREE.Vector3(1, 1, 1)));
+    }
+  };
+
+  // ---- the lots ----
+  for (const l of plan.lots) {
+    const top = l.ground + l.h;
+    if (l.kind === 'house') {
+      const wall = houseMats[l.facade % houseMats.length]!;
+      mesher(l.x, l.z, wall).walls(l, l.base, top, 8, 3, 0);
+      mesher(l.x, l.z, tileRoofs[l.facade % tileRoofs.length]!).pitched(l, top, Math.min(l.hx, l.hz) * 0.7, mesher(l.x, l.z, wall));
+      solid(l, l.base, top + 1);
+      continue;
+    }
+    if (l.kind === 'warehouse') {
+      mesher(l.x, l.z, shedMat).walls(l, l.base, top, TILE_W * 1.5, TILE_H * 1.2);
+      mesher(l.x, l.z, roofMat).top(l, top, 8);
+      solid(l, l.base, top);
+      continue;
+    }
+    const mat = facadeMats[l.facade]!;
+    if (l.h >= TOWER_H) {
+      // A high-rise: it can come down, like the big ones.
+      const body = poly(l);
+      const bands: Band[] = [{ y0: 0, y1: l.h, bottom: body, top: body }];
+      if (l.setback) {
+        const set = poly(l, l.setback.inset);
+        bands.push({ y0: l.h, y1: l.h + l.setback.h, bottom: set, top: set });
+      }
+      towers.push({ name: `Tower ${towers.length}`, x: l.x, z: l.z, y: l.ground, facade: mat, bands });
+      continue;
+    }
+    // Low and mid-rise buildings get shops on the ground floor (from the highest ground up; the
+    // plinth below it on a slope is plain wall).
+    const shopH = l.facade !== 0 && l.h <= 45 && l.district !== 'suburb' ? SHOP_H : 0;
+    if (l.ground - l.base > 0.2) mesher(l.x, l.z, mat).walls(l, l.base, l.ground, TILE_W, TILE_H, 0);
+    if (shopH) mesher(l.x, l.z, shopMat).walls(l, l.ground, l.ground + shopH, 8, SHOP_H);
+    mesher(l.x, l.z, mat).walls(l, l.ground + shopH, top, TILE_W, TILE_H, shopH / TILE_H);
+    mesher(l.x, l.z, roofMat).top(l, top, 8);
+    clutterAt(l, top, l.h > 60);
+    solid(l, l.base, top);
+    if (l.setback) {
+      const st = top + l.setback.h;
+      mesher(l.x, l.z, mat).walls(l, top, st, TILE_W, TILE_H, l.h / TILE_H, l.setback.inset);
+      mesher(l.x, l.z, roofMat).top(l, st, 8, l.setback.inset);
+      clutterAt({ ...l, hx: l.hx - l.setback.inset, hz: l.hz - l.setback.inset }, st, true);
+    }
   }
-  // Rooftop clutter.
+
+  // ---- the landmarks ----
+  for (const [k, [tx, cz]] of plan.twins.entries()) {
+    // The twin towers, offset like the real ones, on a paved square with a few trees.
+    const north = k === 0;
+    towers.push(twinTower(north ? 'North Tower' : 'South Tower', tx, cz, CURB, wtcMat, north));
+    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) trees.push([tx + sx * 38, cz + sz * 38, CURB, 1]);
+  }
+  if (plan.landmark) {
+    // The landmark: a 170 m glass tower stepping back twice, with a spire.
+    const [cx, cz] = plan.landmark;
+    const steps = [rect(21, 21), rect(16, 16), rect(10.5, 10.5)];
+    towers.push({
+      name: 'Landmark tower',
+      x: cx,
+      z: cz,
+      y: CURB,
+      facade: facadeMats[0]!,
+      bands: [
+        { y0: 0, y1: 122, bottom: steps[0]!, top: steps[0]! },
+        { y0: 122, y1: 152, bottom: steps[1]!, top: steps[1]! },
+        { y0: 152, y1: 171.5, bottom: steps[2]!, top: steps[2]! },
+      ],
+      spire: { r: 1.1, h: 36 },
+    });
+  }
+  if (plan.plaza) {
+    const [cx, cz] = plan.plaza;
+    buildPlaza(physics, group, cx, cz, CURB);
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      trees.push([cx + Math.cos(a) * 26, cz + Math.sin(a) * 26, CURB, 0.9 + rand() * 0.3]);
+    }
+  }
+  if (plan.carPark) buildCarPark(physics, group, ...plan.carPark, CURB);
+  for (const [x, z, y] of plan.trees) trees.push([x, z, y, 0.72 + rand() * 0.2]);
+
+  for (const c of chunks.values()) {
+    for (const [mat, m] of c) {
+      if (!m.pos.length) continue;
+      const mesh = new THREE.Mesh(m.geometry(), mat);
+      mesh.castShadow = mat !== roofMat;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
   const clutterMat = new THREE.MeshStandardMaterial({ color: 0x9a9ea4, roughness: 0.6, metalness: 0.3 });
   const skyscrapers = new Skyscrapers(physics, towers, {
     roof: roofMat,
@@ -524,224 +454,38 @@ export function createCity(physics: Physics, surface: SurfaceMap, asphaltMap: TH
     mast: clutterMat,
   });
   group.add(skyscrapers.group);
-  const clutter: THREE.InstancedMesh[] = [];
-  const parts: [THREE.Matrix4[], THREE.BufferGeometry][] = [
+
+  // Small things only worth drawing from nearby: trees and rooftop clutter.
+  const details = new THREE.Group();
+  details.name = 'city-details';
+  group.add(details);
+  for (const [list, geo] of [
     [rooftop.ac, new THREE.BoxGeometry(1, 1, 1)],
     [rooftop.tank, new THREE.CylinderGeometry(1.6, 1.6, 3.2, 12)],
     [rooftop.mast, new THREE.CylinderGeometry(0.08, 0.25, 1, 6)],
-  ];
-  for (const [list, geo] of parts) {
+  ] as const) {
     if (!list.length) continue;
     const im = new THREE.InstancedMesh(geo, clutterMat, list.length);
     list.forEach((m, k) => im.setMatrixAt(k, m));
     im.computeBoundingSphere();
     im.castShadow = true;
-    clutter.push(im);
+    details.add(im);
   }
-  if (stalls.length) {
-    const sm = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), paintMat, stalls.length);
-    stalls.forEach((m, k) => sm.setMatrixAt(k, m));
-    group.add(sm);
-  }
-
-  // ---- street trees: on the pavements, between the lamp posts ----
-  for (let i = 0; i < AVENUES.length; i++) {
-    for (let j = 0; j < STREETS.length - 1; j++) {
-      const ax = AVENUES[i]!;
-      const a = STREETS[j]! + HALF + 10;
-      const b = STREETS[j + 1]! - HALF - 10;
-      if (i > 0) for (let z = a + 21.5; z <= b - 4; z += 43) trees.push({ x: ax - HALF - 2.3, z, s: 0.72 + rand() * 0.2 });
-      if (i < AVENUES.length - 1) for (let z = a; z <= b - 4; z += 43) trees.push({ x: ax + HALF + 2.3, z, s: 0.72 + rand() * 0.2 });
-    }
-  }
-  for (let j = 0; j < STREETS.length; j++) {
-    for (let i = 0; i < AVENUES.length - 1; i++) {
-      const sz = STREETS[j]!;
-      const a = AVENUES[i]! + HALF + 10;
-      const b = AVENUES[i + 1]! - HALF - 10;
-      if (j < STREETS.length - 1) for (let x = a + 22.5; x <= b - 4; x += 45) trees.push({ x, z: sz + HALF + 2.3, s: 0.72 + rand() * 0.2 });
-      if (j > 0) for (let x = a + 4; x <= b - 4; x += 45) trees.push({ x, z: sz - HALF - 2.3, s: 0.72 + rand() * 0.2 });
-    }
-  }
-
-  // ---- trees (static) ----
   const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.3, 3, 8), new THREE.MeshStandardMaterial({ color: 0x5a4030, roughness: 1 }), trees.length);
   const crownMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.4, 1), new THREE.MeshStandardMaterial({ color: 0x3f6e33, roughness: 1, flatShading: true }), trees.length);
-  trees.forEach((t, k) => {
-    trunkMesh.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(t.x, CURB + 1.5 * t.s, t.z), new THREE.Quaternion(), new THREE.Vector3(t.s, t.s, t.s)));
-    crownMesh.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(t.x, CURB + 4.2 * t.s, t.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.x), new THREE.Vector3(t.s, t.s * 1.1, t.s)));
-    world.createCollider(
-      RAPIER.ColliderDesc.cylinder(1.5 * t.s, 0.3 * t.s).setTranslation(t.x, CURB + 1.5 * t.s, t.z).setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
-      staticBody,
-    );
+  trees.forEach(([x, z, y, s], k) => {
+    trunkMesh.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(x, y + 1.5 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s, s)));
+    crownMesh.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(x, y + 4.2 * s, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), x), new THREE.Vector3(s, s * 1.1, s)));
+    world.createCollider(RAPIER.ColliderDesc.cylinder(1.5 * s, 0.3 * s).setTranslation(x, y + 1.5 * s, z).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), staticBody);
   });
-  // Small things only worth drawing from nearby: trees, rooftop clutter, street furniture.
-  const details = new THREE.Group();
-  details.name = 'city-details';
-  group.add(details);
   for (const m of [trunkMesh, crownMesh]) {
     m.castShadow = true;
     m.computeBoundingSphere();
     details.add(m);
   }
-  for (const m of clutter) details.add(m);
-
-  // ---- street furniture: lamps, traffic lights, stop and speed signs ----
   const fur = new Furniture();
-  const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6 });
-  fur.defineMesh('pole', new THREE.CylinderGeometry(0.08, 0.11, 1, 8).translate(0, 0.5, 0), metal);
-  fur.defineMesh('arm', new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), metal);
-  fur.defineMesh('lamp', new THREE.BoxGeometry(0.35, 0.12, 0.7), new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), false);
-  fur.defineMesh('tlbox', new THREE.BoxGeometry(0.34, 1.0, 0.28), new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.6 }));
-  const lampColors = { red: 0xff2a1a, amber: 0xffa21a, green: 0x2aff6a } as const;
-  const lampMats: Record<string, THREE.MeshBasicMaterial> = {};
-  for (const grp of ['A', 'B']) {
-    for (const [c, hex] of Object.entries(lampColors)) {
-      const m = new THREE.MeshBasicMaterial({ color: hex });
-      lampMats[`${grp}${c}`] = m;
-      fur.defineMesh(`tl${grp}${c}`, new THREE.CircleGeometry(0.1, 12), m, false);
-    }
-  }
-  const stopMat = signTexture((g) => {
-    g.fillStyle = '#c4161c';
-    g.beginPath();
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
-      g.lineTo(64 + Math.cos(a) * 62, 64 + Math.sin(a) * 62);
-    }
-    g.fill();
-    g.strokeStyle = '#fff';
-    g.lineWidth = 5;
-    g.stroke();
-    g.fillStyle = '#fff';
-    g.font = 'bold 40px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('STOP', 64, 66);
-  });
-  stopMat.alphaTest = 0.5;
-  const speedMat = signTexture((g) => {
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(64, 64, 62, 0, Math.PI * 2);
-    g.fill();
-    g.strokeStyle = '#d0181e';
-    g.lineWidth = 14;
-    g.beginPath();
-    g.arc(64, 64, 54, 0, Math.PI * 2);
-    g.stroke();
-    g.fillStyle = '#111';
-    g.font = 'bold 54px sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('50', 64, 68);
-  });
-  speedMat.alphaTest = 0.5;
-  fur.defineMesh('stop', new THREE.PlaneGeometry(0.75, 0.75), stopMat, false);
-  fur.defineMesh('speed', new THREE.PlaneGeometry(0.7, 0.7), speedMat, false);
-  fur.defineMesh('back', new THREE.CircleGeometry(0.37, 8).rotateY(Math.PI), metal, false);
-
-  /** Faces the sign towards traffic coming along `dir` (unit x, z of its travel). */
-  const faceYaw = (dx: number, dz: number): number => Math.atan2(-dx, -dz);
-  const lamp = (x: number, z: number, armYaw: number): void => {
-    fur.place({
-      x, y: CURB, z, yaw: armYaw, halfHeight: 3.6, radius: 0.13, mass: 140,
-      parts: [
-        { mesh: 'pole', local: local(0, 0, 0, 0, 1, 7.4, 1) },
-        { mesh: 'arm', local: local(0, 7.3, 0, 0, 1, 1, 1.8) },
-        { mesh: 'lamp', local: local(0, 7.22, 1.75) },
-      ],
-    });
-  };
-  const sign = (x: number, z: number, yaw: number, face: 'stop' | 'speed'): void => {
-    fur.place({
-      x, y: CURB, z, yaw, halfHeight: 1.3, radius: 0.06, mass: 25,
-      parts: [
-        { mesh: 'pole', local: local(0, 0, 0, 0, 0.6, 2.6, 0.6) },
-        { mesh: face, local: local(0, 2.35, 0.05) },
-        { mesh: 'back', local: local(0, 2.35, 0.03) },
-      ],
-    });
-  };
-  const light = (x: number, z: number, yaw: number, grp: 'A' | 'B'): void => {
-    fur.place({
-      x, y: CURB, z, yaw, halfHeight: 2.2, radius: 0.12, mass: 160,
-      parts: [
-        { mesh: 'pole', local: local(0, 0, 0, 0, 1.2, 4.4, 1.2) },
-        { mesh: 'tlbox', local: local(0, 3.9, 0.12) },
-        { mesh: `tl${grp}red`, local: local(0, 4.22, 0.27) },
-        { mesh: `tl${grp}amber`, local: local(0, 3.9, 0.27) },
-        { mesh: `tl${grp}green`, local: local(0, 3.58, 0.27) },
-      ],
-    });
-  };
-
-  const k = HALF + 1.2; // pole distance from the road centre (on the pavement)
-  for (let i = 0; i < AVENUES.length; i++) {
-    for (let j = 0; j < STREETS.length; j++) {
-      const ax = AVENUES[i]!;
-      const sz = STREETS[j]!;
-      const edgeX = i === 0 || i === AVENUES.length - 1;
-      const edgeZ = j === 0 || j === STREETS.length - 1;
-      if (edgeX && edgeZ) continue;
-      if ((i + j) % 2 === 0) {
-        // Traffic lights, one per approach on its near right-hand corner (right-hand traffic).
-        if (j > 0) light(ax - k, sz - k, faceYaw(0, 1), 'A'); // northbound
-        if (j < STREETS.length - 1) light(ax + k, sz + k, faceYaw(0, -1), 'A'); // southbound
-        if (i > 0) light(ax - k, sz + k, faceYaw(1, 0), 'B'); // eastbound
-        if (i < AVENUES.length - 1) light(ax + k, sz - k, faceYaw(-1, 0), 'B'); // westbound
-      } else {
-        // Stop signs on the streets; the avenues have priority.
-        if (i > 0) sign(ax - k, sz + k, faceYaw(1, 0), 'stop');
-        if (i < AVENUES.length - 1) sign(ax + k, sz - k, faceYaw(-1, 0), 'stop');
-      }
-    }
-  }
-  // Street lamps along every road, staggered, and a speed-limit sign after each junction.
-  for (let i = 0; i < AVENUES.length; i++) {
-    for (let j = 0; j < STREETS.length - 1; j++) {
-      const ax = AVENUES[i]!;
-      const a = STREETS[j]! + HALF + 10;
-      const b = STREETS[j + 1]! - HALF - 10;
-      for (let z = a; z <= b; z += 43) {
-        if (i > 0) lamp(ax - HALF - 0.8, z, Math.PI / 2);
-        // Staggered on the other side, but never past the end of the pavement.
-        if (i < AVENUES.length - 1 && z + 21 <= b) lamp(ax + HALF + 0.8, z + 21, -Math.PI / 2);
-      }
-      if (j % 2 === 0 && i > 0) sign(ax - HALF - 0.8, STREETS[j]! + HALF + 18, faceYaw(0, 1), 'speed');
-    }
-  }
-  for (let j = 0; j < STREETS.length; j++) {
-    for (let i = 0; i < AVENUES.length - 1; i++) {
-      const sz = STREETS[j]!;
-      const a = AVENUES[i]! + HALF + 10;
-      const b = AVENUES[i + 1]! - HALF - 10;
-      for (let x = a; x <= b; x += 45) {
-        if (j < STREETS.length - 1) lamp(x, sz + HALF + 0.8, Math.PI);
-        if (j > 0 && x + 22 <= b) lamp(x + 22, sz - HALF - 0.8, 0);
-      }
-    }
-  }
   fur.finish(physics);
   details.add(fur.group);
 
-  // Traffic-light cycle: avenues (A) and streets (B) take turns.
-  const on = (m: THREE.MeshBasicMaterial, lit: boolean, hex: number): void => {
-    m.color.setHex(hex).multiplyScalar(lit ? 1 : 0.12);
-  };
-  const update = (t: number): void => {
-    const c = t % 24;
-    const phase = (grp: 'A' | 'B', offset: number): void => {
-      const p = (c - offset + 24) % 24;
-      on(lampMats[`${grp}green`]!, p < 9, lampColors.green);
-      on(lampMats[`${grp}amber`]!, p >= 9 && p < 11.5, lampColors.amber);
-      on(lampMats[`${grp}red`]!, p >= 11.5, lampColors.red);
-    };
-    phase('A', 0);
-    phase('B', 12);
-    skyscrapers.update(t);
-  };
-  update(0);
-
-  return { group, details, furniture: fur, update, skyscrapers };
+  return { group, details, furniture: fur, bounds: plan.bounds, update: (t) => skyscrapers.update(t), skyscrapers };
 }
