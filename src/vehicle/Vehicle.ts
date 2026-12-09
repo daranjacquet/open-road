@@ -171,6 +171,7 @@ export class Vehicle {
   setTerrainContact(on: boolean): void {
     if (on === this.terrainContact) return;
     this.terrainContact = on;
+    if (this.crush) this.crush.terrain = on;
     const g = groups(GROUP.CHASSIS, on ? 0xffff : 0xffff & ~GROUP.TERRAIN);
     for (const c of this.core) c?.setCollisionGroups(g);
   }
@@ -282,6 +283,7 @@ export class Vehicle {
     const center: [number, number, number] = [(min[0]! + max[0]!) / 2, (min[1]! + max[1]!) / 2, (min[2]! + max[2]!) / 2];
     const half: [number, number, number] = [(max[0]! - min[0]!) / 2 + m, (max[1]! - min[1]!) / 2 + m, (max[2]! - min[2]!) / 2 + m];
     this.crush = new CrushSystem(this.physics, this, rays, { center, half });
+    this.crush.terrain = this.terrainContact;
     this.physics.crushBodies.add(this.body.handle);
     return this.crush;
   }

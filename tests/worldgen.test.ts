@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createPhysics, FIXED_DT, GROUP, groups } from '../src/core/physics';
 import { CARS } from '../src/game/catalog';
+import { GameCar } from '../src/game/GameCar';
+import { loadModels } from './helpers/models';
 import { Vehicle } from '../src/vehicle/Vehicle';
 import { DRIFT, LIMIT, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from '../src/world/layout';
 import { roadSurfaces, TUNNEL_COVER } from '../src/world/roadline';
@@ -255,7 +257,14 @@ describe('the suspension bridge', () => {
 });
 
 describe('the tunnel', () => {
-  it('lets a car drive in through the portal (through the hillside) and on under the ridge', async () => {
+  beforeAll(loadModels, 60_000);
+
+  /**
+   * A car with its crumple zones (they probe the world too) driven along the tunnel road from
+   * sample `from` for `seconds`, the way the game does it: no contact with the hillside's
+   * heightfield while in the tunnel's corridor.
+   */
+  async function drive(from: number, dir: 1 | -1, seconds: number): Promise<{ at: number; off: number; lift: number; speed: number; crushKJ: number }> {
     const physics = await createPhysics();
     const { RAPIER } = physics;
     createTerrainCollider(physics, world.hm);
@@ -267,7 +276,7 @@ describe('the tunnel', () => {
     const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     const q = new THREE.Quaternion();
     const e = new THREE.Euler(0, 0, 0, 'YXZ');
-    for (let i = t.a - 40; i < t.b; i++) {
+    for (let i = Math.max(0, t.a - 60); i < Math.min(r.n - 1, t.b + 60); i++) {
       const len = Math.hypot(r.x[i + 1]! - r.x[i]!, r.z[i + 1]! - r.z[i]!);
       const yaw = Math.atan2(r.x[i + 1]! - r.x[i]!, r.z[i + 1]! - r.z[i]!);
       // Tilted to the grade, so the boxes meet without steps.
@@ -281,31 +290,58 @@ describe('the tunnel', () => {
       );
     }
     const def = CARS.find((c) => c.id === 'sedan')!;
-    const s0 = t.a - 12;
-    const yaw0 = Math.atan2(r.tx[s0]!, r.tz[s0]!);
-    const car = new Vehicle(physics, def.cfg, r.x[s0]!, r.z[s0]!, yaw0);
-    car.placeAt(r.x[s0]!, r.y[s0]! + 0.9, r.z[s0]!, yaw0);
-    for (let k = 0; k < 120 * 10; k++) {
-      const p = car.body.translation();
-      car.setTerrainContact(!t.inside(p.x, p.y, p.z));
-      // Keep to the lane: steer towards a point 15 m ahead on the road.
-      const near = r.nearest(p.x, p.z).i;
-      const ahead = Math.min(r.n - 1, near + 8);
-      const q = car.body.rotation();
-      const heading = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+    const yaw0 = Math.atan2(r.tx[from]! * dir, r.tz[from]! * dir);
+    const car = new GameCar(physics, new THREE.Scene(), def, r.x[from]!, r.z[from]!, yaw0);
+    const v = car.vehicle;
+    v.placeAt(r.x[from]!, r.y[from]! + 0.9, r.z[from]!, yaw0);
+    let idx = from;
+    for (let k = 0; k < Math.round(seconds / FIXED_DT); k++) {
+      const p = v.body.translation();
+      v.setTerrainContact(!t.inside(p.x, p.y, p.z));
+      // Keep to the road: steer towards a point ahead of the nearest sample (searched near the
+      // last one, so a loop of the road further on does not confuse it).
+      let bd = Infinity;
+      for (let i = Math.max(0, idx - 8); i < Math.min(r.n, idx + 8); i++) {
+        const d = (r.x[i]! - p.x) ** 2 + (r.z[i]! - p.z) ** 2;
+        if (d < bd) {
+          bd = d;
+          idx = i;
+        }
+      }
+      const ahead = Math.max(0, Math.min(r.n - 1, idx + 8 * dir));
+      const rq = v.body.rotation();
+      const heading = Math.atan2(2 * (rq.w * rq.y + rq.x * rq.z), 1 - 2 * (rq.y * rq.y + rq.x * rq.x));
       let err = Math.atan2(r.x[ahead]! - p.x, r.z[ahead]! - p.z) - heading;
       err = Math.atan2(Math.sin(err), Math.cos(err));
-      car.fixedUpdate(FIXED_DT, { throttle: car.speedKmh < 70 ? 0.6 : 0, brake: 0, steer: Math.max(-1, Math.min(1, err * 2)), handbrake: 0 });
+      car.fixedUpdate(FIXED_DT, { throttle: v.speedKmh < 80 ? 0.7 : 0, brake: 0, steer: Math.max(-1, Math.min(1, err * 2)), handbrake: 0 });
       physics.step();
-      car.afterPhysicsStep();
+      v.afterPhysicsStep();
     }
-    const p = car.body.translation();
+    const p = v.body.translation();
     const at = r.nearest(p.x, p.z);
-    console.log('tunnel run: sample', at.i, 'of', t.a, '-', t.b, 'off', at.dist.toFixed(1), 'm, height over road', (p.y - r.y[at.i]!).toFixed(2), car.speedKmh.toFixed(0), 'km/h');
-    expect(at.i).toBeGreaterThan(t.a + 60);
-    expect(at.dist).toBeLessThan(r.def.width / 2);
-    expect(Math.abs(p.y - r.y[at.i]!)).toBeLessThan(1.5);
-  }, 60_000);
+    return { at: at.i, off: at.dist, lift: p.y - r.y[at.i]!, speed: v.speedKmh, crushKJ: (car.crush?.energy ?? 0) / 1000 };
+  }
+
+  it('lets a car drive in through either portal and out of the other, unharmed', async () => {
+    const t = tunnelsOf(world.roads)[0]!;
+    const r = t.road;
+    const metres = (m: number): number => Math.round(m / r.ds);
+    // In at the south portal, and out at the north one (from 120 m inside).
+    for (const [from, dir, past] of [
+      [t.a - metres(30), 1, t.a + metres(60)],
+      [t.b - metres(120), 1, t.b + metres(25)],
+      [t.b + metres(30), -1, t.b - metres(60)],
+      [t.a + metres(120), -1, t.a - metres(25)],
+    ] as const) {
+      const run = await drive(from, dir, 9);
+      console.log('tunnel run from', from, dir > 0 ? 'on' : 'back', '->', run.at, 'off', run.off.toFixed(1), 'lift', run.lift.toFixed(2), run.speed.toFixed(0), 'km/h, crush', run.crushKJ.toFixed(1), 'kJ');
+      expect((run.at - past) * dir).toBeGreaterThan(0);
+      expect(run.off).toBeLessThan(r.def.width / 2);
+      expect(Math.abs(run.lift)).toBeLessThan(1.5);
+      expect(run.speed).toBeGreaterThan(50);
+      expect(run.crushKJ).toBeLessThan(1);
+    }
+  }, 120_000);
 });
 
 describe('rally stages', () => {

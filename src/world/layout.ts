@@ -80,7 +80,7 @@ export const PADS: Pad[] = [
   { name: 'islet base', y: 6, falloff: 60, rect: movedRect(2640, -900, 2820, -160) },
   { name: 'lighthouse', y: 0, natural: true, falloff: 40, disc: movedDisc(2560, 1440, 40) },
   // A viewpoint on the summit, where the 4x4 trail ends: the very top levelled a little.
-  { name: 'summit', y: -5, natural: true, falloff: 45, disc: movedDisc(-430, -660, 26) },
+  { name: 'summit', y: -5, natural: true, falloff: 45, disc: movedDisc(-310, -525, 26) },
 ];
 
 /** Distance from (x, z) to a pad's shape (0 inside). */
@@ -164,7 +164,7 @@ export const ROADS: RoadDef[] = [
     smoothing: 70,
     closed: true,
     points: [
-      [-3067, -1933], [-2267, -2000], [-1333, -2027], [-533, -2080], [200, -2267], [933, -2533], [1733, -2600],
+      [-3067, -1933], [-2267, -2040], [-1333, -2140], [-533, -2160], [200, -2267], [933, -2533], [1733, -2600],
       [2400, -2160], [2707, -1400], [2667, -560], [2600, 333], [2467, 1040], [1733, 853], [1067, 880], [467, 1200],
       [-133, 1333], [-933, 1267], [-1733, 1267], [-2400, 1013], [-2480, 480], [-2867, -133], [-3133, -933],
     ],
@@ -259,9 +259,10 @@ export const ROADS: RoadDef[] = [
     points: [[2649, -400], [2200, -560], [1760, -747], [1093, -853]],
   },
   {
-    // The touge, as in the Japanese mountains: from the village up the east face in traverses and
-    // hairpins cut into the hillside (rock above, rails over the drop), over the pass below the
-    // summit, down the north face past the reservoir and over the dam to the highway. No bridges.
+    // The touge, as in the Japanese mountains, all of it on the main massif: from the village at
+    // its eastern foot up the east face in traverses and hairpins cut into the hillside (rock
+    // above, rails over the drop), along the ridge below the summit (about 370 m), then down the
+    // north face in switchbacks to the highway. No bridges.
     id: 'touge',
     name: 'Touge pass',
     guardrails: true,
@@ -272,22 +273,25 @@ export const ROADS: RoadDef[] = [
     smoothing: 16,
     ramps: 'end',
     plan: { grade: 0.09, cell: 10, turn: 300, hairpin: 16, gap: 55 },
-    stage: { name: 'Touge pass', start: 0.03, finish: 0.82 },
-    // From the mountain village west along the foot of the plateau, up to the pass on its northern
-    // shoulder (about 300 m), down its north-west face in switchbacks to the highway.
-    points: [[1093, -853], [300, -1020], [-560, -1230], [-900, -2056]],
+    stage: { name: 'Touge pass', start: 0.03, finish: 0.95 },
+    // Village, the top of the east face, the pass west of the summit, the highway below the north
+    // face (where it runs level with the ground).
+    points: [[1093, -853], [300, -700], [-379, -938], [-350, -2170]],
   },
   {
-    // From the mountain road to the head of the southern valley, then almost level straight under
-    // the plateau (its summit 170 m overhead) and out on its northern shoulder at the touge's pass.
+    // From the mountain road to the head of the southern valley, then straight under the summit
+    // (some 170 m overhead) and out on the north face, along it to the touge.
     id: 'tunnel',
     name: 'Tunnel road',
     width: 9,
     maxGrade: 0.08,
     smoothing: 30,
     plan: { grade: 0.075, turn: 200, hairpin: 26, gap: 45 },
-    tunnel: { from: [-250, -200], to: [-350, -1250] },
-    points: [[1009, 145], [-250, -200], [-350, -1250], [-560, -1230]],
+    tunnel: { from: [-250, -200], to: [-480, -1150] },
+    // Out of the north portal, along the hillside (level with it) into the touge as it comes down.
+    merge: true,
+    drawn: 3,
+    points: [[1009, 145], [-250, -200], [-480, -1150], [-486, -1176], [-565, -1162], [-657, -1150]],
   },
   {
     // Rally stage in the southern foothills: asphalt and gravel in turn, down to the highway.
@@ -327,7 +331,7 @@ export const ROADS: RoadDef[] = [
     maxGrade: 0.07,
     ramps: 'start',
     plan: { grade: 0.07, turn: 400, hairpin: 24 },
-    points: [[-1933, -2012], [-1450, -2300]],
+    points: [[-1933, -2080], [-1450, -2300]],
   },
   {
     // The coast road, north: from the fishing village west along the north shore, past the airport
@@ -376,10 +380,10 @@ export const ROADS: RoadDef[] = [
     ramps: 'start',
     stage: { name: 'Forest rally', start: 0.03, finish: 0.97 },
     plan: { grade: 0.12, hairpin: 14 },
-    points: [[-3133, -933], [-2733, -1467], [-2373, -1667], [-2080, -1547], [-2160, -1267], [-1933, -1067], [-1733, -1280], [-1660, -1430]],
+    points: [[-3133, -933], [-2733, -1467], [-2373, -1667], [-2080, -1547], [-2160, -1267], [-1933, -1067], [-1733, -1280], [-785, -1711]],
   },
   {
-    // A 4x4 trail from the quarry up the west face to the summit.
+    // A gravel track off the touge where it runs along the ridge, up to the summit.
     id: 'summit-trail',
     name: 'Summit trail',
     width: 5.5,
@@ -389,8 +393,7 @@ export const ROADS: RoadDef[] = [
     lines: false,
     noBridges: true,
     plan: { grade: 0.16, cell: 10, hairpin: 14, gap: 40 },
-    stage: { name: 'Summit climb', start: 0.03, finish: 0.97 },
-    points: [[-1660, -1430], [-1093, -1280], [-747, -1013], [-573, -880]],
+    points: [[16, -820], [-430, -700]],
   },
   {
     id: 'circuit',

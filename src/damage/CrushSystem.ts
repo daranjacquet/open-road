@@ -97,7 +97,13 @@ export class CrushSystem {
 
   private readonly ray: RAPIER.Ray;
   private readonly envelope: RAPIER.Cuboid;
-  private readonly filter = groups(GROUP.RAY, GROUP.SOLID | GROUP.PROP | GROUP.OUTLINE);
+  private readonly withTerrain = groups(GROUP.RAY, GROUP.SOLID | GROUP.PROP | GROUP.OUTLINE);
+  private readonly noTerrain = groups(GROUP.RAY, (GROUP.SOLID & ~GROUP.TERRAIN) | GROUP.PROP | GROUP.OUTLINE);
+  /** Off in a tunnel, as for the chassis: the car drives through the hillside's heightfield. */
+  terrain = true;
+  private get filter(): number {
+    return this.terrain ? this.withTerrain : this.noTerrain;
+  }
   private readonly ev: CrushEvent;
   private readonly local: THREE.Vector3[];
   private readonly localDir: THREE.Vector3[];
@@ -218,7 +224,7 @@ export class CrushSystem {
     _p.y = _o.y;
     _p.z = _o.z;
     const hit = world.intersectionWithShape(_p, { x: _q.x, y: _q.y, z: _q.z, w: _q.w }, this.envelope, undefined, this.filter, undefined, body);
-    if (!hit && !this.nearGround()) return;
+    if (!hit && !(this.terrain && this.nearGround())) return;
 
     const lv = body.linvel();
     const av = body.angvel();

@@ -58,6 +58,10 @@ export interface RoadDef {
   tunnel?: { from: [number, number]; to: [number, number] };
   /** No bridges: where the road would leave the ground it stays on an embankment (mountain roads). */
   noBridges?: boolean;
+  /** Its last end runs into the road it joins at a slant (a fork on a hillside), not square to it. */
+  merge?: boolean;
+  /** Its last `drawn` legs follow the points as drawn (along a contour), not the planner's search. */
+  drawn?: number;
   /**
    * The end (first or last point) that lies on a highway is an interchange: a slip road leaves the
    * near carriageway, loops out and rejoins it, and this road starts (ends) on that loop.
@@ -513,6 +517,17 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
   const lower = new Float32Array(total).fill(-Infinity);
   const fade = new Float32Array(total);
   const edge = new Float32Array(total).fill(255);
+  // The road beds (under the asphalt, verges and berms): exact, whatever another road's earthworks
+  // ask for there (the lowest bed where two meet, so nothing rises through either).
+  const bed = new Float32Array(total).fill(Infinity);
+  // Under bridge decks: a hard ceiling, whatever embankment is near.
+  const deck = new Float32Array(total).fill(Infinity);
+  // How far out from its road the ceiling (and the floor) was set: where two roads disagree, the
+  // ground goes from one to the other, each one's earthwork winning near its own road.
+  const upD = new Float32Array(total).fill(255);
+  // And the distance to that road's own edge (0 on its asphalt).
+  const upEdge = new Float32Array(total).fill(255);
+  const loD = new Float32Array(total).fill(255);
   for (let ri = 0; ri < roads.length; ri++) {
     const road = roads[ri]!;
     const surface = surfaces[ri]!;
@@ -526,7 +541,9 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
     const tun = road.tunnel;
     for (let i = 0; i < road.n; i += every) {
       // Underground: the hillside stays whole (the portals' cuttings come from the samples outside).
-      if (tun && i >= tun[0] && i <= tun[1]) continue;
+      // Near a portal it is still marked as the road's (no tree grows in the mouth of the tunnel).
+      const under = !!tun && i >= tun[0] && i <= tun[1];
+      if (under && Math.min(i - tun[0], tun[1] - i) * road.ds > 40) continue;
       const coarse = (i / every) % COARSE === 0;
       const rx = road.x[i]!;
       const rz = road.z[i]!;
@@ -535,7 +552,7 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
       // Far enough for the earthworks to meet the hillside (the steeper the ground across, the
       // further), then they fade out.
       const full = isBridge ? hw + 12 : hw + BERM + Math.min(90, 14 + diff * 2.2);
-      const reach = coarse ? full : Math.min(full, hw + near + 4);
+      const reach = under ? hw + 8 : coarse ? full : Math.min(full, hw + near + 4);
       const ix0 = Math.max(0, Math.floor((rx - reach + hm.half) / hm.cell));
       const ix1 = Math.min(verts - 1, Math.ceil((rx + reach + hm.half) / hm.cell));
       const iz0 = Math.max(0, Math.floor((rz - reach + hm.half) / hm.cell));
@@ -567,7 +584,7 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
           if (dist > reach - hw) continue;
           const k = hm.index(ix, iz);
           if (dist < edge[k]!) edge[k] = dist;
-          if (keep(hm.coord(ix), hm.coord(iz))) continue;
+          if (under || keep(hm.coord(ix), hm.coord(iz))) continue;
           // The road surface beside the vertex: the drawn surface (junctions blended in),
           // interpolated along to the vertex's own position.
           const off = Math.max(-hw, Math.min(hw, latSigned));
@@ -588,12 +605,21 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
           if (isBridge) {
             const u = ry - clear + rounded(CUT_SLOPE, Math.max(0, dist - 1), 3);
             if (u < upper[k]!) upper[k] = u;
+            if (u < deck[k]!) deck[k] = u;
           } else {
+            if (dist <= BERM && ry < bed[k]!) bed[k] = ry;
             // Rounded at the foot (a ditch, the toe of the embankment), then the full slope.
             const u = ry + rounded(CUT_SLOPE, d, 4);
             const l = ry - rounded(FILL_SLOPE, d, 6);
-            if (u < upper[k]!) upper[k] = u;
-            if (l > lower[k]!) lower[k] = l;
+            if (u < upper[k]!) {
+              upper[k] = u;
+              upD[k] = d;
+              upEdge[k] = dist;
+            }
+            if (l > lower[k]!) {
+              lower[k] = l;
+              loD[k] = d;
+            }
           }
           if (f > fade[k]!) fade[k] = f;
         }
@@ -612,19 +638,39 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
     const up = upper[k]!;
     // Rounding only out on the slopes: the road bed and its berm stay exact.
     const round = Math.min(5, Math.max(0, (edge[k]! - BERM) * 0.6));
+    if (bed[k]! < Infinity) {
+      // (Under another road's cutting too where two overlap, so neither surface has ground over
+      // it; a road further off, below a hairpin, does not cut into this one's bed.)
+      h[k] = upEdge[k]! < 6 ? Math.min(bed[k]!, up) : bed[k]!;
+      continue;
+    }
     const floor = lo === -Infinity ? h0 : smax(lo, h0, round);
-    const target = up === Infinity ? floor : smin(up, floor, round);
+    // Between two roads at different heights (a slip road above the highway, stacked hairpins)
+    // the higher one's embankment wins over the lower one's cutting: the ground holds the higher
+    // road up rather than leaving it standing on its skirts (each bed stays exact anyway).
+    const clash = lo > up;
+    // (Within 4 m of a road's berm its ceiling always wins: nothing rises over its edge, even
+    // between the 4 m grid's vertices.)
+    const w = clash ? smoothstep(0, 1, loD[k]! / (loD[k]! + Math.max(0, upD[k]! - 4) + 1e-3)) : 0;
+    const target = up === Infinity ? floor : clash ? lo + (up - lo) * w : smin(up, floor, round);
     // Fading out at the reach; but never above any road it is near.
-    h[k] = Math.min(up + (1 - f) * 1e6, h0 + (target - h0) * f);
+    h[k] = clash ? Math.min(deck[k]!, h0 + (target - h0) * f) : Math.min(up + (1 - f) * 1e6, h0 + (target - h0) * f);
   }
   // A light blur of the earthworks (what the roads changed, off the road beds): no facet of the
   // 4 m grid shows on a slope. The road beds themselves stay exact, and nothing rises into a road.
+  // Further out (the long slopes of big earthworks, laid from every fourth sample) a wider blur:
+  // no planar facets fanning out over the hillside.
   const delta = new Float32Array(total);
   for (let k = 0; k < total; k++) delta[k] = h[k]! - before[k]!;
+  const wide = Float32Array.from(delta);
   blurGrid(delta, verts, 2);
+  blurGrid(wide, verts, 8);
   for (let k = 0; k < total; k++) {
-    if (fade[k]! <= 0 || edge[k]! < 2.5) continue;
-    h[k] = Math.min(before[k]! + delta[k]!, upper[k]! + (1 - fade[k]!) * 1e6);
+    if (fade[k]! <= 0 || edge[k]! < 2.5 || bed[k]! < Infinity) continue;
+    const w = smoothstep(8, 24, edge[k]!);
+    const d = delta[k]! + (wide[k]! - delta[k]!) * w;
+    const clash = lower[k]! > upper[k]! + 0.3;
+    h[k] = clash ? Math.min(deck[k]!, before[k]! + d, Math.max(h[k]!, upper[k]!)) : Math.min(before[k]! + d, upper[k]! + (1 - fade[k]!) * 1e6);
   }
   return edge;
 }
