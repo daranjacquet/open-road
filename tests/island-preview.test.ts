@@ -40,7 +40,8 @@ function png(w: number, h: number, rgb: Uint8Array): Buffer {
 
 describe.runIf(process.env.PREVIEW)('island preview', () => {
   it('renders', () => {
-    const world = generateWorld();
+    const only = process.env.PREVIEW_ROADS === undefined ? undefined : process.env.PREVIEW_ROADS.split(',').filter(Boolean);
+    const world = generateWorld(undefined, { only, replan: !!process.env.PREVIEW_REPLAN });
     const { hm } = world;
     const px = Number(process.env.PREVIEW_PX ?? 8);
     // Optional crop: PREVIEW_CROP="x0,z0,size" (world metres).
@@ -74,9 +75,22 @@ describe.runIf(process.env.PREVIEW)('island preview', () => {
           const t = Math.min(1, Math.max(0, (y - a[0]) / (b[0] - a[0])));
           c = [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t];
         }
-        const contour = y > 0 && Math.abs(((y + 25) % 50) - 25) < 0.9 ? 0.7 : 1;
+        const ci = Number(process.env.PREVIEW_CONTOUR ?? 50);
+        const contour = y > 0 && Math.abs(((y + ci / 2) % ci) - ci / 2) < 0.9 ? 0.7 : 1;
         const o = (j * w + i) * 3;
         for (let k = 0; k < 3; k++) rgb[o + k] = Math.max(0, Math.min(255, c[k]! * (y < 0 ? 1 : light) * contour));
+      }
+    }
+    // Grid: a line every 250 m, darker every 1000 m (x = 0 and z = 0 darkest).
+    for (let j = 0; j < w; j++) {
+      for (let i = 0; i < w; i++) {
+        const x = cx0 + i * px + px / 2;
+        const z = cz0 + j * px + px / 2;
+        const on = (v: number, m: number): boolean => Math.abs(((v % m) + m) % m) < px;
+        const k = on(x, 1000) || on(z, 1000) ? 0.55 : on(x, 250) || on(z, 250) ? 0.82 : 1;
+        const zero = Math.abs(x) < px || Math.abs(z) < px ? 0.3 : 1;
+        const o = (j * w + i) * 3;
+        for (let c = 0; c < 3; c++) rgb[o + c] = rgb[o + c]! * Math.min(k, zero === 1 ? k : zero);
       }
     }
     for (const r of world.roads) {

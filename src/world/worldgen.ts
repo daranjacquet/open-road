@@ -6,7 +6,7 @@ import { Heightmap } from './heightmap';
 import { erode, naturalHeight, ShoreField } from './island';
 import { CELL, CELLS, DRIFT, PADS, padDistance, padInset, RACE, RESERVOIR, reservoirDistance, ROADS, WATER_LEVEL, WORLD_SIZE, type Pad } from './layout';
 import { smoothstep } from './noise';
-import { carveRoads, RoadLine } from './roadline';
+import { carveRoads, RoadLine, type RoadDef } from './roadline';
 import { BAKED_ROUTES } from './routes.baked';
 import { planRoute } from './routeplan';
 import { TrackLine, type TrackDef } from './track';
@@ -195,7 +195,10 @@ function naturalField(size: number, shore: ShoreField): (x: number, z: number) =
   const half = size / 2;
   const v = new Float32Array(n * n);
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) v[i * n + j] = naturalHeight(i * step - half, j * step - half, shore.at(i * step - half, j * step - half));
-  erode(v, n, step, 0.5, 60);
+  erode(v, n, step, 0.4, 90);
+  // Erosion leaves flat scree faces with sharp crests and toes: a few binomial blurs round them
+  // (about 25 m), so every slope swells and eases out.
+  blur(v, n, 4);
   const max = n - 1.0001;
   return (x, z) => {
     let gx = (x + half) / step;
@@ -211,11 +214,85 @@ function naturalField(size: number, shore: ShoreField): (x: number, z: number) =
   };
 }
 
+/**
+ * An interchange where `road` meets `highway` at `at`, on the side towards `toward`: one slip road
+ * leaves the near carriageway (traffic keeps right), runs beside it, swings out in a wide loop and
+ * comes back to merge into it, tangent both ways. The road starts at the loop's far point (the
+ * knot) instead of on the highway.
+ */
+function interchange(highway: RoadLine, at: [number, number], toward: [number, number], road: RoadDef): { ramp: RoadDef; knot: [number, number] } {
+  const i0 = highway.nearest(at[0], at[1]).i;
+  const lx = highway.leftX(i0);
+  const lz = highway.leftZ(i0);
+  const side = lx * (toward[0] - at[0]) + lz * (toward[1] - at[1]) >= 0 ? 1 : -1;
+  const hw = highway.def.width / 2;
+  const rw = 7;
+  // On the left of the highway's direction, traffic runs the other way (right-hand traffic).
+  const dir = -side;
+  const p = (along: number, lat: number): [number, number] => {
+    const i = highway.wrap(i0 + Math.round((dir * along) / highway.ds));
+    return [highway.x[i]! + highway.leftX(i) * side * lat, highway.z[i]! + highway.leftZ(i) * side * lat];
+  };
+  // Its lane overlaps the hard shoulder by half a metre (no gap, no barrier between them).
+  const beside = hw + rw / 2 - 0.5;
+  const knot = p(0, hw + 84);
+  const ramp: RoadDef = {
+    id: `${road.id}-ramps`,
+    name: `${road.name} interchange`,
+    width: rw,
+    maxGrade: 0.06,
+    smoothing: 20,
+    edge: true,
+    points: [p(-240, beside), p(-170, beside), p(-105, hw + 16), p(-50, hw + 66), knot, p(50, hw + 66), p(105, hw + 16), p(170, beside), p(240, beside)],
+  };
+  return { ramp, knot };
+}
+
+/**
+ * A closed polyline rounded by corner cutting (Chaikin, `passes` times): the limit is a quadratic
+ * B-spline, so every corner becomes a curve of a radius in proportion to the legs around it.
+ */
+function relaxLoop(points: [number, number][], passes: number): [number, number][] {
+  let pts = points;
+  for (let p = 0; p < passes; p++) {
+    const next: [number, number][] = [];
+    for (let k = 0; k < pts.length; k++) {
+      const a = pts[k]!;
+      const b = pts[(k + 1) % pts.length]!;
+      next.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+    }
+    pts = next;
+  }
+  return pts;
+}
+
+/** In place: `passes` 3x3 binomial blurs of an n x n grid (the border kept). */
+export function blur(v: Float32Array, n: number, passes: number): void {
+  const t = new Float32Array(n * n);
+  for (let p = 0; p < passes; p++) {
+    // Separable: along one axis into t, then the other back into v.
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const k = i * n + j;
+        t[k] = i === 0 || i === n - 1 ? v[k]! : (v[k - n]! + 2 * v[k]! + v[k + n]!) / 4;
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const k = i * n + j;
+        v[k] = j === 0 || j === n - 1 ? t[k]! : (t[k - 1]! + 2 * t[k]! + t[k + 1]!) / 4;
+      }
+    }
+  }
+}
+
 export interface GenerateOptions {
   /** Lay the planned roads out afresh instead of using the baked layouts (slow: seconds). */
   replan?: boolean;
   /** Receives each planned road's control points (to bake them). */
   planned?: Record<string, [number, number][]>;
+  /** Only these roads (by id; all by default): an empty list gives the bare land, for design work. */
+  only?: string[];
 }
 
 /** Generate the whole terrain and the road network. */
@@ -251,7 +328,7 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
   const natural = (x: number, z: number): number => hm.heightAt(x, z);
   // The flat areas the spurs start from (asphalt already there): never carved, and a road crossing
   // them stays just on top of them.
-  const startPads = PADS.filter((p) => !p.natural);
+  const startPads = PADS.filter((p) => !p.natural && p.name !== 'downtown');
   // 12 m in from their edges, so a road passing just outside still carves its verge.
   const inStartPad = (x: number, z: number): boolean => startPads.some((p) => padInset(p, x, z) >= 12);
   const padFloor = (x: number, z: number): number => {
@@ -259,12 +336,37 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     return p ? p.y + ROAD_ON_PAD : -Infinity;
   };
   const roads: RoadLine[] = [];
-  for (const def of ROADS) {
+  // Slip roads come first (an interchange's loop), then the road that starts or ends on it.
+  const queue: RoadDef[] = [];
+  for (const d of ROADS) {
+    if (opts.only && !opts.only.includes(d.id)) continue;
+    queue.push(d);
+  }
+  for (let q = 0; q < queue.length; q++) {
+    let def = queue[q]!;
+    if (def.ramps && !def.edge) {
+      const k = def.ramps === 'start' ? 0 : def.points.length - 1;
+      const toward = def.points[def.ramps === 'start' ? 1 : def.points.length - 2]!;
+      const highway = roads.find((r) => (r.def.lanes ?? 1) >= 2 && r.nearest(def.points[k]![0], def.points[k]![1]).dist < 150);
+      if (highway) {
+        const { ramp, knot } = interchange(highway, def.points[k]!, toward, def);
+        const points = def.points.map((p) => [...p] as [number, number]);
+        points[k] = knot;
+        // Build the loop now, the road itself right after it.
+        queue.splice(q + 1, 0, { ...def, points, ramps: undefined });
+        def = ramp;
+      }
+    }
     // An end that lands on an earlier road is moved exactly onto its centre line and takes its
     // height there, so the two meet without a gap or a step.
     const join = (p: [number, number]): number | undefined => {
       for (const r of roads) {
         const near = r.nearest(p[0], p[1]);
+        if (def.edge) {
+          // A slip road's end beside the highway: it stays there, at the highway's height.
+          if (near.dist < r.def.width / 2 + 8) return r.y[near.i]!;
+          continue;
+        }
         if (near.dist < 45) {
           p[0] = r.x[near.i]!;
           p[1] = r.z[near.i]!;
@@ -308,6 +410,8 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
           });
       if (opts.planned) opts.planned[def.id] = points.map((p) => [p[0], p[1]] as [number, number]);
     }
+    // A highway loop drawn through a few points: relaxed into long, even curves.
+    if (def.closed && (def.lanes ?? 1) >= 2) points = relaxLoop(points, 4);
     const pinned = { ...def, points };
     if (!def.closed) {
       const startY = join(points[0]!);

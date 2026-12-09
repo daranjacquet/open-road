@@ -234,28 +234,41 @@ function spacedLeg(
   let path = leg(a, b, height, extra, plan);
   if (!gap) return path;
   const pen: [number, number][] = [];
+  // Around each stretch that came back too close: dearer ground, so the next try swings wider.
+  const reach = gap * 0.6;
   const cost: CostField = (x, z) => {
     const e = extra(x, z);
-    for (const [px, pz] of pen) if (Math.abs(px - x) < 16 && Math.abs(pz - z) < 16) return e === Infinity ? e : e + 6;
-    return e;
+    if (e === Infinity) return e;
+    let add = 0;
+    for (const [px, pz] of pen) if (Math.abs(px - x) < reach && Math.abs(pz - z) < reach) add += 8;
+    return e + Math.min(add, 40);
   };
-  const along: number[] = [0];
-  for (let tries = 0; tries < 4; tries++) {
-    along.length = 1;
-    for (let i = 1; i < path.length; i++) along.push(along[i - 1]! + Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]));
+  const closeTo = (p: [number, number][]): [number, number][] => {
+    const along: number[] = [0];
+    for (let i = 1; i < p.length; i++) along.push(along[i - 1]! + Math.hypot(p[i]![0] - p[i - 1]![0], p[i]![1] - p[i - 1]![1]));
     const close: [number, number][] = [];
-    for (let i = 0; i < path.length; i++) {
-      for (let j = i + 1; j < path.length; j++) {
+    for (let i = 0; i < p.length; i++) {
+      for (let j = i + 1; j < p.length; j++) {
         if (along[j]! - along[i]! < gap * 4) continue;
-        if (Math.hypot(path[j]![0] - path[i]![0], path[j]![1] - path[i]![1]) < gap) close.push(path[j]!);
+        if (Math.hypot(p[j]![0] - p[i]![0], p[j]![1] - p[i]![1]) < gap) close.push(p[j]!);
       }
     }
-    if (!close.length) break;
-    pen.push(...close);
+    return close;
+  };
+  let best = path;
+  let bestClose = closeTo(path).length;
+  for (let tries = 0; tries < 8 && bestClose; tries++) {
+    pen.push(...closeTo(path));
     const again = leg(a, b, height, cost, plan);
     if (again.length < 3) break;
     path = again;
+    const c = closeTo(path).length;
+    if (c < bestClose) {
+      best = path;
+      bestClose = c;
+    }
   }
+  path = best;
   return path;
 }
 
@@ -428,5 +441,89 @@ export function planRoute(
       out.push(p);
     }
   }
-  return plan.hairpin ? openHairpins(out, plan.hairpin) : out;
+  const opened = plan.hairpin ? openHairpins(out, plan.hairpin) : out;
+  return relax(opened, plan.hairpin ?? 14);
+}
+
+/**
+ * A flowing line: the planned polyline resampled every 6 m and relaxed (Taubin smoothing, which
+ * rounds corners without shrinking the curves), so no corner is sharper than the planner meant and
+ * every bend eases in and out. The ends stay put; long straight legs stay straight. The result is
+ * thinned back to a point every 12 m or so.
+ */
+export function relax(points: [number, number][], minRadius: number): [number, number][] {
+  if (points.length < 3) return points;
+  const dense: [number, number][] = [points[0]!];
+  for (let k = 1; k < points.length; k++) {
+    const a = points[k - 1]!;
+    const b = points[k]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const m = Math.max(1, Math.round(len / 6));
+    for (let s = 1; s <= m; s++) dense.push([a[0] + ((b[0] - a[0]) * s) / m, a[1] + ((b[1] - a[1]) * s) / m]);
+  }
+  const n = dense.length;
+  const xs = Float64Array.from(dense, (p) => p[0]);
+  const zs = Float64Array.from(dense, (p) => p[1]);
+  const tx = new Float64Array(n);
+  const tz = new Float64Array(n);
+  const step = (f: number): void => {
+    for (let i = 1; i < n - 1; i++) {
+      tx[i] = xs[i]! + f * ((xs[i - 1]! + xs[i + 1]!) / 2 - xs[i]!);
+      tz[i] = zs[i]! + f * ((zs[i - 1]! + zs[i + 1]!) / 2 - zs[i]!);
+    }
+    for (let i = 1; i < n - 1; i++) {
+      xs[i] = tx[i]!;
+      zs[i] = tz[i]!;
+    }
+  };
+  // More passes for wider minimum radii (smoothing reaches about sqrt(passes) samples).
+  const passes = Math.round(Math.min(120, Math.max(30, minRadius * 2.5)));
+  for (let it = 0; it < passes; it++) {
+    step(0.5);
+    step(-0.53);
+  }
+  // Where a turn is still tighter than minRadius (a hairpin between close legs), the legs either
+  // side of its apex are pushed apart (across the turn, not beyond it, which would sharpen it):
+  // the turn opens into a rounder bulb.
+  const k = 2;
+  const reach = Math.ceil((minRadius * 2.2) / 6);
+  for (let it = 0; it < 40; it++) {
+    let tight = false;
+    for (let i = k + 1; i < n - k - 1; i++) {
+      const ax = xs[i - k]!, az = zs[i - k]!, bx = xs[i]!, bz = zs[i]!, cx = xs[i + k]!, cz = zs[i + k]!;
+      const d = 2 * (ax * (bz - cz) + bx * (cz - az) + cx * (az - bz));
+      if (Math.abs(d) < 1e-9) continue;
+      const a2 = ax * ax + az * az, b2 = bx * bx + bz * bz, c2 = cx * cx + cz * cz;
+      const ox = (a2 * (bz - cz) + b2 * (cz - az) + c2 * (az - bz)) / d;
+      const oz = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+      const rb = Math.hypot(bx - ox, bz - oz);
+      if (rb >= minRadius * 0.97) continue;
+      tight = true;
+      // Forward: from the centre to the apex; across: perpendicular to it.
+      const fx = (bx - ox) / rb;
+      const fz = (bz - oz) / rb;
+      for (let j = Math.max(1, i - reach); j <= Math.min(n - 2, i + reach); j++) {
+        if (j === i) continue;
+        const dx = xs[j]! - ox;
+        const dz = zs[j]! - oz;
+        const along = dx * fx + dz * fz;
+        const sx = dx - along * fx;
+        const sz = dz - along * fz;
+        const across = Math.hypot(sx, sz);
+        const r = Math.hypot(dx, dz);
+        if (r >= minRadius || across < 1e-6) continue;
+        const w = 0.35 * (1 - Math.abs(j - i) / (reach + 1));
+        const push = (minRadius - r) * w;
+        xs[j] = xs[j]! + (sx / across) * push;
+        zs[j] = zs[j]! + (sz / across) * push;
+      }
+    }
+    step(0.5);
+    step(-0.53);
+    if (!tight) break;
+  }
+  const out: [number, number][] = [[xs[0]!, zs[0]!]];
+  for (let i = 2; i < n - 1; i += 2) out.push([xs[i]!, zs[i]!]);
+  out.push([xs[n - 1]!, zs[n - 1]!]);
+  return out;
 }

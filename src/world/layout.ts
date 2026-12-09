@@ -9,21 +9,38 @@
  *   south-west  Grand Prix circuit, beach        east    stunt park, bridge to the islet (old base)
  *   south       drift circuit, port              south-east  the city on the bay, marina, lighthouse
  */
-import { SEA_LEVEL } from './island';
+import { SCALE, SEA_LEVEL } from './island';
 import type { RoadDef } from './roadline';
 import type { TrackDef } from './track';
 
 /** World square side (m), terrain cell (m) and cells per side. */
-export const WORLD_SIZE = 6144;
+export const WORLD_SIZE = 8192;
 export const CELL = 4;
 export const CELLS = WORLD_SIZE / CELL;
 /** Cars that get past this distance from the centre (on x or z) go back to their last road. */
-export const LIMIT = 2980;
+export const LIMIT = 3990;
 
 export const WATER_LEVEL = SEA_LEVEL;
 
+// Positions below are in the 6 km drawing's units (see SCALE): moved out to the scaled island,
+// sizes kept (a runway or a circuit does not grow with the map).
+const S = SCALE;
+/** A rectangle moved with its centre, its size kept. */
+const movedRect = (x0: number, z0: number, x1: number, z1: number): [number, number, number, number] => {
+  const dx = ((x0 + x1) / 2) * (S - 1);
+  const dz = ((z0 + z1) / 2) * (S - 1);
+  return [x0 + dx, z0 + dz, x1 + dx, z1 + dz];
+};
+const movedDisc = (x: number, z: number, r: number): [number, number, number] => [x * S, z * S, r];
+/** A circuit moved with its centre, its shape kept. */
+const movedLoop = (pts: [number, number][]): [number, number][] => {
+  const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+  const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  return pts.map(([x, z]) => [x + cx * (S - 1), z + cz * (S - 1)]);
+};
+
 /** The reservoir in the north-east valley, held by the dam on its north side. */
-export const RESERVOIR = { x: 110, z: -1090, rx: 250, rz: 175, y: 92 };
+export const RESERVOIR = { x: 110 * S, z: -1090 * S, rx: 250 * S, rz: 175 * S, y: 92 };
 
 /** Distance (m) from the reservoir's shore at (x, z): negative on the water. */
 export function reservoirDistance(x: number, z: number): number {
@@ -50,20 +67,20 @@ export interface Pad {
 
 /** Built areas: the airport, downtown, the port, villages, the stunt park... */
 export const PADS: Pad[] = [
-  { name: 'airport', y: 22, falloff: 170, rect: [-2060, -2050, -150, -1650] },
-  { name: 'downtown', y: 5, falloff: 140, rect: [900, 1150, 1700, 1470] },
-  { name: 'port', y: 4, falloff: 45, rect: [600, 1515, 1110, 1720] },
-  { name: 'marina', y: 2.2, falloff: 50, rect: [2040, 1600, 2300, 1740] },
-  { name: 'stunt park', y: 16, falloff: 90, disc: [1640, 160, 170] },
-  { name: 'fishing village', y: 0, natural: true, falloff: 90, disc: [430, -2430, 120] },
-  { name: 'mountain village', y: 0, natural: true, falloff: 60, disc: [820, -640, 60] },
-  { name: 'farm', y: 0, natural: true, falloff: 100, disc: [-2020, -380, 90] },
-  { name: 'farming village', y: 0, natural: true, falloff: 110, disc: [-1700, 120, 130] },
-  { name: 'quarry', y: -18, natural: true, falloff: 36, disc: [-1150, -1150, 120] },
-  { name: 'islet base', y: 6, falloff: 60, rect: [2640, -900, 2820, -160] },
-  { name: 'lighthouse', y: 0, natural: true, falloff: 40, disc: [2560, 1440, 40] },
+  { name: 'airport', y: 22, falloff: 170, rect: movedRect(-2060, -2050, -150, -1650) },
+  { name: 'downtown', y: 5, falloff: 140, rect: movedRect(900, 1150, 1700, 1470) },
+  { name: 'port', y: 4, falloff: 45, rect: movedRect(600, 1515, 1110, 1720) },
+  { name: 'marina', y: 2.2, falloff: 50, rect: movedRect(2040, 1600, 2300, 1740) },
+  { name: 'stunt park', y: 16, falloff: 90, disc: movedDisc(1640, 160, 170) },
+  { name: 'fishing village', y: 0, natural: true, falloff: 90, disc: movedDisc(430, -2430, 120) },
+  { name: 'mountain village', y: 0, natural: true, falloff: 60, disc: movedDisc(820, -640, 60) },
+  { name: 'farm', y: 0, natural: true, falloff: 100, disc: movedDisc(-2020, -380, 90) },
+  { name: 'farming village', y: 0, natural: true, falloff: 110, disc: movedDisc(-1700, 120, 130) },
+  { name: 'quarry', y: -18, natural: true, falloff: 36, disc: movedDisc(-1150, -1150, 120) },
+  { name: 'islet base', y: 6, falloff: 60, rect: movedRect(2640, -900, 2820, -160) },
+  { name: 'lighthouse', y: 0, natural: true, falloff: 40, disc: movedDisc(2560, 1440, 40) },
   // A viewpoint on the summit, where the 4x4 trail ends: the very top levelled a little.
-  { name: 'summit', y: -5, natural: true, falloff: 45, disc: [-430, -660, 26] },
+  { name: 'summit', y: -5, natural: true, falloff: 45, disc: movedDisc(-430, -660, 26) },
 ];
 
 /** Distance from (x, z) to a pad's shape (0 inside). */
@@ -98,13 +115,15 @@ export const RACE: TrackDef = {
   runoff: 14,
   wall: 'armco',
   y: 38,
-  points: (
+  points: movedLoop(
+    (
     [
       [-180, 300], [-180, 600], [-185, 860], [-230, 930], [-320, 950], [-450, 915], [-560, 945], [-680, 940],
       [-750, 895], [-735, 835], [-650, 800], [-580, 745], [-620, 680], [-740, 650], [-860, 580], [-905, 450],
       [-860, 330], [-760, 275], [-640, 300], [-560, 370], [-480, 345], [-420, 280], [-330, 245], [-230, 250],
     ] as [number, number][]
   ).map(([x, z]) => [x - 940, z + 900] as [number, number]),
+  ),
 };
 
 /** Drift circuit (south coast, by the port): wide and twisty. */
@@ -115,55 +134,170 @@ export const DRIFT: TrackDef = {
   runoff: 7,
   wall: 'blocks',
   y: 32,
-  points: (
+  points: movedLoop(
+    (
     [
       [-300, -420], [-300, -600], [-340, -700], [-430, -720], [-480, -660], [-560, -640], [-620, -700], [-600, -800],
       [-680, -880], [-800, -870], [-860, -780], [-800, -700], [-840, -600], [-820, -470], [-720, -420], [-640, -480],
       [-560, -440], [-470, -380], [-380, -360],
     ] as [number, number][]
   ).map(([x, z]) => [x + 680, z + 2070] as [number, number]),
+  ),
 };
 
 // ---- roads ------------------------------------------------------------------------------------------
 
 /**
- * The road network. Order matters: a road that starts or ends on an earlier one takes its height
- * there, so the ring highway comes first, then the roads that branch off it.
+ * The road network, in world metres. Order matters: a road that starts or ends on an earlier one
+ * takes its height there (junctions are always at an earlier road's waypoint, so they are exactly
+ * on it). The highway comes first; a road marked `ramps` meets it at an interchange.
  */
 export const ROADS: RoadDef[] = [
   {
-    // The highway round the island, a few hundred metres inland: gentle grades, viaducts over the
-    // valleys, two lanes each way.
+    // Round the island, half a kilometre inland: gentle grades, viaducts over the valleys, two
+    // lanes each way, interchanges (no junction on it is a plain crossroads).
     id: 'ring',
     name: 'Island highway',
-    // Two carriageways of two 3.5 m lanes, a hard shoulder each side, a 2 m central reserve.
     width: 24,
     lanes: 2,
-    maxGrade: 0.06,
-    smoothing: 60,
+    maxGrade: 0.05,
+    smoothing: 70,
     closed: true,
     points: [
-      [-2300, -1450], [-1700, -1500], [-1000, -1520], [-400, -1560], [150, -1700], [700, -1900], [1300, -1950],
-      [1800, -1620], [2030, -1050], [2000, -420], [1950, 250], [1850, 780], [1300, 640], [800, 660], [350, 900],
-      [-100, 1000], [-700, 950], [-1300, 950], [-1800, 760], [-1860, 360], [-2150, -100], [-2350, -700],
+      [-3067, -1933], [-2267, -2000], [-1333, -2027], [-533, -2080], [200, -2267], [933, -2533], [1733, -2600],
+      [2400, -2160], [2707, -1400], [2667, -560], [2600, 333], [2467, 1040], [1733, 853], [1067, 880], [467, 1200],
+      [-133, 1333], [-933, 1267], [-1733, 1267], [-2400, 1013], [-2480, 480], [-2867, -133], [-3133, -933],
     ],
   },
+
+  // ---- the city on the bay: a waterfront, a central square, avenues out from it, an old town ----
   {
-    // From the east plain up to the mountain village.
-    id: 'village',
-    name: 'Village road',
-    width: 7.5,
-    maxGrade: 0.08,
-    plan: { grade: 0.07, hairpin: 16 },
-    points: [[1987, -300], [1320, -560], [820, -640]],
+    // Along the bay from the port to the marina, curving with the shore.
+    id: 'waterfront',
+    name: 'Waterfront boulevard',
+    width: 13,
+    maxGrade: 0.05,
+    smoothing: 40,
+    points: [[930, 2010], [1150, 1960], [1350, 1930], [1550, 1940], [1750, 1960], [1950, 1990], [2150, 2020], [2330, 2080], [2500, 2120], [2620, 2140]],
   },
   {
-    // Rally stage in the southern foothills: asphalt and gravel in turn.
+    // The central square: a roundabout the avenues leave from.
+    id: 'square',
+    name: 'Central square',
+    width: 11,
+    maxGrade: 0.04,
+    closed: true,
+    points: [[1750, 1495], [1789, 1511], [1805, 1550], [1789, 1589], [1750, 1605], [1711, 1589], [1695, 1550], [1711, 1511]],
+  },
+  {
+    // From the highway (interchange) down to the square.
+    id: 'north-avenue',
+    name: 'North avenue',
+    width: 12,
+    maxGrade: 0.07,
+    smoothing: 40,
+    ramps: 'start',
+    points: [[1733, 853], [1760, 1050], [1735, 1250], [1750, 1495]],
+  },
+  { id: 'sea-avenue', name: 'Sea avenue', width: 11, maxGrade: 0.05, points: [[1750, 1605], [1765, 1780], [1750, 1960]] },
+  { id: 'port-avenue', name: 'Port avenue', width: 11, maxGrade: 0.05, points: [[1711, 1589], [1560, 1690], [1450, 1810], [1350, 1930]] },
+  { id: 'marina-avenue', name: 'Marina avenue', width: 11, maxGrade: 0.05, points: [[1789, 1589], [1950, 1700], [2120, 1860], [2330, 2080]] },
+  {
+    // East out of the square, then up the hill in long curves (the city's heights).
+    id: 'hill-road',
+    name: 'Hill road',
+    width: 9,
+    maxGrade: 0.09,
+    smoothing: 24,
+    points: [[1805, 1550], [2000, 1500], [2200, 1400], [2380, 1450], [2520, 1600], [2560, 1820], [2500, 2120]],
+  },
+  {
+    // West out of the square to the old town and on to the port's warehouses.
+    id: 'west-avenue',
+    name: 'West avenue',
+    width: 11,
+    maxGrade: 0.06,
+    points: [[1695, 1550], [1500, 1520], [1300, 1560], [1120, 1680], [1020, 1850], [930, 2010]],
+  },
+  // The old town: short, winding streets between the west avenue and the waterfront.
+  { id: 'old-town-1', name: 'Old town street', width: 7, maxGrade: 0.08, points: [[1300, 1560], [1320, 1660], [1280, 1760], [1350, 1930]] },
+  { id: 'old-town-2', name: 'Old town lane', width: 7, maxGrade: 0.08, points: [[1120, 1680], [1200, 1760], [1180, 1880], [1150, 1960]] },
+  { id: 'old-town-3', name: 'Market street', width: 7, maxGrade: 0.08, points: [[1500, 1520], [1470, 1620], [1560, 1690]] },
+  {
+    // North-west out of the old town, up through the suburbs and back to the north avenue.
+    id: 'suburb-road',
+    name: 'Suburb road',
+    width: 8,
+    maxGrade: 0.08,
+    smoothing: 24,
+    points: [[1500, 1520], [1450, 1380], [1350, 1230], [1500, 1120], [1760, 1050]],
+  },
+
+  // ---- the mountains --------------------------------------------------------------------------------
+  {
+    // From the highway north of the city up the valley to the mountain village.
+    id: 'mountain',
+    name: 'Mountain road',
+    guardrails: true,
+    noBridges: true,
+    width: 9,
+    maxGrade: 0.08,
+    smoothing: 30,
+    ramps: 'start',
+    plan: { grade: 0.07, turn: 90, hairpin: 22 },
+    points: [[853, 993], [820, 420], [1093, -853]],
+  },
+  {
+    // From the east interchange across the plain and up to the mountain village.
+    id: 'village',
+    name: 'Village road',
+    width: 8,
+    maxGrade: 0.08,
+    noBridges: true,
+    ramps: 'start',
+    plan: { grade: 0.07, hairpin: 20 },
+    points: [[2649, -400], [2200, -560], [1760, -747], [1093, -853]],
+  },
+  {
+    // The touge, as in the Japanese mountains: from the village up the east face in traverses and
+    // hairpins cut into the hillside (rock above, rails over the drop), over the pass below the
+    // summit, down the north face past the reservoir and over the dam to the highway. No bridges.
+    id: 'touge',
+    name: 'Touge pass',
+    guardrails: true,
+    lamps: true,
+    noBridges: true,
+    width: 7.5,
+    maxGrade: 0.11,
+    smoothing: 16,
+    ramps: 'end',
+    plan: { grade: 0.09, cell: 10, turn: 300, hairpin: 16, gap: 55 },
+    stage: { name: 'Touge pass', start: 0.03, finish: 0.82 },
+    // From the mountain village west along the foot of the plateau, up to the pass on its northern
+    // shoulder (about 300 m), down its north-west face in switchbacks to the highway.
+    points: [[1093, -853], [300, -1020], [-560, -1230], [-900, -2056]],
+  },
+  {
+    // From the mountain road to the head of the southern valley, then almost level straight under
+    // the plateau (its summit 170 m overhead) and out on its northern shoulder at the touge's pass.
+    id: 'tunnel',
+    name: 'Tunnel road',
+    width: 9,
+    maxGrade: 0.08,
+    smoothing: 30,
+    plan: { grade: 0.075, turn: 200, hairpin: 26, gap: 45 },
+    tunnel: { from: [-250, -200], to: [-350, -1250] },
+    points: [[1009, 145], [-250, -200], [-350, -1250], [-560, -1230]],
+  },
+  {
+    // Rally stage in the southern foothills: asphalt and gravel in turn, down to the highway.
     id: 'rally-south',
     name: 'Foothills rally',
     width: 7,
-    maxGrade: 0.14,
-    smoothing: 18,
+    maxGrade: 0.13,
+    smoothing: 36,
+    noBridges: true,
+    ramps: 'end',
     sections: [
       [0, 'asphalt'],
       [0.2, 'gravel'],
@@ -172,142 +306,136 @@ export const ROADS: RoadDef[] = [
       [0.9, 'asphalt'],
     ],
     stage: { name: 'Foothills rally', start: 0.04, finish: 0.96 },
-    plan: { grade: 0.11, hairpin: 12 },
-    points: [
-      [-100, 1000], [-260, 800], [-450, 700], [-660, 760], [-820, 600], [-720, 420], [-500, 350], [-340, 500],
-      [-150, 440], [0, 290], [110, 460], [220, 660], [350, 900],
-    ],
+    plan: { grade: 0.11, hairpin: 14 },
+    points: [[820, 420], [400, 500], [147, 613], [0, 387], [-200, 587], [-453, 667], [-667, 467], [-960, 560], [-1093, 800], [-933, 1267]],
   },
+
+  // ---- the north and the west --------------------------------------------------------------------
   {
-    // From the highway north of the city up the valley to the mountain village, where the touge
-    // starts (which carries on over the top and down to the dam).
-    id: 'mountain',
-    name: 'Mountain road',
-    guardrails: true,
-    width: 9,
+    id: 'harbour',
+    name: 'Harbour road',
+    width: 8,
     maxGrade: 0.08,
-    smoothing: 30,
-    plan: { grade: 0.07, turn: 80, hairpin: 18 },
-    points: [[640, 745], [600, 0], [820, -640]],
+    ramps: 'start',
+    plan: { grade: 0.07, hairpin: 20 },
+    points: [[747, -2480], [693, -2733], [627, -2987], [573, -3120]],
   },
-  {
-    // The touge: from the mountain village up the east face in hairpins to the pass on the
-    // summit ridge, then down the north face past the reservoir and over the dam to the north
-    // highway.
-    // Narrow, guardrails, lanterns; the timed run is the climb and the descent to the lake.
-    id: 'touge',
-    name: 'Touge pass',
-    guardrails: true,
-    lamps: true,
-    width: 7,
-    maxGrade: 0.11,
-    smoothing: 14,
-    plan: { grade: 0.1, cell: 10, turn: 400, hairpin: 15, gap: 42 },
-    stage: { name: 'Touge pass', start: 0.03, finish: 0.8 },
-    points: [[820, -640], [350, -650], [-50, -780], [-180, -1120], [20, -1300], [-120, -1630]],
-  },
-  {
-    // Rally stage in the western hills: gravel through the forest, timed.
-    id: 'rally-west',
-    name: 'Forest rally',
-    width: 7,
-    maxGrade: 0.15,
-    smoothing: 14,
-    surface: 'gravel',
-    lines: false,
-    stage: { name: 'Forest rally', start: 0.03, finish: 0.97 },
-    plan: { grade: 0.12, hairpin: 12 },
-    points: [
-      [-2335, -900], [-2050, -1100], [-1780, -1250], [-1560, -1160], [-1620, -950], [-1450, -800], [-1300, -960],
-      [-1230, -720], [-1440, -560], [-1660, -660], [-1860, -600], [-2040, -520], [-2300, -560],
-    ],
-  },
-  {
-    // A 4x4 trail from the highway past the quarry and up the west face to the summit plateau.
-    id: 'summit-trail',
-    name: 'Summit trail',
-    width: 5.5,
-    maxGrade: 0.2,
-    smoothing: 10,
-    surface: 'gravel',
-    lines: false,
-    plan: { grade: 0.17, cell: 10, hairpin: 10, gap: 26 },
-    stage: { name: 'Summit climb', start: 0.03, finish: 0.97 },
-    points: [[-1365, -1510], [-1150, -1310], [-820, -960], [-560, -760], [-430, -660]],
-  },
-  // Spurs from the highway.
   {
     id: 'airport',
     name: 'Airport road',
     width: 10,
     maxGrade: 0.07,
-    plan: { grade: 0.055, turn: 120, hairpin: 18 },
-    points: [[-1450, -1509], [-1300, -1680]],
+    ramps: 'start',
+    plan: { grade: 0.07, turn: 400, hairpin: 24 },
+    points: [[-1933, -2012], [-1450, -2300]],
   },
-  { id: 'harbour', name: 'Harbour road', width: 8, maxGrade: 0.08, points: [[560, -1860], [520, -2050], [470, -2240], [430, -2360]] },
   {
-    // Along the bay's north shore, climbing, then across the strait on the suspension bridge.
-    id: 'islet',
-    name: 'Islet bridge',
-    width: 10,
-    maxGrade: 0.06,
-    deck: 18,
-    suspension: true,
-    // Straight across the strait (the suspension bridge), then round onto the islet.
-    points: [[2017, -720], [2110, -652], [2190, -608], [2300, -572], [2420, -533], [2540, -493], [2620, -467], [2690, -530], [2730, -660]],
+    // The coast road, north: from the fishing village west along the north shore, past the airport
+    // and down the west coast to the west interchange.
+    id: 'coast-north',
+    name: 'North coast road',
+    width: 8,
+    maxGrade: 0.07,
+    smoothing: 30,
+    plan: { grade: 0.06, hairpin: 26 },
+    points: [[573, -3120], [-160, -3150], [-1200, -3150], [-2267, -2950], [-3000, -2500], [-3330, -1700], [-3380, -900], [-3200, -300]],
   },
-
-  { id: 'stunt', name: 'Stunt park road', width: 8, maxGrade: 0.08, points: [[1957, 160], [1880, 160], [1800, 160]] },
   {
-    // Down from the highway (where it runs at ground level, before the viaduct) to the circuit.
+    // The west interchange: out to the coast roads.
+    id: 'west',
+    name: 'West road',
+    width: 9,
+    maxGrade: 0.07,
+    ramps: 'start',
+    points: [[-2867, -133], [-3050, -220], [-3200, -300]],
+  },
+  {
+    // The coast road, south: from the west interchange down the west coast, round the inlet, along
+    // the south shore past the beaches and the circuits to the port.
+    id: 'coast-south',
+    name: 'South coast road',
+    width: 8,
+    maxGrade: 0.07,
+    smoothing: 30,
+    plan: { grade: 0.06, hairpin: 26 },
+    points: [
+      [-3200, -300], [-3150, 200], [-2700, 400], [-2570, 700], [-2700, 1150], [-3100, 1550], [-3000, 2150], [-2500, 2750],
+      [-1800, 3050], [-1000, 3150], [-200, 3050], [450, 2750], [850, 2350], [930, 2010],
+    ],
+  },
+  {
+    // Rally stage in the western forest: gravel, from the highway to the quarry.
+    id: 'rally-west',
+    name: 'Forest rally',
+    width: 7,
+    maxGrade: 0.14,
+    smoothing: 14,
+    surface: 'gravel',
+    lines: false,
+    noBridges: true,
+    ramps: 'start',
+    stage: { name: 'Forest rally', start: 0.03, finish: 0.97 },
+    plan: { grade: 0.12, hairpin: 14 },
+    points: [[-3133, -933], [-2733, -1467], [-2373, -1667], [-2080, -1547], [-2160, -1267], [-1933, -1067], [-1733, -1280], [-1660, -1430]],
+  },
+  {
+    // A 4x4 trail from the quarry up the west face to the summit.
+    id: 'summit-trail',
+    name: 'Summit trail',
+    width: 5.5,
+    maxGrade: 0.19,
+    smoothing: 10,
+    surface: 'gravel',
+    lines: false,
+    noBridges: true,
+    plan: { grade: 0.16, cell: 10, hairpin: 14, gap: 40 },
+    stage: { name: 'Summit climb', start: 0.03, finish: 0.97 },
+    points: [[-1660, -1430], [-1093, -1280], [-747, -1013], [-573, -880]],
+  },
+  {
     id: 'circuit',
     name: 'Circuit road',
     width: 8,
-    plan: { grade: 0.075, hairpin: 14 },
-    points: [[-1278, 954], [-1284, 994], [-1450, 1120]],
+    ramps: 'start',
+    plan: { grade: 0.07, hairpin: 18 },
+    points: [[-1733, 1267], [-1745, 1340], [-1933, 1493]],
   },
+
+  // ---- the east -------------------------------------------------------------------------------------
   {
-    id: 'village-west',
-    name: 'Inlet road',
-    width: 7,
-    maxGrade: 0.09,
-    plan: { grade: 0.07, hairpin: 14 },
-    points: [[-1895, 300], [-1780, 200], [-1700, 120], [-1820, 0], [-1960, -120], [-2040, -300]],
+    // Across the strait on the suspension bridge to the islet.
+    id: 'islet',
+    name: 'Islet bridge',
+    width: 10,
+    maxGrade: 0.07,
+    deck: 15,
+    suspension: true,
+    ramps: 'start',
+    points: [[2689, -960], [2813, -869], [2920, -811], [3067, -763], [3227, -711], [3387, -657], [3493, -623], [3587, -707], [3640, -880]],
   },
-  {
-    // From the mountain road up to the head of the southern valley, straight through the ridge in
-    // a 600 m tunnel, and out on the north face to the touge.
-    id: 'tunnel',
-    name: 'Tunnel road',
-    width: 9,
-    maxGrade: 0.08,
-    smoothing: 30,
-    plan: { grade: 0.075, turn: 120, hairpin: 16, gap: 30 },
-    tunnel: { from: [-325, -372], to: [-271, -925] },
-    points: [[545, 40], [-325, -372], [-271, -925], [-144, -1045]],
-  },
+  { id: 'stunt', name: 'Stunt park road', width: 8, maxGrade: 0.08, points: [[2200, -560], [2195, -250], [2187, 45]] },
 ];
 
 // ---- places -------------------------------------------------------------------------------------------
 
 export const PLACES = {
   /** Runway 09/27 along x at z, its ends at x0 and x1, on the airport pad. */
-  airfield: { x0: -1950, x1: -250, z: -1880, y: 22 },
-  fishingVillage: { x: 430, z: -2430 },
-  harbour: { x: 640, z: -2560 },
-  mountainVillage: { x: 820, z: -640 },
-  farmingVillage: { x: -1700, z: 120 },
-  farm: { x: -2020, z: -380 },
-  quarry: { x: -1150, z: -1150 },
-  pass: { x: -50, z: -780 },
-  summit: { x: -430, z: -660 },
-  stuntPark: { x: 1640, z: 160 },
-  islet: { x: 2730, z: -530 },
-  lighthouse: { x: 2560, z: 1440 },
-  marina: { x: 2170, z: 1670 },
-  beach: { x: 1720, z: 1720 },
-  port: { x: 860, z: 1560 },
-  downtown: { x: 1300, z: 1310 },
+  airfield: { x0: -1950 + -1100 * (S - 1), x1: -250 + -1100 * (S - 1), z: -1880 * S, y: 22 },
+  fishingVillage: { x: 430 * S, z: -2430 * S },
+  harbour: { x: 640 * S, z: -2560 * S },
+  mountainVillage: { x: 820 * S, z: -640 * S },
+  farmingVillage: { x: -1700 * S, z: 120 * S },
+  farm: { x: -2020 * S, z: -380 * S },
+  quarry: { x: -1150 * S, z: -1150 * S },
+  pass: { x: -50 * S, z: -780 * S },
+  summit: { x: -430 * S, z: -660 * S },
+  stuntPark: { x: 1640 * S, z: 160 * S },
+  islet: { x: 2730 * S, z: -530 * S },
+  lighthouse: { x: 2560 * S, z: 1440 * S },
+  marina: { x: 2170 * S, z: 1670 * S },
+  beach: { x: 1720 * S, z: 1720 * S },
+  port: { x: 860 * S, z: 1560 * S },
+  downtown: { x: 1300 * S, z: 1310 * S },
 };
 
 /**

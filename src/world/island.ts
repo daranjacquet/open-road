@@ -12,21 +12,28 @@ import { fbm, noise2, smoothstep } from './noise';
 export const SEA_LEVEL = 0;
 
 /**
+ * The island was drawn on a 6 km map and scaled up by 4/3 (roads long enough to drive for a while):
+ * every position and extent below is in the drawing's units, times SCALE.
+ */
+export const SCALE = 4 / 3;
+const scaled = (pts: [number, number][]): [number, number][] => pts.map(([x, z]) => [x * SCALE, z * SCALE]);
+
+/**
  * The coastline, clockwise seen from above (north = -z): smooth closed curve through these
  * points. The bay on the south-east side holds the city and the port.
  */
-export const COAST: [number, number][] = [
+export const COAST: [number, number][] = scaled([
   [-1700, -2420], [-900, -2580], [-120, -2560], [330, -2800], [720, -2620], [1250, -2480], [1850, -2120],
   [2250, -1550], [2330, -900], [2180, -420], [2380, 50], [2250, 700], [2380, 1150], [2640, 1430], [2380, 1720], [1920, 1830],
   [1520, 1600], [1120, 1520], [800, 1660], [600, 1960], [330, 2260], [-300, 2560], [-1000, 2620],
   [-1700, 2350], [-2200, 1850], [-2550, 1200], [-2330, 760], [-2060, 560], [-2340, 330], [-2720, -200],
   [-2690, -1100], [-2520, -1850],
-];
+]);
 
 /** The islet off the east coast (the old military base), joined by the suspension bridge. */
-export const ISLET: [number, number][] = [
+export const ISLET: [number, number][] = scaled([
   [2640, -980], [2820, -930], [2900, -620], [2880, -250], [2780, -60], [2620, -80], [2570, -400], [2580, -760],
-];
+]);
 
 /** A mountain massif: a smooth dome stretched along `angle`, carved into ridges by noise. */
 export interface Massif {
@@ -41,14 +48,16 @@ export interface Massif {
 }
 
 /** The central mountains: the main summit north-west of centre, an east peak, lower shoulders. */
-export const MASSIFS: Massif[] = [
-  { x: -420, z: -720, h: 400, r: 1000, long: 1350, angle: 0.7 },
+export const MASSIFS: Massif[] = (
+  [
+  { x: -420, z: -720, h: 430, r: 1000, long: 1350, angle: 0.7 },
   { x: 420, z: -300, h: 230, r: 760, long: 950, angle: -0.4 },
   { x: -1050, z: -80, h: 190, r: 720, long: 900, angle: 1.2 },
   { x: 720, z: -1220, h: 220, r: 700, long: 860, angle: 0.3 },
   { x: -120, z: 300, h: 120, r: 700, long: 1000, angle: 0.1 },
   { x: -1300, z: -1050, h: 130, r: 560, long: 720, angle: -0.6 },
-];
+  ] as Massif[]
+).map((m) => ({ ...m, x: m.x * SCALE, z: m.z * SCALE, r: m.r * SCALE, long: m.long * SCALE }));
 
 /** Closed centripetal Catmull-Rom through the points, sampled about every `step` m. */
 export function smoothLoop(points: [number, number][], step: number): Float64Array {
@@ -244,7 +253,7 @@ export function mountainHeight(x: number, z: number): number {
   if (sum <= 0) return 0;
   // Ridges and valleys: low-frequency ridged noise with rounded crests, stronger up high.
   const r = softRidged(wx / 1500, wz / 1500, 4, 307);
-  return sum * (0.45 + 1.05 * r * smoothstep(0, 0.4, mask));
+  return sum * (0.62 + 0.62 * r * smoothstep(0, 0.4, mask));
 }
 
 /** The lowlands: broad swells and rolling country, rising slowly inland. */
@@ -253,7 +262,7 @@ export function lowlandHeight(x: number, z: number, shore: number): number {
   const swell = 26 * (fbm(x / 1500, z / 1500, 3, 401) * 0.5 + 0.5);
   const roll = 9 * (fbm(x / 520, z / 520, 2, 409) * 0.5 + 0.5);
   // Hill country in places (the west above all), plains elsewhere.
-  const hilly = Math.max(smoothstep(-0.15, 0.45, fbm(x / 2600, z / 2600, 2, 431)), smoothstep(-1300, -2100, x) * 0.9);
+  const hilly = Math.max(smoothstep(-0.15, 0.45, fbm(x / 2600, z / 2600, 2, 431)), smoothstep(-1300 * SCALE, -2100 * SCALE, x) * 0.9);
   const hills = 75 * hilly * Math.pow(fbm(x / 760, z / 760, 3, 433) * 0.5 + 0.5, 1.4);
   return 4 + inland * (8 + swell + roll + hills);
 }

@@ -6,7 +6,7 @@ import { DRIFT, LIMIT, RACE, WORLD_SIZE } from './layout';
 import { drawOverview, type Overview } from './overview';
 import { buildPlaces, placeMaterials } from './places';
 import type { RoadLine } from './roadline';
-import { buildRoads, roadMaterials } from './roads';
+import { buildRoads, HIGHWAY, roadMaterials } from './roads';
 import { buildSigns } from './signs';
 import { buildStages, type Stage } from './stages';
 import { SurfaceMap } from './surface';
@@ -20,7 +20,7 @@ import { worldFromData, type WorldData } from './worlddata';
 export { DRIFT, LIMIT, RACE } from './layout';
 
 /** Where a new game starts: downtown, by the bay. */
-export const SPAWN = { x: 1300, y: 5, z: 1310, yaw: Math.PI };
+export const SPAWN = { x: 1752, y: 5, z: 1700, yaw: 0 };
 
 export interface Location {
   name: string;
@@ -132,9 +132,13 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   lap('overview');
 
   const road = (id: string): RoadLine => world.roads.find((r) => r.def.id === id)!;
+  /** On a road `s` m from its start, in the right-hand lane (the slow lane of a highway), heading along it. */
   const onRoad = (name: string, id: string, s: number): Location => {
-    const p = road(id).at(s);
-    return { name, ...p };
+    const r = road(id);
+    const p = r.at(s);
+    const i = r.wrap(Math.round(s / r.ds));
+    const off = (r.def.lanes ?? 1) >= 2 ? -(HIGHWAY.shoulder - HIGHWAY.lane / 2) : -r.def.width / 4;
+    return { name, ...p, x: p.x + r.leftX(i) * off, z: p.z + r.leftZ(i) * off };
   };
   /** The spot of a road nearest to (x, z), heading along it. */
   const nearRoad = (name: string, id: string, x: number, z: number): Location => {
@@ -148,7 +152,9 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     { name: 'Drift circuit', y: DRIFT.y ?? 0, ...tracks[1]!.line.at(-24) },
     onRoad('Island highway', 'ring', 40),
     onRoad('Mountain road', 'mountain', 40),
-    nearRoad('Islet bridge', 'islet', 2100, -430),
+    onRoad('North coast road', 'coast-north', 200),
+    onRoad('South coast road', 'coast-south', 200),
+    nearRoad('Islet bridge', 'islet', 2900, -800),
     spot('Touge summit'),
     spot('Mountain village'),
     spot('Fishing harbour'),

@@ -56,6 +56,15 @@ export interface RoadDef {
    * terrain stays whole over it.
    */
   tunnel?: { from: [number, number]; to: [number, number] };
+  /** No bridges: where the road would leave the ground it stays on an embankment (mountain roads). */
+  noBridges?: boolean;
+  /**
+   * The end (first or last point) that lies on a highway is an interchange: a slip road leaves the
+   * near carriageway, loops out and rejoins it, and this road starts (ends) on that loop.
+   */
+  ramps?: 'start' | 'end';
+  /** A slip road: its ends stay where drawn, beside the highway (not moved onto its centre line). */
+  edge?: boolean;
 }
 
 export interface RoadLineData {
@@ -179,6 +188,27 @@ export class RoadLine {
     return span > 0 ? (this.y[b]! - this.y[a]!) / (span * this.ds) : 0;
   }
 
+  /**
+   * Bring pinned ends back to their heights after smoothing moved them: the offset fades out over
+   * `over` m (a smooth ramp, not a kink at the end).
+   */
+  private pinEnds(over: number): void {
+    const { n, y, def, ds } = this;
+    if (this.closed) return;
+    // The further the end has to move, the longer the ramp (its grade change stays gentle).
+    const len = (d: number): number => Math.max(1, Math.round(Math.max(over, Math.abs(d) * 22) / ds));
+    if (def.startY !== undefined) {
+      const d = def.startY - y[0]!;
+      const k = len(d);
+      for (let i = 0; i < Math.min(n, k); i++) y[i] = y[i]! + d * (1 - smoothstep(0, 1, i / k));
+    }
+    if (def.endY !== undefined) {
+      const d = def.endY - y[n - 1]!;
+      const k = len(d);
+      for (let i = 0; i < Math.min(n, k); i++) y[n - 1 - i] = y[n - 1 - i]! + d * (1 - smoothstep(0, 1, i / k));
+    }
+  }
+
   /** Height profile: terrain averaged over about 100 m, grade-limited, ends pinned. */
   private profile(): void {
     const { n, ground, y, def, ds } = this;
@@ -222,43 +252,78 @@ export class RoadLine {
       box(k);
     }
     const g = (def.maxGrade ?? 0.09) * ds;
+    let gLimit = g;
+    // While the profile is being rounded the floors sit a little higher: the smoothing then eases
+    // onto a level deck instead of the last pass meeting it at a kink.
+    let lift = 0;
+    // Floors across the whole width (an edge over a flat area or the water counts too).
+    const floors = new Float64Array(n);
+    const hwFloor = def.width / 2;
+    for (let i = 0; i < n; i++) {
+      const lx = this.leftX(i) * hwFloor;
+      const lz = this.leftZ(i) * hwFloor;
+      floors[i] = Math.max(this.floorAt(this.x[i]!, this.z[i]!), this.floorAt(this.x[i]! + lx, this.z[i]! + lz), this.floorAt(this.x[i]! - lx, this.z[i]! - lz));
+    }
     const dry = def.dryAbove;
     const limit = (): void => {
       // A floor near the lake, pinned ends, then forward and backward passes: each sample stays
       // within the grade of its neighbour (twice round a loop, so the seam settles too).
       for (let i = 0; i < n; i++) {
-        const f = this.floorAt(this.x[i]!, this.z[i]!);
-        if (y[i]! < f) y[i] = f;
+        const f = floors[i]!;
+        // Only floors well above the ground (a deck over the water) are lifted: a road on a flat
+        // area stays on it.
+        const l = f > ground[i]! + 1 ? lift : 0;
+        if (f > -Infinity && y[i]! < f + l) y[i] = f + l;
         if (dry && y[i]! < dry.y && Math.hypot(this.x[i]! - dry.x, this.z[i]! - dry.z) < dry.r) y[i] = dry.y;
+      }
+      // The floors are hard: the road ramps up to them in time (a bridge's approach starts
+      // climbing early) rather than the grade limit pulling the deck down.
+      if (!this.closed) {
+        for (let i = n - 2; i >= 0; i--) if (y[i]! < y[i + 1]! - gLimit) y[i] = y[i + 1]! - gLimit;
+        for (let i = 1; i < n; i++) if (y[i]! < y[i - 1]! - gLimit) y[i] = y[i - 1]! - gLimit;
       }
       if (this.closed) {
         for (let pass = 0; pass < 2; pass++) {
           for (let k = 1; k <= 2 * n; k++) {
             const i = this.wrap(k);
             const p = this.wrap(k - 1);
-            y[i] = Math.min(Math.max(y[i]!, y[p]! - g), y[p]! + g);
+            y[i] = Math.min(Math.max(y[i]!, y[p]! - gLimit), y[p]! + gLimit);
           }
           for (let k = 2 * n; k >= 1; k--) {
             const i = this.wrap(k - 1);
             const p = this.wrap(k);
-            y[i] = Math.min(Math.max(y[i]!, y[p]! - g), y[p]! + g);
+            y[i] = Math.min(Math.max(y[i]!, y[p]! - gLimit), y[p]! + gLimit);
           }
         }
         return;
       }
       if (def.startY !== undefined) y[0] = def.startY;
       if (def.endY !== undefined) y[n - 1] = def.endY;
-      for (let i = 1; i < n; i++) y[i] = Math.min(Math.max(y[i]!, y[i - 1]! - g), y[i - 1]! + g);
+      for (let i = 1; i < n; i++) y[i] = Math.min(Math.max(y[i]!, y[i - 1]! - gLimit), y[i - 1]! + gLimit);
       if (def.endY !== undefined) y[n - 1] = def.endY;
-      for (let i = n - 2; i >= 0; i--) y[i] = Math.min(Math.max(y[i]!, y[i + 1]! - g), y[i + 1]! + g);
+      for (let i = n - 2; i >= 0; i--) y[i] = Math.min(Math.max(y[i]!, y[i + 1]! - gLimit), y[i + 1]! + gLimit);
     };
+    // Rounded vertical curves: limit the grade a little under the maximum, smooth (three box
+    // passes, about a Gaussian), again and again; the grade never changes abruptly, and the last
+    // smoothing barely brushes the limit (the final pass only trims what it left over).
+    const full = g;
+    const soft = full * 0.92;
+    const smoothRadius = Math.max(8, Math.min(30, (def.smoothing ?? 50) * 0.5));
+    for (let it = 0; it < 6; it++) {
+      gLimit = soft;
+      lift = 1.2;
+      limit();
+      box(smoothRadius);
+      box(smoothRadius);
+      box(smoothRadius);
+    }
+    this.pinEnds(60);
+    lift = 0;
+    gLimit = full;
     limit();
-    // Round the vertical curves; the grade limit has the last word.
-    box(14);
-    limit();
-    box(6);
-    limit();
-    for (let i = 0; i < n; i++) this.bridge[i] = y[i]! - ground[i]! > BRIDGE_FILL ? 1 : 0;
+    box(4);
+    for (let i = 0; i < n; i++) if (y[i]! < floors[i]!) y[i] = floors[i]!;
+    for (let i = 0; i < n; i++) this.bridge[i] = !def.noBridges && y[i]! - ground[i]! > BRIDGE_FILL ? 1 : 0;
     if (straight) {
       // Underground from the first to the last sample with enough rock over it.
       let a = -1;
@@ -511,18 +576,22 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
           const ja = road.wrap(i0);
           const jb = road.wrap(i0 + 1);
           const t = ja === jb ? 0 : fi - i0;
-          const sy = surface(ja, off) * (1 - t) + surface(jb, off) * t;
+          // Beyond its slab, along the road, the bed goes on at the road's grade (flat would leave
+          // the ground ahead of a sample on a steep road below the asphalt).
+          const over = end ? 0 : alongSigned - Math.max(-run, Math.min(run, alongSigned));
+          const sy = surface(ja, off) * (1 - t) + surface(jb, off) * t + road.slope(i) * over;
           // Where a junction bends the surface, the ground's 4 m triangles follow it less closely.
           const bent = Math.abs(surface(i, off) - road.y[i]!) > 0.01 ? 0.12 : 0;
           const ry = sy - ROAD_SINK - bent;
           const d = Math.max(0, dist - BERM);
           const f = 1 - smoothstep(0.7, 1, (dist + hw) / reach);
           if (isBridge) {
-            const u = ry - clear + CUT_SLOPE * Math.max(0, dist - 1);
+            const u = ry - clear + rounded(CUT_SLOPE, Math.max(0, dist - 1), 3);
             if (u < upper[k]!) upper[k] = u;
           } else {
-            const u = ry + CUT_SLOPE * d;
-            const l = ry - FILL_SLOPE * d;
+            // Rounded at the foot (a ditch, the toe of the embankment), then the full slope.
+            const u = ry + rounded(CUT_SLOPE, d, 4);
+            const l = ry - rounded(FILL_SLOPE, d, 6);
             if (u < upper[k]!) upper[k] = u;
             if (l > lower[k]!) lower[k] = l;
           }
@@ -532,14 +601,64 @@ export function carveRoads(hm: Heightmap, roads: RoadLine[], keep: (x: number, z
     }
   }
   const h = hm.heights;
+  const before = Float32Array.from(h);
   for (let k = 0; k < total; k++) {
     const f = fade[k]!;
     if (f <= 0) continue;
     const h0 = h[k]!;
-    // The road's bounds win over the hillside, the ceiling over the floor.
-    const target = Math.min(upper[k]!, Math.max(lower[k]!, h0));
+    // The road's bounds win over the hillside, the ceiling over the floor; where an earthwork meets
+    // the hillside the crest (or the foot) is rounded off over a few metres, never a crease.
+    const lo = lower[k]!;
+    const up = upper[k]!;
+    // Rounding only out on the slopes: the road bed and its berm stay exact.
+    const round = Math.min(5, Math.max(0, (edge[k]! - BERM) * 0.6));
+    const floor = lo === -Infinity ? h0 : smax(lo, h0, round);
+    const target = up === Infinity ? floor : smin(up, floor, round);
     // Fading out at the reach; but never above any road it is near.
-    h[k] = Math.min(upper[k]! + (1 - f) * 1e6, h0 + (target - h0) * f);
+    h[k] = Math.min(up + (1 - f) * 1e6, h0 + (target - h0) * f);
+  }
+  // A light blur of the earthworks (what the roads changed, off the road beds): no facet of the
+  // 4 m grid shows on a slope. The road beds themselves stay exact, and nothing rises into a road.
+  const delta = new Float32Array(total);
+  for (let k = 0; k < total; k++) delta[k] = h[k]! - before[k]!;
+  blurGrid(delta, verts, 2);
+  for (let k = 0; k < total; k++) {
+    if (fade[k]! <= 0 || edge[k]! < 2.5) continue;
+    h[k] = Math.min(before[k]! + delta[k]!, upper[k]! + (1 - fade[k]!) * 1e6);
   }
   return edge;
+}
+
+/** Height of a rounded slope `d` m out: flat at first, curving up to `slope` over about `r` m. */
+function rounded(slope: number, d: number, r: number): number {
+  return slope * (Math.sqrt(d * d + r * r) - r);
+}
+
+/** Smooth minimum and maximum: equal to min/max away from each other, rounded within `k`. */
+function smin(a: number, b: number, k: number): number {
+  if (k < 0.01) return Math.min(a, b);
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+function smax(a: number, b: number, k: number): number {
+  return -smin(-a, -b, k);
+}
+
+/** In place: `passes` separable 3x3 binomial blurs of an n x n grid (column-major or not). */
+function blurGrid(v: Float32Array, n: number, passes: number): void {
+  const t = new Float32Array(n * n);
+  for (let p = 0; p < passes; p++) {
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const k = i * n + j;
+        t[k] = i === 0 || i === n - 1 ? v[k]! : (v[k - n]! + 2 * v[k]! + v[k + n]!) / 4;
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const k = i * n + j;
+        v[k] = j === 0 || j === n - 1 ? t[k]! : (t[k - 1]! + 2 * t[k]! + t[k + 1]!) / 4;
+      }
+    }
+  }
 }

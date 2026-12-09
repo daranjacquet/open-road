@@ -136,13 +136,42 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   const road = (id: string): RoadLine => roads.find((r) => r.def.id === id)!;
   const ground = (x: number, z: number): number => hm.heightAt(x, z);
   const rand = rng(77);
+  /** Clear of every road (asphalt, verge and `margin` more) within `radius` of (x, z). */
+  const clearOfRoads = (x: number, z: number, radius: number, margin = 2): boolean =>
+    roads.every((r) => r.nearest(x, z).dist > r.def.width / 2 + 1.6 + margin + radius);
+  /** Height range of the ground under a w x d footprint turned by yaw (corners and middle). */
+  const unevenness = (x: number, z: number, w: number, d: number, yaw: number): { lo: number; range: number } => {
+    const c = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const [a, e] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+      const ax = (a * w) / 2;
+      const ez = (e * d) / 2;
+      const h = ground(x + ax * c + ez * sn, z - ax * sn + ez * c);
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+    }
+    return { lo, range: hi - lo };
+  };
 
   // ---- village: houses on both sides of the lake road, a church on a little square ----
   {
     const b = new StaticBatch(physics);
     const lake = road('touge');
     const v = PLACES.mountainVillage;
-    const church = { x: v.x - 34, z: v.z + 6 };
+    // The church: the first spot round the village clear of the roads and level enough.
+    let church = { x: v.x - 34, z: v.z + 6 };
+    search: for (const r of [45, 60, 75, 90]) {
+      for (let a = 0; a < 16; a++) {
+        const cx = v.x + Math.cos((a / 16) * Math.PI * 2) * r;
+        const cz = v.z + Math.sin((a / 16) * Math.PI * 2) * r;
+        if (clearOfRoads(cx, cz, 14, 6) && unevenness(cx, cz, 14, 26, 0).range < 2.5) {
+          church = { x: cx, z: cz };
+          break search;
+        }
+      }
+    }
     let lastS = -1e9;
     for (let i = 0; i < lake.n; i++) {
       const s = i * lake.ds;
@@ -155,25 +184,33 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
         const off = 11 + d / 2 + rand() * 2;
         const x = lake.x[i]! + lake.leftX(i) * off * side;
         const z = lake.z[i]! + lake.leftZ(i) * off * side;
-        if (Math.hypot(x - church.x, z - church.z) < 26) continue;
+        if (Math.hypot(x - church.x, z - church.z) < 30) continue;
         // Facing the road.
         const yaw = Math.atan2(-lake.leftX(i) * side, -lake.leftZ(i) * side);
+        // Never on a road (this one's other side, a junction, a hairpin's other leg), never
+        // straddling a slope: its floor would float on one side or sink into the hill.
+        if (!clearOfRoads(x, z, Math.hypot(w, d) / 2)) continue;
+        const under = unevenness(x, z, w, d, yaw);
+        if (under.range > 1.6) continue;
         const h = rand() < 0.5 ? 5.6 : 8.4;
-        house(b, m, x, ground(x, z) - 0.2, z, w, d, h, yaw, rand() < 0.5 ? m.plaster : m.plaster2, rand() < 0.75 ? m.roof : m.slate);
+        house(b, m, x, under.lo - 0.2, z, w, d, h, yaw, rand() < 0.5 ? m.plaster : m.plaster2, rand() < 0.75 ? m.roof : m.slate);
       }
     }
     // Church: nave, bell tower, spire, and the square in front.
-    const cy = ground(church.x, church.z);
+    const cy = unevenness(church.x, church.z, 11, 26, 0).lo - 0.3;
     b.add(tiledBox(11, 9, 22, 4, 3), m.stone, church.x, cy + 4.5, church.z);
     b.collideBox(church.x, cy + 4.5, church.z, 5.5, 4.5, 11);
     b.add(gableRoof(11, 22, 4.5), m.slate, church.x, cy + 9, church.z);
     b.box(church.x, cy + 11, church.z + 12.5, 5, 22, 5, m.stone, 0, 3);
     b.add(new THREE.ConeGeometry(3.7, 9, 4).rotateY(Math.PI / 4), m.slate, church.x, cy + 26.5, church.z + 12.5);
-    // The square runs from the church to the road's verge (never over the road).
-    const k = lake.nearest(church.x, church.z).i;
-    const verge = lake.x[k]! - (lake.def.width / 2 + 1.6);
-    const sx0 = church.x + 6;
-    groundDecal(b, hm, m.asphalt, (sx0 + verge) / 2, church.z, verge - sx0, 34);
+    // The square in front of the church, towards the road (stopping short of its verge).
+    {
+      const k = lake.nearest(church.x, church.z);
+      const ux = (lake.x[k.i]! - church.x) / (k.dist || 1);
+      const uz = (lake.z[k.i]! - church.z) / (k.dist || 1);
+      const len = Math.min(30, k.dist - (lake.def.width / 2 + 1.6) - 7);
+      if (len > 6) groundDecal(b, hm, m.asphalt, church.x + ux * (7 + len / 2), church.z + uz * (7 + len / 2), 24, len, Math.atan2(ux, uz));
+    }
     spots.push({ name: 'Mountain village', x: lake.x[lake.nearest(v.x, v.z).i]!, y: cy, z: lake.z[lake.nearest(v.x, v.z).i]!, yaw: Math.PI });
     b.build(group);
   }

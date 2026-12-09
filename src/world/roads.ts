@@ -234,18 +234,95 @@ normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
   return mat;
 }
 
+/**
+ * Asphalt in world space over its painted texture: the aggregate's grain up close (the ground's
+ * millimetre detail), a patchwork of older, paler and newer, darker surfacing and the odd repair
+ * further out, a rougher or more polished finish to match, and verges of packed gravel and dust
+ * that go to grass at their outer edge, so the road runs into the land rather than lying on it.
+ * Each vertex carries `aRoad` = (offset from the centre line, half width), in metres.
+ */
+function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string): THREE.MeshStandardMaterial {
+  const ground = groundDetail();
+  mat.name = key;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms['uGround'] = { value: ground.shade };
+    shader.uniforms['uGroundSlope'] = { value: ground.slope };
+    shader.uniforms['uGroundPatch'] = { value: ground.patch };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aRoad;\nvarying vec3 vGW;\nvarying vec2 vRoad;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoad = aRoad;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uGround;
+uniform sampler2D uGroundSlope;
+uniform sampler2D uGroundPatch;
+varying vec3 vGW;
+varying vec2 vRoad;
+vec3 gDetailN = vec3(0.0);
+float aRough = 1.0;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+{
+  vec2 w = vGW.xz;
+  float gDist = distance(vGW, cameraPosition);
+  ${GROUND_SAMPLE_GLSL}
+  float o = abs(vRoad.x);
+  // Pieces without the attribute (junction patches) are all asphalt.
+  float onRoad = vRoad.y < 0.5 ? 1.0 : 1.0 - smoothstep(vRoad.y - 0.05, vRoad.y + 0.3, o);
+  // Paint keeps its colour (a little grain shows through).
+  float paint = smoothstep(0.42, 0.58, dot(diffuseColor.rgb, vec3(0.3333)));
+  float grain = (gShade.g - 0.5) * 0.42 + (gShade.b - 0.5) * 0.18;
+  // Surfacing laid at different times: paler, older stretches and darker, newer ones, and
+  // repairs (sharper-edged dark patches) here and there.
+  float age = smoothstep(0.3, 0.7, gPatch.r);
+  vec2 rp = texture2D(uGroundPatch, w / 41.0 + vec2(0.37, 0.11)).rg;
+  float repair = smoothstep(0.8, 0.83, rp.g) * (1.0 - paint);
+  float tone = (1.0 + grain * (1.0 - 0.7 * paint)) * mix(0.9, 1.12, age) * (1.0 - 0.2 * repair);
+  vec3 asphalt = diffuseColor.rgb * tone * mix(vec3(1.0), vec3(1.03, 1.0, 0.95), age);
+  // Verge: packed gravel and dust by the asphalt, grass coming through further out.
+  vec3 dust = vec3(0.24, 0.2, 0.15) * (0.62 + 0.7 * gShade.g) * (0.85 + 0.3 * gPatch.g);
+  vec3 tuft = vec3(0.13, 0.2, 0.07) * (0.6 + 0.8 * gShade.r);
+  float out_ = clamp((o - vRoad.y) / ${SHOULDER.toFixed(2)}, 0.0, 1.0);
+  float grassy = smoothstep(0.25, 0.85, out_ + 0.35 * (gShade.r - 0.5) + 0.3 * (gPatch.g - 0.5));
+  vec3 verge = mix(dust, tuft, grassy);
+  diffuseColor.rgb = mix(verge, asphalt, onRoad);
+  // Older asphalt is rougher and greyer, newer and repaired darker and closer; paint is smooth.
+  aRough = mix(1.0, mix(0.88 + 0.12 * age, 0.82, paint), onRoad);
+  vec2 gs = mix(gSlope.xy, gSlope.zw * 0.35, onRoad);
+  gDetailN = vec3(-gs.x, 0.0, -gs.y);
+}`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * aRough, 0.0, 1.0);')
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
+      );
+  };
+  mat.customProgramCacheKey = () => `asphalt-detail-v1-${key}`;
+  mat.userData.textures = [ground.shade, ground.slope, ground.patch];
+  return mat;
+}
+
 export function roadMaterials(): RoadMaterials {
-  return {
-    asphalt: new THREE.MeshStandardMaterial({ map: roadTexture(true), roughness: 0.9 }),
-    plain: new THREE.MeshStandardMaterial({ map: roadTexture(false), roughness: 0.9 }),
+  const m = {
+    asphalt: asphaltDetail(new THREE.MeshStandardMaterial({ map: roadTexture(true), roughness: 0.9 }), 'asphalt'),
+    plain: asphaltDetail(new THREE.MeshStandardMaterial({ map: roadTexture(false), roughness: 0.9 }), 'plain'),
     gravel: dirtRoadMaterial(),
     concrete: new THREE.MeshStandardMaterial({ color: 0xa3a19b, roughness: 0.9 }),
     rail: new THREE.MeshStandardMaterial({ color: 0xc4c9ce, roughness: 0.32, metalness: 0.75, side: THREE.DoubleSide }),
-    highway: new THREE.MeshStandardMaterial({ map: highwayTexture(), roughness: 0.82 }),
+    highway: asphaltDetail(new THREE.MeshStandardMaterial({ map: highwayTexture(), roughness: 0.82 }), 'highway'),
     post: new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }),
     barrier: new THREE.MeshStandardMaterial({ color: 0xd6d2c6, roughness: 0.75, vertexColors: true }),
     lamp: new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }),
   };
+  // Seen from underneath (a ditch, under an embankment's edge), a road is solid, never a window.
+  for (const k of ['asphalt', 'plain', 'gravel', 'highway'] as const) m[k].side = THREE.DoubleSide;
+  return m;
 }
 
 const _l = new THREE.Vector3();
@@ -285,7 +362,8 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY)
       uv.push(c.u, v);
       rd.push(c.off, hw);
     }
-    // Skirts hang 0.6 m below the outer verges (hide the seam with the terrain at a distance).
+    // Skirts hang 1.6 m below the outer verges, into the ground: no gap at the edge, nothing to
+    // see through under the road from a ditch or the foot of an embankment.
     for (const [c, side] of [
       [cols[0]!, 1],
       [cols[3]!, -1],
@@ -293,7 +371,7 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY)
       const sx = road.x[i]! + lx * c.off;
       const sz = road.z[i]! + lz * c.off;
       const y = surfaceY(i, Math.sign(c.off) * hw);
-      pos.push(sx, y + c.dy, sz, sx, y + c.dy - 0.6, sz);
+      pos.push(sx, y + c.dy, sz, sx, y + c.dy - 1.6, sz);
       nor.push(lx * side, 0, lz * side, lx * side, 0, lz * side);
       uv.push(c.u, v, c.u, v);
       rd.push(c.off, hw, c.off, hw);
@@ -317,26 +395,39 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY)
   return g;
 }
 
-/** Collision surface of samples [a, b]: the asphalt only, oriented upwards. */
+/**
+ * Collision surface of samples [a, b], oriented upwards: the asphalt and its shoulders, as drawn
+ * (a wheel on the verge stands on the verge, never drops through to the ground under it).
+ */
 function pieceCollider(physics: Physics, body: RAPIER.RigidBody, road: RoadLine, a: number, b: number, surfaceY: SurfaceY): RAPIER.Collider {
   const { RAPIER, world } = physics;
-  const hw = road.def.width / 2 + 0.2;
-  const v = new Float32Array((b - a + 1) * 6);
+  const hw = road.def.width / 2;
+  const cols = [
+    { off: hw + SHOULDER, dy: -ROAD_SINK + 0.02 },
+    { off: hw, dy: 0 },
+    { off: -hw, dy: 0 },
+    { off: -hw - SHOULDER, dy: -ROAD_SINK + 0.02 },
+  ];
+  const per = cols.length;
+  const v = new Float32Array((b - a + 1) * per * 3);
   for (let s = a; s <= b; s++) {
     const i = road.wrap(s);
-    const o = (s - a) * 6;
-    v[o] = road.x[i]! + road.leftX(i) * hw;
-    v[o + 1] = surfaceY(i, hw);
-    v[o + 2] = road.z[i]! + road.leftZ(i) * hw;
-    v[o + 3] = road.x[i]! - road.leftX(i) * hw;
-    v[o + 4] = surfaceY(i, -hw);
-    v[o + 5] = road.z[i]! - road.leftZ(i) * hw;
+    let o = (s - a) * per * 3;
+    for (const c of cols) {
+      v[o++] = road.x[i]! + road.leftX(i) * c.off;
+      v[o++] = surfaceY(i, Math.sign(c.off) * Math.min(Math.abs(c.off), hw)) + c.dy;
+      v[o++] = road.z[i]! + road.leftZ(i) * c.off;
+    }
   }
-  const idx = new Uint32Array((b - a) * 6);
+  const idx = new Uint32Array((b - a) * (per - 1) * 6);
+  let o = 0;
   for (let i = 0; i < b - a; i++) {
-    const p = i * 2;
-    const q = p + 2;
-    idx.set([p, p + 1, q, p + 1, q + 1, q], i * 6);
+    const p = i * per;
+    const q = p + per;
+    for (let c = 0; c < per - 1; c++) {
+      idx.set([p + c, p + c + 1, q + c, p + c + 1, q + c + 1, q + c], o);
+      o += 6;
+    }
   }
   return world.createCollider(
     RAPIER.ColliderDesc.trimesh(v, idx, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(1).setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
@@ -413,10 +504,23 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     const clearOf = (i: number, r0: number): boolean =>
       !(tun && i >= tun[0] - 3 && i <= tun[1] + 3) && !junctions.some(([jx, jz]) => (road.x[i]! - jx) ** 2 + (road.z[i]! - jz) ** 2 < r0 * r0);
     const gap = 20 + (highway ? hw : 0);
+    // Other roads close enough to touch this one (slip roads, junctions): no barrier where the
+    // barrier would stand on them.
+    const minX = Math.min(...road.x) - 60;
+    const maxX = Math.max(...road.x) + 60;
+    const minZ = Math.min(...road.z) - 60;
+    const maxZ = Math.max(...road.z) + 60;
+    const others = roads.filter((o) => o !== road && o.x.some((x, k) => x > minX && x < maxX && o.z[k]! > minZ && o.z[k]! < maxZ));
+    const onOther = (i: number, off: number): boolean => {
+      const px = road.x[i]! + road.leftX(i) * off;
+      const pz = road.z[i]! + road.leftZ(i) * off;
+      return others.some((o) => o.nearest(px, pz).dist < o.def.width / 2 + 1.5);
+    };
     for (const side of [1, -1]) {
       const off = (hw + 0.7) * side;
       const need = (i: number): boolean => {
         if (!clearOf(i, gap)) return false;
+        if (others.length && onOther(i, off)) return false;
         if (highway || road.bridge[i] === 1) return true;
         const drop = road.y[i]! - hm.heightAt(road.x[i]! + road.leftX(i) * (hw + 5) * side, road.z[i]! + road.leftZ(i) * (hw + 5) * side);
         return drop > (road.def.guardrails ? 1.2 : 2.2);
