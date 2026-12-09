@@ -89,7 +89,20 @@ road under the ridge.
 - Street trees on the pavements; no forest in `CITY_AREA` (`paint.ts`).
 - Checks: `tests/city.test.ts` (landmarks on the floor, every building clear of the roads, dry and
   inside the city, no two in the same place). `PREVIEW_CITY=1` draws the lots on the island preview.
-- Still to do in phase 3: the fishing and farming villages, pavements instead of grass verges on
-  the downtown streets, traffic lights, the elevated metro, the city on the minimap. `NO_ROADS`
+- Second pass (same day):
+  - Villages (`places.ts`): the fishing village on the cape and the farming village in the west,
+    each a church on its square with lanes out of it (one to the nearest road) lined with houses
+    facing them; barns on the farming village's outer lanes, its lanes dirt.
+  - Pavements: city streets (`isCityStreet`) get a granite kerb and 3.2 m of concrete slabs instead
+    of a gravel and grass verge (`street` material, `URBAN` define in `asphaltDetail`).
+  - The downtown floor's slabs are drawn by the terrain shader (`uPaved`), not a plane over it
+    (which lost to the terrain where the pad is a few millimetres high).
+  - Traffic lights where a street ends on another (not a roundabout, a slip road or the highway):
+    one per approach, through road and side street taking turns; lamps staggered along every
+    street, none within 14 m of another road.
+  - The elevated metro (`metro.ts`): a viaduct along the waterfront's sea side, piers clear of the
+    roads, three stations (side platforms, canopies, stair towers), a three-car train shuttling end
+    to end and stopping at each station.
+  - The map draws the downtown floor, every building's footprint and the villages.
+- Still to do: the port's warehouses (one fits on its pad), a park, the metro on the map. `NO_ROADS`
   (the old towers' circles) still shapes the baked touge; drop it with the next touge rework.
-

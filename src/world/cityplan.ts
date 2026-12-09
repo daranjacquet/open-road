@@ -67,6 +67,9 @@ const STREETS: Record<string, District> = {
   'suburb-road': 'suburb',
 };
 
+/** Whether a road is one of the city's streets (it gets pavements, see `roads.ts`). */
+export const isCityStreet = (id: string): boolean => id in STREETS;
+
 /** Pavement from the edge of a street to the front of a building (m). */
 export const WALK = 3.5;
 const CELL = 2;

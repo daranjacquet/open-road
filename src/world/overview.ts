@@ -82,7 +82,13 @@ export function overviewPixels(hm: Heightmap, splat: Uint8Array): Uint8ClampedAr
 }
 
 /** The overview picture: relief pixels, then the city, circuits and roads drawn on top. */
-export function drawOverview(hm: Heightmap, roads: RoadLine[], pixels: Uint8ClampedArray, tracks: BuiltTrack[]): Overview {
+/** Built-up ground for the map: building footprints (corner lists) and paved squares (x0, z0, x1, z1). */
+export interface Built {
+  footprints: [number, number][][];
+  paved: [number, number, number, number][];
+}
+
+export function drawOverview(hm: Heightmap, roads: RoadLine[], pixels: Uint8ClampedArray, tracks: BuiltTrack[], built: Built = { footprints: [], paved: [] }): Overview {
   const px = hm.n;
   const scale = hm.cell;
   const half = hm.half;
@@ -121,6 +127,16 @@ export function drawOverview(hm: Heightmap, roads: RoadLine[], pixels: Uint8Clam
   rect(ax - 130, af.z + 74, ax + 130, af.z + 138);
   g.fillStyle = '#e8e8e2';
   rect(af.x0 + 20, af.z - 1, af.x1 - 20, af.z + 1);
+  // The city and the villages: paved squares, then the buildings.
+  g.fillStyle = '#b8b5ad';
+  for (const [x0, z0, x1, z1] of built.paved) rect(x0, z0, x1, z1);
+  g.fillStyle = '#7d7a74';
+  for (const f of built.footprints) {
+    g.beginPath();
+    f.forEach(([x, z], i) => (i ? g.lineTo(...P(x, z)) : g.moveTo(...P(x, z))));
+    g.closePath();
+    g.fill();
+  }
   for (const r of roads) {
     // One stroke per run of the same surface (mixed roads show their gravel stretches).
     let i = 0;

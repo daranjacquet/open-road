@@ -6,6 +6,7 @@ import { ISLAND, junctionSurface, ROAD_SINK, surfaceOf, type RoadLine, type Surf
 import { DIRT, type SurfaceMap } from './surface';
 import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { buildBarriers, rangesWhere, type BarrierRun } from './barriers';
+import { isCityStreet, WALK } from './cityplan';
 import { Furniture, local } from './furniture';
 import { buildSuspension, suspensionMaterials, suspensionOf, type SuspensionMaterials } from './suspension';
 
@@ -166,6 +167,8 @@ export interface RoadMaterials {
   rail: THREE.MeshStandardMaterial;
   /** Two-carriageway asphalt and markings. */
   highway: THREE.MeshStandardMaterial;
+  /** City streets: asphalt with pavements (a kerb and slabs) instead of verges. */
+  street: THREE.MeshStandardMaterial;
   /** Guard rail posts, and the concrete safety barrier. */
   post: THREE.MeshStandardMaterial;
   barrier: THREE.MeshStandardMaterial;
@@ -242,9 +245,10 @@ normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
  * that go to grass at their outer edge, so the road runs into the land rather than lying on it.
  * Each vertex carries `aRoad` = (offset from the centre line, half width), in metres.
  */
-function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string): THREE.MeshStandardMaterial {
+function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = false): THREE.MeshStandardMaterial {
   const ground = groundDetail();
   mat.name = key;
+  if (urban) mat.defines = { URBAN: '' };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms['uGround'] = { value: ground.shade };
     shader.uniforms['uGroundSlope'] = { value: ground.slope };
@@ -290,10 +294,19 @@ float aRough = 1.0;`,
   float out_ = clamp((o - vRoad.y) / ${SHOULDER.toFixed(2)}, 0.0, 1.0);
   float grassy = smoothstep(0.25, 0.85, out_ + 0.35 * (gShade.r - 0.5) + 0.3 * (gPatch.g - 0.5));
   vec3 verge = mix(dust, tuft, grassy);
+#ifdef URBAN
+  // A pavement: a pale granite kerb along the asphalt, then concrete slabs (1.2 m) to the edge.
+  float kerb = 1.0 - smoothstep(0.2, 0.26, o - vRoad.y);
+  vec2 sl = abs(fract(w / 1.2 + 0.5) - 0.5);
+  float joint = 1.0 - smoothstep(0.012, 0.03, min(sl.x, sl.y));
+  vec3 slab = vec3(0.5, 0.49, 0.46) * (0.86 + 0.28 * gShade.g) * (0.9 + 0.2 * gPatch.g) * (1.0 - 0.3 * joint);
+  verge = mix(slab, vec3(0.64, 0.63, 0.6) * (0.9 + 0.2 * gShade.g), kerb);
+  grassy = 0.0;
+#endif
   diffuseColor.rgb = mix(verge, asphalt, onRoad);
   // Older asphalt is rougher and greyer, newer and repaired darker and closer; paint is smooth.
   aRough = mix(1.0, mix(0.88 + 0.12 * age, 0.82, paint), onRoad);
-  vec2 gs = mix(gSlope.xy, gSlope.zw * 0.35, onRoad);
+  vec2 gs = mix(mix(gSlope.zw * 0.5, gSlope.xy, grassy), gSlope.zw * 0.35, onRoad);
   gDetailN = vec3(-gs.x, 0.0, -gs.y);
 }`,
       )
@@ -317,12 +330,13 @@ export function roadMaterials(): RoadMaterials {
     concrete: new THREE.MeshStandardMaterial({ color: 0xa3a19b, roughness: 0.9 }),
     rail: new THREE.MeshStandardMaterial({ color: 0xc4c9ce, roughness: 0.32, metalness: 0.75, side: THREE.DoubleSide }),
     highway: asphaltDetail(new THREE.MeshStandardMaterial({ map: highwayTexture(), roughness: 0.82 }), 'highway'),
+    street: asphaltDetail(new THREE.MeshStandardMaterial({ map: roadTexture(true), roughness: 0.9 }), 'street', true),
     post: new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }),
     barrier: new THREE.MeshStandardMaterial({ color: 0xd6d2c6, roughness: 0.75, vertexColors: true }),
     lamp: new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }),
   };
   // Seen from underneath (a ditch, under an embankment's edge), a road is solid, never a window.
-  for (const k of ['asphalt', 'plain', 'gravel', 'highway'] as const) m[k].side = THREE.DoubleSide;
+  for (const k of ['asphalt', 'plain', 'gravel', 'highway', 'street'] as const) m[k].side = THREE.DoubleSide;
   return m;
 }
 
@@ -377,7 +391,9 @@ function mergeClip(road: RoadLine, before: RoadLine[]): Clip | undefined {
  * and skirts down to the ground. */
 function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY, folded?: Uint8Array, clip?: Clip, dirt = false): THREE.BufferGeometry {
   const hw = road.def.width / 2;
-  const total = road.def.width + 2 * SHOULDER;
+  // City streets: a pavement up to the building fronts instead of a verge.
+  const shoulder = isCityStreet(road.def.id) ? WALK - 0.3 : SHOULDER;
+  const total = road.def.width + 2 * shoulder;
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
@@ -389,10 +405,10 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
   const edgeDy = dirt ? -ROAD_SINK - 0.1 : -ROAD_SINK + 0.02;
   // Cross-section, left to right: outer verge (sunk), asphalt edge, asphalt edge, outer verge.
   const cols = [
-    { off: hw + SHOULDER, dy: edgeDy, u: 0 },
-    { off: hw, dy: 0, u: SHOULDER / total },
-    { off: -hw, dy: 0, u: 1 - SHOULDER / total },
-    { off: -hw - SHOULDER, dy: edgeDy, u: 1 },
+    { off: hw + shoulder, dy: edgeDy, u: 0 },
+    { off: hw, dy: 0, u: shoulder / total },
+    { off: -hw, dy: 0, u: 1 - shoulder / total },
+    { off: -hw - shoulder, dy: edgeDy, u: 1 },
   ];
   const per = cols.length + 4; // + skirt top and bottom on each side
   for (let s = a; s <= b; s++) {
@@ -415,7 +431,7 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
       nor.push(_n.x, _n.y, _n.z);
       // Mapped by where the point really lies across the road: cut short, it loses its edge line
       // rather than squeezing the lines together.
-      uv.push(off === want ? c.u : (hw + SHOULDER - off) / total, v);
+      uv.push(off === want ? c.u : (hw + shoulder - off) / total, v);
       rd.push(off === want ? c.off : off, hw);
     }
     // Skirts hang 1.6 m below the outer verges, into the ground: no gap at the edge, nothing to
@@ -562,7 +578,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
         }
       }
       const gravel = kind === 'gravel';
-      const paved = highway ? mats.highway : road.def.lines === false ? mats.plain : mats.asphalt;
+      const paved = highway ? mats.highway : isCityStreet(road.def.id) ? mats.street : road.def.lines === false ? mats.plain : mats.asphalt;
       const mesh = new THREE.Mesh(pieceGeometry(road, a, b, surfaceY, folded, clip, gravel), gravel ? mats.gravel : paved);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;

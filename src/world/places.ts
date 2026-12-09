@@ -124,6 +124,8 @@ export interface Places {
   spots: { name: string; x: number; y: number; z: number; yaw: number }[];
   /** Airfield parking stands for parked aircraft. */
   stands: Airfield['stands'];
+  /** The villages' houses and barns (corners), for the map. */
+  footprints: [number, number][][];
   /** Per frame, with the camera position (the PAPI lights). */
   update(camera: THREE.Vector3): void;
 }
@@ -133,6 +135,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   const group = new THREE.Group();
   group.name = 'places';
   const spots: Places['spots'] = [];
+  const footprints: Places['footprints'] = [];
   const road = (id: string): RoadLine => roads.find((r) => r.def.id === id)!;
   const ground = (x: number, z: number): number => hm.heightAt(x, z);
   const rand = rng(77);
@@ -214,6 +217,119 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
     spots.push({ name: 'Mountain village', x: lake.x[lake.nearest(v.x, v.z).i]!, y: cy, z: lake.z[lake.nearest(v.x, v.z).i]!, yaw: Math.PI });
     b.build(group);
   }
+
+  /**
+   * A village round a church on its square: lanes out of the square (one to the nearest road), houses
+   * along them where the ground is level enough and clear of the roads; barns further out on a farm.
+   */
+  const village = (name: string, cx: number, cz: number, reach: number, farming: boolean, seed: number): void => {
+    const b = new StaticBatch(physics);
+    const r = rng(seed);
+    // The church: the most level spot near the middle.
+    let church = { x: cx, z: cz, range: Infinity };
+    for (const rad of [0, 15, 30, 45]) {
+      for (let a = 0; a < (rad ? 12 : 1); a++) {
+        const x = cx + Math.cos((a / 12) * Math.PI * 2) * rad;
+        const z = cz + Math.sin((a / 12) * Math.PI * 2) * rad;
+        if (!clearOfRoads(x, z, 18, 4) || ground(x, z) < WATER_LEVEL + 2) continue;
+        const range = unevenness(x, z, 26, 34, 0).range;
+        if (range < church.range - 0.3) church = { x, z, range };
+      }
+    }
+    const placed: [number, number, number][] = [];
+    const free = (x: number, z: number, rad: number): boolean => placed.every(([px, pz, pr]) => Math.hypot(px - x, pz - z) > pr + rad + 2.5);
+    if (church.range < 4) {
+      const cy = unevenness(church.x, church.z, 11, 26, 0).lo - 0.3;
+      groundDecal(b, hm, m.asphalt, church.x, church.z + 2, 26, 34, 0, 0.04);
+      b.add(tiledBox(11, 9, 22, 4, 3), m.stone, church.x, cy + 4.5, church.z);
+      b.collideBox(church.x, cy + 4.5, church.z, 5.5, 4.5, 11);
+      b.add(gableRoof(11, 22, 4.5), m.slate, church.x, cy + 9, church.z);
+      b.box(church.x, cy + 11, church.z + 12.5, 5, 22, 5, m.stone, 0, 3);
+      b.add(new THREE.ConeGeometry(3.7, 9, 4).rotateY(Math.PI / 4), m.slate, church.x, cy + 26.5, church.z + 12.5);
+      placed.push([church.x, church.z, 19]);
+    }
+    // Lanes out of the square: the first one to the nearest road, the others round it. Houses line
+    // them on both sides, facing the lane; barns further out in a farming village.
+    let near = { x: cx, z: cz, dist: Infinity, edge: 0 };
+    for (const rd of roads) {
+      const q = rd.nearest(church.x, church.z);
+      if (q.dist - rd.def.width / 2 < near.dist) near = { x: rd.x[q.i]!, z: rd.z[q.i]!, dist: q.dist - rd.def.width / 2 - 1.6, edge: rd.def.width / 2 + 1.6 };
+    }
+    const lanes = farming ? 5 : 4;
+    const a0 = Math.atan2(near.z - church.z, near.x - church.x);
+    // Each lane: points every 12 m, their heading and distance from the square.
+    const paths: { x: number; z: number; a: number; t: number }[][] = [];
+    for (let k = 0; k < lanes; k++) {
+      const link = k === 0 && near.dist < reach + 260;
+      const len = link ? near.dist : reach * (0.75 + r() * 0.3);
+      let a = a0 + (k / lanes) * Math.PI * 2 + (k ? (r() - 0.5) * 0.5 : 0);
+      const bend = (r() - 0.5) * 0.15;
+      let x = church.x + Math.cos(a) * 20;
+      let z = church.z + Math.sin(a) * 20;
+      const path = [{ x, z, a, t: 20 }];
+      for (let t = 32; t < len; t += 12) {
+        // The link lane keeps heading for the road; the others wander a little.
+        a = link ? Math.atan2(near.z - z, near.x - x) : a + bend;
+        x += Math.cos(a) * 12;
+        z += Math.sin(a) * 12;
+        path.push({ x, z, a, t });
+      }
+      if (link) {
+        // The last stretch, up to the road's verge.
+        const ex = near.x - Math.cos(a) * near.edge;
+        const ez = near.z - Math.sin(a) * near.edge;
+        if (Math.hypot(ex - x, ez - z) > 1) path.push({ x: ex, z: ez, a, t: len });
+      }
+      paths.push(path);
+    }
+    for (const path of paths) {
+      for (let i = 1; i < path.length; i++) {
+        const p0 = path[i - 1]!;
+        const p1 = path[i]!;
+        groundDecal(b, hm, farming ? m.dirt : m.asphalt, (p0.x + p1.x) / 2, (p0.z + p1.z) / 2, 5, Math.hypot(p1.x - p0.x, p1.z - p0.z) + 0.6, Math.atan2(p1.x - p0.x, p1.z - p0.z), 0.05);
+      }
+    }
+    const onOtherLane = (path: (typeof paths)[number], x: number, z: number, rad: number): boolean =>
+      paths.some((q) => q !== path && q.some((p) => Math.hypot(p.x - x, p.z - z) < rad + 4));
+    for (const path of paths) {
+      for (const { x, z, a, t } of path) {
+        if (t > reach || t < 30) continue;
+        for (const side of [1, -1]) {
+          if (r() < 0.2) continue;
+          const barn = farming && t > reach * 0.55 && r() < 0.4;
+          const w = barn ? 12 + r() * 4 : 8 + r() * 4;
+          const d = barn ? 16 + r() * 4 : 7.5 + r() * 3;
+          const off = 4.5 + d / 2 + r() * 2 + (barn ? 4 : 0);
+          const hx = x - Math.sin(a) * off * side;
+          const hz = z + Math.cos(a) * off * side;
+          const size = Math.hypot(w, d) / 2;
+          if (!clearOfRoads(hx, hz, size) || !free(hx, hz, size) || onOtherLane(path, hx, hz, size)) continue;
+          // Facing the lane.
+          const yaw = Math.atan2(x - hx, z - hz);
+          const under = unevenness(hx, hz, w, d, yaw);
+          if (under.range > 1.8 || under.lo < WATER_LEVEL + 1.2) continue;
+          placed.push([hx, hz, size]);
+          const c = Math.cos(yaw);
+          const sn = Math.sin(yaw);
+          footprints.push(([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([p, q]) => [hx + (p * w * c + q * d * sn) / 2, hz + (-p * w * sn + q * d * c) / 2]));
+          if (barn) {
+            const h = 7;
+            b.add(tiledBox(w, h, d, 3, 2), m.barn, hx, under.lo - 0.2 + h / 2, hz, yaw);
+            b.collideBox(hx, under.lo - 0.2 + h / 2, hz, w / 2, h / 2, d / 2, yaw);
+            b.add(gableRoof(w, d, 4.5, 0.6), m.slate, hx, under.lo - 0.2 + h, hz, yaw);
+          } else {
+            const h = r() < 0.55 ? 5.6 : 8.4;
+            const wall = farming ? (r() < 0.5 ? m.plaster2 : m.stone) : r() < 0.6 ? m.plaster : m.white;
+            house(b, m, hx, under.lo - 0.2, hz, w, d, h, yaw, wall, farming || r() < 0.6 ? m.roof : m.slate);
+          }
+        }
+      }
+    }
+    spots.push({ name, x: church.x, y: ground(church.x, church.z + 20), z: church.z + 20, yaw: 0 });
+    b.build(group);
+  };
+  village('Fishing village', PLACES.fishingVillage.x, PLACES.fishingVillage.z, 125, false, 31);
+  village('Farming village', PLACES.farmingVillage.x, PLACES.farmingVillage.z, 135, true, 47);
 
   // ---- harbour: a wooden jetty out into the lake (drivable), moored boats ----
   {
@@ -402,5 +518,5 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
     b.build(group);
   }
 
-  return { group, spots, stands: airfield.stands, update: airfield.update };
+  return { group, spots, stands: airfield.stands, footprints, update: airfield.update };
 }

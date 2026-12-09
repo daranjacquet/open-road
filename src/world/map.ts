@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Physics } from '../core/physics';
 import { createCity, type City } from './city';
+import { corners } from './cityplan';
 import { noiseFill, surfaceLookup, tileTexture } from './ground';
 import { DRIFT, LIMIT, RACE, WORLD_SIZE } from './layout';
 import { drawOverview, type Overview } from './overview';
@@ -89,6 +90,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     hm,
     splatTexture(hm, data.splat),
     tunnels.flatMap((t) => t.holes),
+    [data.city.floor.rect],
   );
   group.add(terrain.group);
   lap('terrain');
@@ -110,7 +112,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     group.add(tr.group);
     return tr;
   });
-  const city = createCity(physics, surface, data.city);
+  const city = createCity(physics, surface, data.city, world.roads, (x, z) => hm.heightAt(x, z));
   group.add(city.group);
   lap('city');
 
@@ -129,7 +131,10 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   group.add(water.mesh);
   lap('trees');
   physics.surfaceAt = surfaceLookup(surface);
-  const overview = drawOverview(hm, world.roads, data.overview, tracks);
+  const overview = drawOverview(hm, world.roads, data.overview, tracks, {
+    footprints: [...data.city.lots.map((l) => corners(l)), ...city.landmarks, ...places.footprints],
+    paved: [data.city.floor.rect],
+  });
   lap('overview');
 
   const road = (id: string): RoadLine => world.roads.find((r) => r.def.id === id)!;
@@ -159,6 +164,8 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     spot('Touge summit'),
     spot('Mountain village'),
     spot('Fishing harbour'),
+    spot('Fishing village'),
+    spot('Farming village'),
     spot('Petrol station'),
     spot('Airfield runway'),
     { ...spot('F-16'), name: 'Fly the F-16 (runway 27)', aircraft: true },

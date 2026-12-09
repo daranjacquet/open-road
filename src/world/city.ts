@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { GROUP, groups, type Physics } from '../core/physics';
-import type { CityPlan, Lot } from './cityplan';
+import { isCityStreet, type CityPlan, type Lot } from './cityplan';
 import { buildCarPark, buildPlaza } from './cityextras';
-import { Furniture } from './furniture';
+import { Furniture, local } from './furniture';
+import { buildMetro } from './metro';
+import type { RoadLine } from './roadline';
 import { rect, Skyscrapers, twinTower, type Band, type Poly, type TowerSpec } from './skyscrapers';
 import { ASPHALT, type SurfaceMap } from './surface';
 
@@ -245,6 +247,8 @@ export interface City {
   furniture: Furniture;
   /** What the city covers (x0, z0, x1, z1). */
   bounds: [number, number, number, number];
+  /** Footprints (corners) of the landmarks and the car park, for the map. */
+  landmarks: [number, number][][];
   update(t: number): void;
 }
 
@@ -256,7 +260,7 @@ function poly(l: Foot, inset = 0): Poly {
 }
 
 /** The city on the bay (laid out by `planCity` in the world worker). */
-export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan): City {
+export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan, roads: readonly RoadLine[], ground: (x: number, z: number) => number): City {
   const { RAPIER, world } = physics;
   const group = new THREE.Group();
   group.name = 'city';
@@ -264,27 +268,8 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   const CURB = plan.floor.y;
   const [fx0, fz0, fx1, fz1] = plan.floor.rect;
 
-  // ---- the downtown floor: paved (the streets lie a few centimetres over it) ----
+  // ---- the downtown floor: paved (the terrain draws its slabs, see `createTerrainView`) ----
   surface.fillRect(fx0, fz0, fx1, fz1, ASPHALT);
-  const pavTex = canvasTex(128, 128, (g) => {
-    g.fillStyle = '#b9b6ae';
-    g.fillRect(0, 0, 128, 128);
-    g.strokeStyle = 'rgba(70,70,70,0.35)';
-    g.lineWidth = 2;
-    for (let k = 0; k <= 128; k += 64) {
-      g.beginPath();
-      g.moveTo(k, 0);
-      g.lineTo(k, 128);
-      g.moveTo(0, k);
-      g.lineTo(128, k);
-      g.stroke();
-    }
-  });
-  pavTex.repeat.set((fx1 - fx0) / 3, (fz1 - fz0) / 3);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(fx1 - fx0, fz1 - fz0).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: pavTex, roughness: 0.95 }));
-  floor.position.set((fx0 + fx1) / 2, CURB + 0.012, (fz0 + fz1) / 2);
-  floor.receiveShadow = true;
-  group.add(floor);
 
   // ---- materials ----
   let seed = 11;
@@ -483,9 +468,122 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     m.computeBoundingSphere();
     details.add(m);
   }
+  // ---- street furniture: lamps along the pavements, traffic lights at the junctions ----
   const fur = new Furniture();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6 });
+  fur.defineMesh('pole', new THREE.CylinderGeometry(0.08, 0.11, 1, 8).translate(0, 0.5, 0), metal);
+  fur.defineMesh('arm', new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), metal);
+  fur.defineMesh('lamp', new THREE.BoxGeometry(0.35, 0.12, 0.7), new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), false);
+  fur.defineMesh('tlbox', new THREE.BoxGeometry(0.34, 1.0, 0.28), new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.6 }));
+  const lampColors = { red: 0xff2a1a, amber: 0xffa21a, green: 0x2aff6a } as const;
+  const lampMats: Record<string, THREE.MeshBasicMaterial> = {};
+  for (const grp of ['A', 'B']) {
+    for (const [c, hex] of Object.entries(lampColors)) {
+      const mat = new THREE.MeshBasicMaterial({ color: hex });
+      lampMats[`${grp}${c}`] = mat;
+      fur.defineMesh(`tl${grp}${c}`, new THREE.CircleGeometry(0.1, 12), mat, false);
+    }
+  }
+  const streets = roads.filter((r) => isCityStreet(r.def.id));
+  const lamp = (x: number, y: number, z: number, armYaw: number): void => {
+    fur.place({
+      x, y, z, yaw: armYaw, halfHeight: 3.6, radius: 0.13, mass: 140,
+      parts: [
+        { mesh: 'pole', local: local(0, 0, 0, 0, 1, 7.4, 1) },
+        { mesh: 'arm', local: local(0, 7.3, 0, 0, 1, 1, 1.8) },
+        { mesh: 'lamp', local: local(0, 7.22, 1.75) },
+      ],
+    });
+  };
+  /** A traffic light facing the traffic travelling along (dx, dz). */
+  const light = (x: number, y: number, z: number, dx: number, dz: number, grp: 'A' | 'B'): void => {
+    fur.place({
+      x, y, z, yaw: Math.atan2(-dx, -dz), halfHeight: 2.2, radius: 0.12, mass: 160,
+      parts: [
+        { mesh: 'pole', local: local(0, 0, 0, 0, 1.2, 4.4, 1.2) },
+        { mesh: 'tlbox', local: local(0, 3.9, 0.12) },
+        { mesh: `tl${grp}red`, local: local(0, 4.22, 0.27) },
+        { mesh: `tl${grp}amber`, local: local(0, 3.9, 0.27) },
+        { mesh: `tl${grp}green`, local: local(0, 3.58, 0.27) },
+      ],
+    });
+  };
+  /** Another road's asphalt within `reach` of (x, z) (junctions: no lamp in the way there). */
+  const nearOther = (self: RoadLine, x: number, z: number, reach: number): boolean =>
+    roads.some((r) => r !== self && r.nearest(x, z).dist < r.def.width / 2 + reach);
+
+  // Junctions: where a street ends on another (non-roundabout) road. The through road (A) and the
+  // street that runs into it (B) take turns; one light per approach, on its right (right-hand
+  // traffic), a few metres before the junction.
+  // (Two streets ending at the same place on it: one set of lights for the through road.)
+  const junctions: [RoadLine, number][] = [];
+  for (const s of streets) {
+    if (s.closed) continue;
+    const hw = s.def.width / 2;
+    for (const end of [0, s.n - 1]) {
+      const ex = s.x[end]!;
+      const ez = s.z[end]!;
+      const main = roads.find((r) => r !== s && r.nearest(ex, ez).dist < r.def.width / 2 + 2);
+      if (!main || main.closed || main.def.edge || main.def.merge || (main.def.lanes ?? 1) >= 2) continue;
+      const mhw = main.def.width / 2;
+      // Into the junction along the street.
+      const sgn = end === 0 ? -1 : 1;
+      const back = Math.round((mhw + 4) / s.ds);
+      const k = end === 0 ? Math.min(s.n - 1, back) : Math.max(0, s.n - 1 - back);
+      const dx = s.tx[k]! * sgn;
+      const dz = s.tz[k]! * sgn;
+      // Right of the travel direction: -(left of the tangent) * sgn.
+      light(s.x[k]! - s.leftX(k) * sgn * (hw + 0.9), s.y[k]!, s.z[k]! - s.leftZ(k) * sgn * (hw + 0.9), dx, dz, 'B');
+      const q = main.nearest(ex, ez);
+      if (junctions.some(([r, i]) => r === main && Math.abs(i - q.i) * main.ds < 20)) continue;
+      junctions.push([main, q.i]);
+      for (const dir of [1, -1]) {
+        const j = main.closed ? main.wrap(q.i - dir * Math.round((hw + 4) / main.ds)) : Math.max(0, Math.min(main.n - 1, q.i - dir * Math.round((hw + 4) / main.ds)));
+        light(main.x[j]! - main.leftX(j) * dir * (mhw + 0.9), main.y[j]!, main.z[j]! - main.leftZ(j) * dir * (mhw + 0.9), main.tx[j]! * dir, main.tz[j]! * dir, 'A');
+      }
+    }
+  }
+  // Lamps along every street, staggered from one side to the other.
+  for (const s of streets) {
+    const hw = s.def.width / 2;
+    const step = Math.round(22 / s.ds);
+    for (let i = step, side = 1; i < s.n - step; i += step, side = -side) {
+      const x = s.x[i]! + s.leftX(i) * side * (hw + 0.6);
+      const z = s.z[i]! + s.leftZ(i) * side * (hw + 0.6);
+      if (nearOther(s, x, z, 14)) continue;
+      // The arm reaches out over the road.
+      lamp(x, s.y[i]!, z, Math.atan2(-s.leftX(i) * side, -s.leftZ(i) * side));
+    }
+  }
   fur.finish(physics);
   details.add(fur.group);
 
-  return { group, details, furniture: fur, bounds: plan.bounds, update: (t) => skyscrapers.update(t), skyscrapers };
+  // ---- the elevated metro along the waterfront ----
+  const metro = buildMetro(physics, roads, ground);
+  if (metro) group.add(metro.group);
+
+  // Traffic-light cycle: the through roads (A) and the streets running into them (B) take turns.
+  const on = (mat: THREE.MeshBasicMaterial, lit: boolean, hex: number): void => {
+    mat.color.setHex(hex).multiplyScalar(lit ? 1 : 0.12);
+  };
+  const update = (t: number): void => {
+    const c = t % 24;
+    for (const [grp, offset] of [['A', 0], ['B', 12]] as const) {
+      const p = (c - offset + 24) % 24;
+      on(lampMats[`${grp}green`]!, p < 9, lampColors.green);
+      on(lampMats[`${grp}amber`]!, p >= 9 && p < 11.5, lampColors.amber);
+      on(lampMats[`${grp}red`]!, p >= 11.5, lampColors.red);
+    }
+    skyscrapers.update(t);
+    metro?.update(t);
+  };
+  update(0);
+
+  const square = (x: number, z: number, h: number): [number, number][] => [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]];
+  const landmarks = [...plan.twins.map(([x, z]) => square(x, z, 31.7)), ...(plan.landmark ? [square(...plan.landmark, 21)] : [])];
+  if (plan.carPark) {
+    const [x0, z0, x1, z1] = plan.carPark;
+    landmarks.push([[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+  }
+  return { group, details, furniture: fur, bounds: plan.bounds, landmarks, update, skyscrapers };
 }
