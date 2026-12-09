@@ -48,6 +48,8 @@ export interface RoadDef {
   plan?: RoutePlan;
   /** Lowest height of the road over the sea (default 2 m): a bridge's deck clears the boats. */
   deck?: number;
+  /** Its longest bridge is a suspension bridge: towers, cables, no piers in the main span. */
+  suspension?: boolean;
   /**
    * A tunnel: the leg between these two waypoints is laid straight, level with the ground at its
    * ends; where the hillside is at least TUNNEL_COVER above it the road runs underground and the

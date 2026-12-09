@@ -6,6 +6,7 @@ import { junctionSurface, ROAD_SINK, surfaceOf, type RoadLine, type SurfaceY } f
 import { DIRT, type SurfaceMap } from './surface';
 import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { buildBarriers, rangesWhere, type BarrierRun } from './barriers';
+import { buildSuspension, suspensionMaterials, suspensionOf, type SuspensionMaterials } from './suspension';
 
 /** Gravel verge on each side of the asphalt (m). */
 const SHOULDER = 1.3;
@@ -364,6 +365,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   const lamps: Lamp[] = [];
   const pillars: THREE.Matrix4[] = [];
   const decks: THREE.BufferGeometry[] = [];
+  let suspMats: SuspensionMaterials | undefined;
 
   // Where roads meet: the ends of every open road (they start or stop on another one, or in a
   // flat asphalt area).
@@ -424,7 +426,10 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     if (highway) barriers.push({ road, surface: surfaceY, ranges: rangesWhere(road, (i) => clearOf(i, gap)), off: 0, kind: 'concrete' });
     if (road.def.lamps) lamps.push(...placeLamps(road, hm, (i) => clearOf(i, 24)));
 
-    // Bridges: a concrete deck under the road and pillars down to the ground.
+    // Bridges: a concrete deck under the road and pillars down to the ground (a suspension
+    // bridge hangs from its towers instead).
+    const susp = suspensionOf(road);
+    if (susp) group.add(buildSuspension(physics, body, road, hm, susp, suspMats ??= suspensionMaterials()));
     let i = 0;
     while (i < road.n) {
       if (!road.bridge[i]) {
@@ -438,6 +443,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       decks.push(deckGeometry(road, a, b));
       const spacing = Math.round(28 / ds);
       for (let k = i + Math.round(spacing / 2); k < j; k += spacing) {
+        if (susp && k >= susp.start && k <= susp.end) continue;
         const top = road.y[k]! - 1.2;
         const ground = hm.heightAt(road.x[k]!, road.z[k]!) - 1;
         const h = top - ground;

@@ -252,7 +252,9 @@ export const ROADS: RoadDef[] = [
     width: 10,
     maxGrade: 0.06,
     deck: 18,
-    points: [[2017, -720], [2120, -650], [2210, -585], [2400, -520], [2600, -480], [2690, -540], [2730, -660]],
+    suspension: true,
+    // Straight across the strait (the suspension bridge), then round onto the islet.
+    points: [[2017, -720], [2110, -652], [2190, -608], [2300, -572], [2420, -533], [2540, -493], [2620, -467], [2690, -530], [2730, -660]],
   },
 
   { id: 'stunt', name: 'Stunt park road', width: 8, maxGrade: 0.08, points: [[1957, 160], [1880, 160], [1800, 160]] },

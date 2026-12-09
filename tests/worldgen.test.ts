@@ -7,6 +7,7 @@ import { DRIFT, LIMIT, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } f
 import { roadSurfaces, TUNNEL_COVER } from '../src/world/roadline';
 import { createTerrainCollider } from '../src/world/terrain';
 import { TrackLine } from '../src/world/track';
+import { suspensionOf } from '../src/world/suspension';
 import { buildTunnels, tunnelMaterials, tunnelsOf } from '../src/world/tunnel';
 import { generateWorld, type World } from '../src/world/worldgen';
 
@@ -157,12 +158,25 @@ describe('driving the new roads', () => {
       car.afterPhysicsStep();
     }
     const p = car.body.translation();
-    console.log('at', at, pass.n, pass.x[at]!.toFixed(0), pass.z[at]!.toFixed(0), 'end', p.x.toFixed(0), p.z.toFixed(0), 'pass grade', (best * 100).toFixed(1), '% climbed', (p.y - pass.y[start]!).toFixed(1), 'm at', car.speedKmh.toFixed(0), 'km/h');
     expect(best).toBeGreaterThan(0.07);
     expect(p.y - pass.y[start]!).toBeGreaterThan(1.5);
     // 11 % at 70 % throttle: a family car pulls away up it.
     expect(car.speedKmh).toBeGreaterThan(20);
   }, 60_000);
+});
+
+describe('the suspension bridge', () => {
+  it('crosses the strait straight, with a long main span between its towers', () => {
+    const r = world.roads.find((q) => q.def.id === 'islet')!;
+    const s = suspensionOf(r)!;
+    expect(s).not.toBeNull();
+    expect((s.t2 - s.t1) * r.ds).toBeGreaterThan(180);
+    const h1 = Math.atan2(r.tx[s.start]!, r.tz[s.start]!);
+    const h2 = Math.atan2(r.tx[s.end]!, r.tz[s.end]!);
+    expect(Math.abs(h1 - h2)).toBeLessThan(0.1);
+    // Over open water between the towers.
+    for (let i = s.t1; i <= s.t2; i += 10) expect(r.ground[i]!).toBeLessThan(WATER_LEVEL);
+  });
 });
 
 describe('the tunnel', () => {
