@@ -5,6 +5,7 @@ import type { VehicleConfig } from '../vehicle/types';
 import type { Vehicle } from '../vehicle/Vehicle';
 import type { Aircraft } from '../vehicle/aircraft/Aircraft';
 import { ENGINES, type EngineInput } from './engineSynth';
+import type { JetInput } from './jetSynth';
 import engineWorklet from './engine.worklet.ts?worker&url';
 
 /** The car the player drives, as the audio hears it. */
@@ -90,6 +91,14 @@ export class GameAudio {
   private lastImpact = 0;
   private started = false;
   private workletReady = false;
+  private readonly bank = new Map<string, AudioBuffer>();
+  private readonly lastPlayed = new Map<readonly string[], string>();
+  /** When the last heavy and medium crash recordings started (s, audio clock): not every 60 ms. */
+  private lastHeavy = -10;
+  private lastMedium = -10;
+  /** The aircraft's engine (a jet, or a piston engine and its propeller). */
+  private aircraftEngine: Voice | null = null;
+  private wasOnGround = true;
 
   // The player's engine: its voice through the cabin filter (muffled from inside).
   private engine: Voice | null = null;
@@ -277,6 +286,7 @@ export class GameAudio {
       }
 
       this.initLegacy(ctx);
+      this.loadBank();
       void ctx.audioWorklet
         ?.addModule(engineWorklet)
         .then(() => {
@@ -426,11 +436,51 @@ export class GameAudio {
     if (peak > 0) for (let i = 0; i < d.length; i++) d[i]! *= to / peak;
   }
 
+  /** The crash recordings (CC0, see public/assets/audio/SOURCES.md), fetched in the background. */
+  private loadBank(): void {
+    const ctx = this.ctx!;
+    for (const name of BANK) {
+      fetch(`${import.meta.env.BASE_URL}assets/audio/${name}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText))))
+        .then((b) => ctx.decodeAudioData(b))
+        .then((buf) => this.bank.set(name, buf))
+        .catch(() => {
+          /* missing: the synthesised crash plays instead */
+        });
+    }
+  }
+
+  /**
+   * One recording from `names` (not the last one played from them, when there is a choice), at
+   * `level`, sped up or slowed by `rate` (slower sounds bigger), after `delay` s, through a
+   * low-pass at `bright` Hz. False if none is loaded.
+   */
+  private play(names: readonly string[], level: number, rate: number, delay = 0, bright = 20000): boolean {
+    const ctx = this.ctx!;
+    const loaded = names.filter((n) => this.bank.has(n));
+    if (!loaded.length) return false;
+    const pool = loaded.length > 1 ? loaded.filter((n) => n !== this.lastPlayed.get(names)) : loaded;
+    const name = pool[Math.floor(Math.random() * pool.length)]!;
+    this.lastPlayed.set(names, name);
+    const src = ctx.createBufferSource();
+    src.buffer = this.bank.get(name)!;
+    src.playbackRate.value = rate;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = bright;
+    lp.Q.value = 0.5;
+    const g = ctx.createGain();
+    g.gain.value = level;
+    src.connect(lp).connect(g).connect(this.carBus);
+    src.start(ctx.currentTime + delay);
+    return true;
+  }
+
   // ---- Engines ---------------------------------------------------------------------------------
 
   private voice(model: string, out: AudioNode): Voice | null {
     if (!this.workletReady || !this.ctx) return null;
-    const profile = ENGINES[model] ?? ENGINES['sedan']!;
+    const profile = model === 'jet' ? 'jet' : (ENGINES[model] ?? ENGINES['sedan']!);
     const node = new AudioWorkletNode(this.ctx, 'engine-synth', {
       numberOfInputs: 0,
       numberOfOutputs: 1,
@@ -718,11 +768,12 @@ export class GameAudio {
   }
 
   /**
-   * Aircraft: a six-cylinder engine through the propeller (its blades pass at the firing rate, so
-   * the two blend into one drone) or a jet's rumble, whine and roar; wind over the airframe from the
-   * airspeed, the stall horn, and the crash sounds of parts hitting things.
+   * Aircraft: the jet (roar, fan, compressor, afterburner) or the piston engine and its propeller,
+   * synthesised like the cars' engines, louder behind the jet's nozzle and muffled from the cockpit;
+   * wind over the airframe, the tyres on the runway, the stall horn, and the crash sounds of parts
+   * hitting things. `pose` is the aircraft's (for where the listener is round it).
    */
-  updateAircraft(ac: Aircraft, now: number, stallWarning: boolean, view?: Listening): void {
+  updateAircraft(ac: Aircraft, now: number, stallWarning: boolean, view?: Listening, pose?: { pos: THREE.Vector3; quat: THREE.Quaternion }, cockpit = false): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const st = ac.state;
@@ -732,14 +783,58 @@ export class GameAudio {
     const dt = this.frameDt(now);
     // The car is parked: its engine, tyres and scraping fall silent.
     this.engine?.gain.gain.setTargetAtTime(0, t, 0.1);
-    for (const g of [this.roadGain, this.gravelGain, this.grassGain, this.squealGain, this.scrapeGain]) g.gain.setTargetAtTime(0, t, 0.05);
+    for (const g of [this.gravelGain, this.grassGain, this.squealGain, this.scrapeGain]) g.gain.setTargetAtTime(0, t, 0.05);
     const e = ac.cfg.engine;
+    const jet = e.kind === 'jet';
     const running = !ac.propBroken && ac.engineHealth > 0;
     const rpmN = clamp((st.rpm - e.idleRpm) / (e.maxRpm - e.idleRpm), 0, 1);
     const throttle = running ? ac.controls.throttle : 0;
-    if (e.kind === 'jet') {
-      // Turbofan: a low rumble and the compressor's whine rising with the spool, under the roar of
-      // the exhaust (broadband noise), which the afterburner doubles.
+    const model = jet ? 'jet' : 'sr22';
+    if ((!this.aircraftEngine || this.aircraftEngine.model !== model) && this.workletReady) {
+      if (this.aircraftEngine) this.drop(this.aircraftEngine);
+      this.aircraftEngine = this.voice(model, this.engineLp);
+    }
+    // Where the listener is round the aircraft: ahead of it (the intake, the fan) or behind (the nozzle).
+    let front = cockpit ? 0.75 : 0.3;
+    if (pose && view && !cockpit) {
+      const to = _v.copy(view.camera.getWorldPosition(_p)).sub(pose.pos).normalize();
+      front = clamp(0.5 + 0.5 * to.dot(_f.set(0, 0, 1).applyQuaternion(pose.quat)), 0, 1);
+    }
+    const voice = this.aircraftEngine;
+    if (voice) {
+      this.legacyGain.gain.setTargetAtTime(0, t, 0.05);
+      if (jet) {
+        voice.node.port.postMessage({ spool: running ? rpmN : 0, running, reheat: st.afterburner ? clamp((ac.controls.throttle - 0.85) / 0.15, 0.3, 1) : 0, front } satisfies JetInput);
+      } else {
+        voice.node.port.postMessage({ rpm: st.rpm, throttle, idleRpm: e.idleRpm, redlineRpm: e.maxRpm, limiter: false, damage: running ? 1 - ac.engineHealth : 0, shaft: 0, whine: 0 } satisfies EngineInput);
+      }
+      voice.gain.gain.setTargetAtTime(running || st.rpm > 100 ? (jet ? 1.1 : 1) : 0, t, 0.2);
+    } else {
+      this.legacyAircraft(ac, t, running, rpmN, throttle);
+    }
+    // From the cockpit, the canopy takes the edge off; outside, the open air.
+    this.engineLp.frequency.setTargetAtTime(cockpit ? 1800 : 16000, t, 0.15);
+    this.engineOut.gain.setTargetAtTime(cockpit ? 0.7 : 1, t, 0.15);
+    const v = st.airspeed;
+    this.windLp.frequency.setTargetAtTime(300 + v * 9, t, 0.2);
+    this.windGain.gain.setTargetAtTime(clamp((v / 70) ** 2, 0, 1.2) * (cockpit ? 0.22 : 0.3), t, 0.15);
+    // Rolling on the runway: the tyres' rumble.
+    this.roadGain.gain.setTargetAtTime(st.onGround ? clamp(v / 40, 0, 1.4) * 0.12 : 0, t, 0.08);
+    this.roadLp.frequency.setTargetAtTime(140 + v * 8, t, 0.1);
+    if (st.onGround && !this.wasOnGround && st.vs < -1.5) this.thump(clamp(-st.vs / 6, 0.2, 1));
+    this.wasOnGround = st.onGround;
+    this.hornGain.gain.setTargetAtTime(stallWarning && !this.muted ? 0.05 : 0, t, 0.03);
+    this.flushImpacts(now);
+    if (view) {
+      this.listen(view, dt);
+      this.trafficSounds(view, dt, t);
+    }
+  }
+
+  /** Without the audio thread: oscillators for the jet's rumble and whine, or the propeller's drone. */
+  private legacyAircraft(ac: Aircraft, t: number, running: boolean, rpmN: number, throttle: number): void {
+    const st = ac.state;
+    if (ac.cfg.engine.kind === 'jet') {
       const spool = running ? rpmN : 0;
       this.osc1.frequency.setTargetAtTime(42 + spool * 30, t, 0.2);
       this.osc2.frequency.setTargetAtTime(1400 + spool * 2600, t, 0.3);
@@ -752,17 +847,7 @@ export class GameAudio {
       this.osc2.frequency.setTargetAtTime(f * 2.0, t, 0.05);
       this.legacyFilter.frequency.setTargetAtTime(220 + rpmN * 900 + throttle * 700, t, 0.08);
       this.legacyGain.gain.setTargetAtTime(running ? 0.12 + 0.2 * throttle + 0.08 * rpmN : 0, t, 0.08);
-      // Propeller wash: broadband noise that grows with power.
       this.legacyNoise.gain.setTargetAtTime(running ? 0.08 + 0.22 * throttle * rpmN : 0.02 * rpmN, t, 0.1);
-    }
-    const v = st.airspeed;
-    this.windLp.frequency.setTargetAtTime(300 + v * 9, t, 0.2);
-    this.windGain.gain.setTargetAtTime(clamp((v / 70) ** 2, 0, 1.2) * 0.3, t, 0.15);
-    this.hornGain.gain.setTargetAtTime(stallWarning && !this.muted ? 0.05 : 0, t, 0.03);
-    this.flushImpacts(now);
-    if (view) {
-      this.listen(view, dt);
-      this.trafficSounds(view, dt, t);
     }
   }
 
@@ -771,6 +856,10 @@ export class GameAudio {
     if (!this.ctx) return;
     this.hornGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
     this.legacyGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+    if (this.aircraftEngine) {
+      this.drop(this.aircraftEngine);
+      this.aircraftEngine = null;
+    }
   }
 
   // ---- One-shots -------------------------------------------------------------------------------
@@ -791,6 +880,7 @@ export class GameAudio {
   glass(): void {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
+    if (this.play(GLASS, 0.55, 0.9 + Math.random() * 0.25)) return;
     const src = ctx.createBufferSource();
     src.buffer = this.glassBuf;
     src.playbackRate.value = 0.85 + Math.random() * 0.3;
@@ -805,7 +895,9 @@ export class GameAudio {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     this.clunk(name === 'wheel' ? 1 : 0.7);
-    this.debris(name === 'wheel' ? 0.5 : 0.3, ctx.currentTime + 0.04);
+    const wheel = name === 'wheel';
+    if (this.play(wheel ? WHEEL_OFF : DEBRIS, wheel ? 0.55 : 0.4, 0.85 + Math.random() * 0.3, 0.03)) return;
+    this.debris(wheel ? 0.5 : 0.3, ctx.currentTime + 0.04);
   }
 
   /** A noise (or any buffer) burst through `filter`, decaying over `decay` s. */
@@ -878,15 +970,46 @@ export class GameAudio {
   }
 
   /**
-   * A crash, by the energy the crumple zones took (J): the body's thump, sheet metal crumpling
-   * (a few plate modes, struck at random pitches so no two crashes ring alike, over a crack of
-   * noise), and for a big one, debris raining down.
+   * A crash, by the energy the crumple zones took (J), from recordings: a knock of metal for a
+   * light one; sheet metal crunching for a harder one; for a big one a whole crash (metal, glass,
+   * bits) over a slam of heavy metal and debris raining down. Slower playback for harder hits
+   * (bigger, deeper), a random take each time, never the same twice in a row. Under it all, the
+   * body's thud (synthesised). Until the recordings are in, the synthesised crash.
    */
   private crash(energy: number): void {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const t = ctx.currentTime;
     const loud = clamp(Math.sqrt(energy) / 450, 0.06, 1);
+    if (!this.bank.size) {
+      this.synthCrash(loud, t);
+      return;
+    }
+    this.thud(55 + loud * 45, 28, 0.6 * loud, 0.3 + loud * 0.15, t);
+    const vary = (): number => 0.92 + Math.random() * 0.16;
+    // A pile-up (a rollover crushing on and on) sounds as one long crash, not a heavy one every frame.
+    let tier = loud > 0.55 ? 2 : loud > 0.22 ? 1 : 0;
+    if (tier === 2 && t - this.lastHeavy < 0.6) tier = 1;
+    if (tier === 1 && t - this.lastMedium < 0.16) tier = 0;
+    if (tier === 2) {
+      this.lastHeavy = this.lastMedium = t;
+      this.play(CRASH, 0.75 + 0.25 * loud, (1.02 - 0.12 * loud) * vary());
+      this.play(CRUNCH, 0.5 * loud, 0.85 * vary(), 0.02);
+      this.play(SLAM, 0.45 * loud, (0.9 - 0.1 * loud) * vary(), 0.01, 4000);
+      this.play(DEBRIS, 0.45 * loud, vary(), 0.12 + Math.random() * 0.15);
+    } else if (tier === 1) {
+      this.lastMedium = t;
+      this.play(CRUNCH, 0.45 + 0.5 * loud, (1.05 - 0.2 * loud) * vary());
+      this.play(HIT, 0.35 + 0.4 * loud, vary(), 0, 3000 + 12000 * loud);
+      if (loud > 0.4) this.play(DEBRIS, 0.25 * loud, vary(), 0.08 + Math.random() * 0.1);
+    } else {
+      this.play(HIT, 0.15 + 1.4 * loud, (1.1 - 0.4 * loud) * vary(), 0, 1500 + 30000 * loud);
+    }
+  }
+
+  /** The synthesised crash: thump, a crack of noise, struck plate modes, debris. */
+  private synthCrash(loud: number, t: number): void {
+    const ctx = this.ctx!;
     this.thud(55 + loud * 45, 28, 0.8 * loud, 0.3 + loud * 0.15, t);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
@@ -912,6 +1035,16 @@ export class GameAudio {
     if (loud > 0.3) this.debris(0.6 * loud, t + 0.05 + Math.random() * 0.05);
   }
 }
+
+/** The recordings, by role (files in public/assets/audio). */
+const CRASH = ['crash-heavy-1', 'crash-heavy-2', 'crash-medium-1'] as const;
+const CRUNCH = ['crunch-1', 'crunch-2', 'crunch-3', 'crunch-4', 'crunch-5'] as const;
+const HIT = ['hit-1', 'hit-2', 'hit-door'] as const;
+const SLAM = ['slam-barrier'] as const;
+const DEBRIS = ['debris-1', 'debris-2', 'debris-3'] as const;
+const GLASS = ['glass-1', 'glass-2'] as const;
+const WHEEL_OFF = ['debris-1', 'hit-2'] as const;
+const BANK = [...CRASH, ...CRUNCH, ...HIT, ...SLAM, ...DEBRIS, ...GLASS];
 
 const _p = new THREE.Vector3();
 const _v = new THREE.Vector3();

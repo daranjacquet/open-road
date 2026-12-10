@@ -771,7 +771,7 @@ export class Game {
     }
     if (flying && plane) {
       hud.updateFlight(plane, this.flightCmd.brake, now);
-      audio.updateAircraft(plane.aircraft, now, hud.flight.stallWarning, this.hearing());
+      audio.updateAircraft(plane.aircraft, now, hud.flight.stallWarning, this.hearing(), plane.view, rig.airMode === 'cockpit');
     } else {
       hud.update(player, now);
       if (this.canBoard()) hud.hint('Enter', 'Fly the F-16');

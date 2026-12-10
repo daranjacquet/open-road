@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ENGINES, EngineSynth, type EngineInput } from '../src/audio/engineSynth';
+import { JetSynth, type JetInput } from '../src/audio/jetSynth';
 
 const SR = 48000;
 
@@ -73,4 +74,45 @@ describe('engine synthesiser', () => {
     const ms = performance.now() - t0;
     expect(ms).toBeLessThan(2000 / 8);
   });
+
+  it('a propeller buzzes at its blade-passing rate', () => {
+    // SR22: three blades at 2400 rpm pass 120 times a second.
+    const x = render('sr22', { rpm: 2400, throttle: 1, idleRpm: 700, redlineRpm: 2700 }, 1.5);
+    expect(power(x, 120)).toBeGreaterThan(power(x, 97) * 4);
+  });
 });
+
+function jet(input: Partial<JetInput>, seconds: number): Float32Array {
+  const syn = new JetSynth(SR, 2);
+  syn.set({ spool: 0, running: true, reheat: 0, front: 0.2, ...input });
+  const out = new Float32Array(Math.floor(SR * seconds));
+  const blk = new Float32Array(128);
+  for (let i = 0; i < out.length; i += 128) {
+    syn.render(blk);
+    out.set(blk.subarray(0, Math.min(128, out.length - i)), i);
+  }
+  return out.subarray(Math.floor(SR * 0.5));
+}
+
+describe('jet synthesiser', () => {
+  it('stays finite and bounded, idle to full reheat, running or not', () => {
+    for (const input of [{ spool: 0 }, { spool: 1, reheat: 1 }, { spool: 0.5, running: false }, { spool: 1, front: 1 }]) {
+      for (const v of jet(input, 1)) expect(Number.isFinite(v) && Math.abs(v) <= 1).toBe(true);
+    }
+  });
+
+  it('gets louder with power, and louder again with the afterburner', () => {
+    const idle = rms(jet({ spool: 0 }, 1.5));
+    const mil = rms(jet({ spool: 1 }, 1.5));
+    const ab = rms(jet({ spool: 1, reheat: 1 }, 1.5));
+    expect(mil).toBeGreaterThan(idle * 2.5);
+    expect(ab).toBeGreaterThan(mil * 1.4);
+  });
+
+  it('buzz-saws at full power from in front: the fan shaft\'s harmonics', () => {
+    // Full spool: the shaft turns at 135 Hz.
+    const x = jet({ spool: 1, front: 1 }, 2);
+    expect(power(x, 135 * 3)).toBeGreaterThan(power(x, 135 * 3.5) * 3);
+  });
+});
+

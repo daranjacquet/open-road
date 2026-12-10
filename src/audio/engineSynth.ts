@@ -45,6 +45,8 @@ export interface EngineProfile {
   whine: number;
   /** Lumpy idle: how much the revs hunt round idle (a big cam). */
   lope: number;
+  /** An aircraft's propeller: its blades and how loud their passing buzz is. */
+  prop?: { blades: number; level: number };
   /** Saturation (loud engines clip a little) and output gain. */
   drive: number;
   gain: number;
@@ -120,6 +122,30 @@ export const ENGINES: Record<string, EngineProfile> = {
     lope: 0.1,
     drive: 1.8,
     gain: 0.75,
+  },
+  // The SR22's flat six (firing 1-4-5-2-3-6, even), short unsilenced stacks, a three-blade propeller.
+  sr22: {
+    firing: [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6],
+    bank: [0, 1, 0, 1, 0, 1],
+    pipes: [0.75, 0.8],
+    spread: 0.1,
+    jitter: 0.08,
+    muffler: 5200,
+    mufflerQ: 0.8,
+    body: 110,
+    bodyGain: 4,
+    rasp: 0.6,
+    intake: 0.2,
+    intakePipe: 0.5,
+    mech: 0.45,
+    turbo: 0,
+    flutter: false,
+    pops: 0.03,
+    whine: 0,
+    lope: 0.25,
+    prop: { blades: 3, level: 0.55 },
+    drive: 1.5,
+    gain: 0.9,
   },
 };
 
@@ -302,6 +328,8 @@ export class EngineSynth {
   private knock = 0;
   private turboPhase = 0;
   private whinePhase = 0;
+  private propPhase = 0;
+  private readonly washBp: Biquad;
   private lopeT = 0;
   private env = 0;
   private lastHalf = 0;
@@ -334,6 +362,7 @@ export class EngineSynth {
     this.knockRes = new Biquad(sr, 'bandpass', 2350, 14);
     this.bovBp = new Biquad(sr, 'bandpass', 2100, 1.6);
     this.hissBp = new Biquad(sr, 'bandpass', 4200, 1.2);
+    this.washBp = new Biquad(sr, 'bandpass', 900, 0.7);
   }
 
   set(input: EngineInput): void {
@@ -450,6 +479,17 @@ export class EngineSynth {
         this.whinePhase += (inp.shaft / 60) * 19 / sr;
         if (this.whinePhase > 1) this.whinePhase -= 1;
         y += Math.sin(this.whinePhase * 2 * Math.PI) * 0.012 * p.whine * inp.whine * (0.4 + this.thr);
+      }
+
+      // Propeller: each blade sweeping past (a buzz rich in harmonics) and the air it throws back.
+      if (p.prop) {
+        this.propPhase += ((rpm / 60) * p.prop.blades) / sr;
+        if (this.propPhase > 1) this.propPhase -= 1;
+        const d = this.propPhase - 0.5;
+        const blade = Math.exp(-(d * d) / 0.006) - 0.19;
+        const spin = Math.min(1.2, rpm / Math.max(1, inp.redlineRpm));
+        const push = spin * spin * (0.35 + 0.65 * this.thr) * p.prop.level;
+        y += blade * push * 0.5 + this.washBp.run(noise) * push * (0.6 + blade) * 0.35;
       }
 
       y = this.dc.run(y) * p.gain;
