@@ -81,8 +81,11 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
   - City (`facades.ts`): facades at 32 px/m with windows set back (normal map: reveals, sills,
     lintels, frames, mullions), reflective glass (roughness/metalness map), blinds and curtains;
     cornices and parapets, string courses over the shops, stone plinths in geometry.
-  - Still plain: the shopfronts' canvas, the suburbs' houses, the warehouses, the villages, the
-    airport's buildings, the stunt park.
+  - Shopfronts: glazing set back between stone pilasters, frames, stallrisers, signs (generic
+    trades), lit shelves inside; striped awnings with a scalloped valance in geometry.
+  - Houses: plaster with louvred shutters, framed windows and stone sills, a stone plinth, a
+    chimney. Warehouses: profiled steel sheet in relief, roller doors, personnel doors, roof lights.
+  - Still plain: the villages, the airport's buildings, the metro's concrete, the stunt park.
 - Performance (pane at pixel ratio 2, 951 x 1081): about 5.5 ms per frame without effects, 8 to 12 ms
   with them; about 5.5 million triangles in view, mostly tree impostors.
 

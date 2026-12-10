@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { glowAtNight, windowGlow } from '../render/glow';
-import { drawPhoto, photo } from '../render/photo';
+import { photo } from '../render/photo';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { isCityStreet, type CityPlan, type Lot } from './cityplan';
 import { buildCarPark, buildPlaza } from './cityextras';
@@ -11,7 +11,7 @@ import type { RoadLine } from './roadline';
 import { cellTop, lampHead } from './roads';
 import { rect, Skyscrapers, twinTower, type Band, type Poly, type TowerSpec } from './skyscrapers';
 import { ASPHALT, type SurfaceMap } from './surface';
-import { facadeMaps } from './facades';
+import { awningTexture, facadeMaps, houseMaps, shedMaps, shopMaps } from './facades';
 
 /** Deterministic random numbers (the city is the same on every load). */
 function rng(seed: number): () => number {
@@ -42,42 +42,6 @@ type Facade = 'glass' | 'office' | 'brick' | 'concrete';
 const TILE_W = 16;
 const TILE_H = 14;
 
-function facadeTexture(kind: Facade, seed: number): THREE.CanvasTexture {
-  const r = rng(seed);
-  return canvasTex(256, 224, (g) => {
-    // The wall: a photo (16 m by 14 m of it), plaster for offices, brick, bare concrete; glass towers
-    // keep their spandrels.
-    if (kind === 'glass') {
-      g.fillStyle = '#5b6c7d';
-      g.fillRect(0, 0, 256, 224);
-    } else if (kind === 'office') drawPhoto(g, 'white_plaster_rough_01', 0, 0, 256, 224, '#e2d8c4', 4, 4);
-    else if (kind === 'brick') drawPhoto(g, 'brick_wall_02', 0, 0, 256, 224, '#ffffff', 6, 5);
-    else drawPhoto(g, 'concrete_wall_003', 0, 0, 256, 224, '#d0ccc4', 4, 4);
-    for (let fy = 0; fy < 4; fy++) {
-      for (let wx = 0; wx < 4; wx++) {
-        const x = wx * 64;
-        const y = fy * 56;
-        if (kind === 'glass') {
-          const v = 70 + r() * 50;
-          g.fillStyle = `rgb(${v * 0.75},${v * 0.95},${v * 1.25})`;
-          g.fillRect(x + 2, y + 6, 60, 48);
-          g.fillStyle = 'rgba(255,255,255,0.08)';
-          g.fillRect(x + 2, y + 6, 60, 14);
-        } else {
-          const lit = r() < 0.12;
-          const v = lit ? 190 + r() * 40 : 35 + r() * 30;
-          g.fillStyle = lit ? `rgb(${v},${v * 0.92},${v * 0.7})` : `rgb(${v},${v * 1.05},${v * 1.15})`;
-          const ww = kind === 'office' ? 48 : 32;
-          g.fillRect(x + (64 - ww) / 2, y + 12, ww, 34);
-          g.fillStyle = 'rgba(0,0,0,0.18)';
-          g.fillRect(x + (64 - ww) / 2, y + 44, ww, 4);
-        }
-      }
-      g.fillStyle = 'rgba(0,0,0,0.12)';
-      g.fillRect(0, fy * 56, 256, 3);
-    }
-  });
-}
 
 /** High-rises from this height (m) can come down, like the twin towers and the landmark. */
 const TOWER_H = 60;
@@ -107,54 +71,6 @@ function twinFacadeTexture(): THREE.CanvasTexture {
 
 /** Height of the shop storey at the foot of low and mid-rise buildings (m). */
 const SHOP_H = 4.5;
-
-/** Ground-floor shops: 8 m wide tile (two shopfronts), lit windows, awnings, signs. */
-function shopTexture(): THREE.CanvasTexture {
-  const r = rng(99);
-  return canvasTex(256, 144, (g) => {
-    g.fillStyle = '#3a3633';
-    g.fillRect(0, 0, 256, 144);
-    const colors = ['#b8322a', '#2a6fb8', '#2f8a4a', '#d89a1e', '#7a3a8a', '#1e8a8a'];
-    for (let s = 0; s < 2; s++) {
-      const x = s * 128;
-      g.fillStyle = colors[Math.floor(r() * colors.length)]!;
-      g.fillRect(x + 4, 6, 120, 22);
-      g.fillStyle = 'rgba(255,255,255,0.85)';
-      for (let k = 0; k < 6; k++) g.fillRect(x + 14 + k * 17, 13, 10, 8);
-      // Awning stripes.
-      g.fillStyle = colors[Math.floor(r() * colors.length)]!;
-      g.fillRect(x + 4, 30, 120, 12);
-      g.fillStyle = 'rgba(255,255,255,0.6)';
-      for (let k = 0; k < 120; k += 16) g.fillRect(x + 4 + k, 30, 8, 12);
-      // Window and door.
-      const warm = 200 + r() * 40;
-      g.fillStyle = `rgb(${warm},${warm * 0.85},${warm * 0.6})`;
-      g.fillRect(x + 10, 50, 80, 82);
-      g.fillStyle = 'rgba(40,30,20,0.35)';
-      for (let k = 0; k < 4; k++) g.fillRect(x + 16 + k * 19, 96, 12, 30);
-      g.fillStyle = '#20252b';
-      g.fillRect(x + 96, 54, 24, 82);
-      g.fillStyle = '#9fb4c4';
-      g.fillRect(x + 99, 58, 18, 40);
-    }
-  });
-}
-
-/** A house's wall: plaster, two windows a storey per 8 m (one tile = 8 m x 3 m). */
-function houseTexture(wall: string): THREE.CanvasTexture {
-  return canvasTex(128, 48, (g) => {
-    drawPhoto(g, 'white_plaster_rough_01', 0, 0, 128, 48, wall, 2, 1);
-    for (let k = 0; k < 2; k++) {
-      const x = 18 + k * 64;
-      g.fillStyle = '#f4f1ea';
-      g.fillRect(x - 3, 10, 34, 28);
-      g.fillStyle = '#3b4652';
-      g.fillRect(x, 13, 28, 22);
-      g.fillStyle = 'rgba(255,255,255,0.5)';
-      g.fillRect(x + 13, 13, 2, 22);
-    }
-  });
-}
 
 type Foot = Pick<Lot, 'x' | 'z' | 'ux' | 'uz' | 'hx' | 'hz'>;
 
@@ -234,6 +150,41 @@ class Mesher {
       const q = [c(a0, b0, outer), c(a1, b1, outer), c(a1, b1, inner), c(a0, b0, inner)];
       if (down) q.reverse();
       this.quad(q, [0, down ? -1 : 1, 0], [0, 0, 1, 0, 1, 0.1, 0, 0.1]);
+    }
+  }
+
+  /**
+   * Awnings over shopfronts on every face: one per 4 m from the face's left edge (where the shop
+   * tiles put their fronts), `keep` deciding which; sloping `out` m from the wall at `y`, dropping
+   * `drop`, with a scalloped valance. The cloth's row (of four in the texture) from `pick`.
+   */
+  awnings(f: Foot, y: number, out: number, drop: number, keep: () => boolean, pick: () => number): void {
+    const vx = -f.uz;
+    const vz = f.ux;
+    for (const [nx, nz, d, half] of [
+      [vx, vz, f.hz, f.hx],
+      [-vx, -vz, f.hz, f.hx],
+      [f.ux, f.uz, f.hx, f.hz],
+      [-f.ux, -f.uz, f.hx, f.hz],
+    ] as const) {
+      const ex = nz;
+      const ez = -nx;
+      const cx = f.x + nx * d;
+      const cz = f.z + nz * d;
+      for (let a = 2; a + 1.8 <= 2 * half; a += 4) {
+        if (!keep()) continue;
+        const row = Math.floor(pick() * 4);
+        const vTop = 1 - (row * 32) / 128;
+        const vHem = 1 - (row * 32 + 26) / 128;
+        const vEnd = 1 - (row * 32 + 32) / 128;
+        const s0 = -half + a - 1.7;
+        const s1 = -half + a + 1.7;
+        const p = (s: number, o: number, h: number): number[] => [cx + ex * s + nx * o, h, cz + ez * s + nz * o];
+        const ny = out / Math.hypot(out, drop);
+        const k = drop / Math.hypot(out, drop);
+        this.quad([p(s0, out, y - drop), p(s1, out, y - drop), p(s1, 0.02, y), p(s0, 0.02, y)], [nx * k, ny, nz * k], [0, vHem, 3.4 / 4, vHem, 3.4 / 4, vTop, 0, vTop]);
+        this.quad([p(s0, out, y - drop - 0.28), p(s1, out, y - drop - 0.28), p(s1, out, y - drop), p(s0, out, y - drop)], [nx, 0, nz], [0, vEnd, 3.4 / 4, vEnd, 3.4 / 4, vHem, 0, vHem]);
+      }
     }
   }
 
@@ -329,9 +280,20 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   });
   const wtcMat = new THREE.MeshStandardMaterial({ map: twinFacadeTexture(), color: 0xe8ebef, roughness: 0.32, metalness: 0.55 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x5d5f63, roughness: 0.95 });
-  const shopMat = glowAtNight(new THREE.MeshStandardMaterial({ map: shopTexture(), roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.12 }), 0.12, 0.9);
-  shopMat.emissiveMap = shopMat.map;
-  const houseMats = ['#e3d6b8', '#efe3a8', '#c9d3d6', '#e6c3a8'].map((c) => new THREE.MeshStandardMaterial({ map: houseTexture(c), roughness: 0.9, side: THREE.DoubleSide }));
+  // Shopfronts in relief (glazing set back between stone pilasters), lit inside, awnings over some.
+  const shopMats = [99, 131].map((sd) => {
+    const shop = shopMaps(sd);
+    return glowAtNight(
+      new THREE.MeshStandardMaterial({ map: shop.map, normalMap: shop.normalMap, roughnessMap: shop.roughnessMap, metalnessMap: shop.roughnessMap, roughness: 1, metalness: 1, emissive: 0xffffff, emissiveMap: shop.glow }),
+      0.1,
+      0.9,
+    );
+  });
+  const awningMat = new THREE.MeshStandardMaterial({ map: awningTexture(7), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 });
+  const houseMats = ['#e3d6b8', '#efe3a8', '#c9d3d6', '#e6c3a8', '#f0ebe0', '#d9b99a'].map((c, k) => {
+    const f = houseMaps(c, 40 + k);
+    return new THREE.MeshStandardMaterial({ map: f.map, normalMap: f.normalMap, roughnessMap: f.roughnessMap, metalnessMap: f.roughnessMap, roughness: 1, metalness: 1, side: THREE.DoubleSide });
+  });
   const tileTex = canvasTex(64, 64, (g) => {
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, 64, 64);
@@ -345,7 +307,11 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     new THREE.MeshStandardMaterial({ map: photo('roof_slates_02', 'diff'), normalMap: photo('roof_slates_02', 'nor'), roughness: 0.8, side: THREE.DoubleSide }),
     new THREE.MeshStandardMaterial({ map: photo('clay_roof_tiles_02', 'diff'), normalMap: photo('clay_roof_tiles_02', 'nor'), color: 0xc8a898, roughness: 0.85, side: THREE.DoubleSide }),
   ];
-  const shedMat = new THREE.MeshStandardMaterial({ map: facadeTexture('concrete', 91), color: 0xc8c4ba, roughness: 0.9 });
+  // Warehouses in profiled steel sheet, a few colours.
+  const shedMats = ['#a9b0b4', '#7f97a8', '#b9b4a6', '#6f8a76'].map((c, k) => {
+    const f = shedMaps(c, 70 + k);
+    return new THREE.MeshStandardMaterial({ map: f.map, normalMap: f.normalMap, roughnessMap: f.roughnessMap, metalnessMap: f.roughnessMap, roughness: 1, metalness: 1 });
+  });
   // Cornices, string courses and parapet caps in pale stone; the plinths in a darker one.
   const trimMat = new THREE.MeshStandardMaterial({ map: photo('white_plaster_rough_01', 'diff'), normalMap: photo('white_plaster_rough_01', 'nor'), color: 0xd9d4c8, roughness: 0.8 });
   const plinthMat = new THREE.MeshStandardMaterial({ map: photo('rustic_stone_wall', 'diff'), normalMap: photo('rustic_stone_wall', 'nor'), color: 0xb0aaa0, roughness: 0.9 });
@@ -425,13 +391,30 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     if (l.kind === 'house') {
       const wall = houseMats[l.facade % houseMats.length]!;
       mesher(l.x, l.z, wall).walls(l, l.base, top, 8, 3, 0);
-      mesher(l.x, l.z, tileRoofs[l.facade % tileRoofs.length]!).pitched(l, top, Math.min(l.hx, l.hz) * 0.7, mesher(l.x, l.z, wall));
+      const rise = Math.min(l.hx, l.hz) * 0.7;
+      mesher(l.x, l.z, tileRoofs[l.facade % tileRoofs.length]!).pitched(l, top, rise, mesher(l.x, l.z, wall));
+      mesher(l.x, l.z, plinthMat).walls(l, l.base, l.ground + 0.5, 3, 3, 0, -0.05);
+      // A chimney through the roof, off the ridge.
+      if (rand() < 0.8) {
+        const along = (rand() - 0.5) * 1.2 * Math.max(l.hx, l.hz);
+        const deep = l.hx >= l.hz;
+        const cx = l.x + (deep ? l.ux : -l.uz) * along + (deep ? -l.uz : l.ux) * 0.8;
+        const cz = l.z + (deep ? l.uz : l.ux) * along + (deep ? l.ux : l.uz) * 0.8;
+        const ch = { x: cx, z: cz, ux: l.ux, uz: l.uz, hx: 0.35, hz: 0.45 };
+        mesher(l.x, l.z, wall).walls(ch, top + rise * 0.3, top + rise + 0.9, 8, 3, 0.1);
+        mesher(l.x, l.z, trimMat).walls(ch, top + rise + 0.9, top + rise + 1.05, 4, 1.5, 0, -0.06);
+        mesher(l.x, l.z, roofMat).top(ch, top + rise + 1.05, 2, -0.06);
+      }
       solid(l, l.base, top + 1);
       continue;
     }
     if (l.kind === 'warehouse') {
-      mesher(l.x, l.z, shedMat).walls(l, l.base, top, TILE_W * 1.5, TILE_H * 1.2);
+      // (The cladding's tile starts at the ground, where its doors are.)
+      const shed = shedMats[(l.facade + Math.round(l.x)) % shedMats.length]!;
+      if (l.ground - l.base > 0.2) mesher(l.x, l.z, plinthMat).walls(l, l.base, l.ground, 3, 3, 0, -0.05);
+      mesher(l.x, l.z, shed).walls(l, l.ground, top, 16, 12);
       mesher(l.x, l.z, roofMat).top(l, top, 8);
+      crown(l, top, 0, true);
       solid(l, l.base, top);
       continue;
     }
@@ -453,7 +436,8 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     // A stone plinth from the lowest ground (none under shopfronts, which come down to the street).
     if (l.ground - l.base > 0.2 || !shopH) mesher(l.x, l.z, plinthMat).walls(l, l.base, l.ground + (shopH ? 0 : 0.9), 3, 3, 0, -0.06);
     if (shopH) {
-      mesher(l.x, l.z, shopMat).walls(l, l.ground, l.ground + shopH, 8, SHOP_H);
+      mesher(l.x, l.z, shopMats[Math.round(l.x + l.z) % 2 ? 1 : 0]!).walls(l, l.ground, l.ground + shopH, 16, SHOP_H);
+      mesher(l.x, l.z, awningMat).awnings(l, l.ground + 3.3, 1.5, 0.75, () => rand() < 0.55, rand);
       course(l, l.ground + shopH - 0.1, 0.45, 0.22);
     }
     const from = l.ground + (shopH || 0.9);
