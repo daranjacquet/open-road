@@ -149,16 +149,19 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   lap('roads+places');
 
   // No tree in a building or a car park laid out after the trees were scattered.
-  const allTrees = new Float32Array(data.trees.length + town.olives.length + city.streetTrees.length);
-  allTrees.set(data.trees);
-  allTrees.set(town.olives, data.trees.length);
-  allTrees.set(city.streetTrees, data.trees.length + town.olives.length);
-  const vegetation = createVegetation(physics, clearOf(allTrees, [...city.landmarks, ...places.footprints, ...town.footprints, ...sites.footprints], 2), (x, z) => hm.heightAt(x, z));
+  // Nor on a road, a runway, a car park or a track (the trees came from the world plan's raster,
+  // which leaves the verges and whatever was laid out since): the street trees stand beside theirs.
+  const bare = bareGround(surface, world.roads);
+  const wild = new Float32Array(data.trees.length + town.olives.length);
+  wild.set(data.trees);
+  wild.set(town.olives, data.trees.length);
+  const allTrees = Float32Array.from([...offBare(wild, bare), ...city.streetTrees]);
+  const vegetation = createVegetation(physics, clearOf(allTrees, [...city.landmarks, ...places.footprints, ...town.footprints, ...sites.footprints], 2), (x, z) => hm.heightAt(x, z), bare);
   group.add(vegetation.group);
   // Rocks and plants (none in town, nor on the castle's knoll).
   const nature = createNature(physics, hm, data.splat, world.roads, (x, z) => {
     const c = CITY_AREA;
-    return (x > c.x0 - 30 && x < c.x1 + 30 && z > c.z0 - 30 && z < c.z1 + 30) || townReach(x, z) < 1.12 || plateauReach(CASTLE, x, z) < 1.1;
+    return (x > c.x0 - 30 && x < c.x1 + 30 && z > c.z0 - 30 && z < c.z1 + 30) || townReach(x, z) < 1.12 || plateauReach(CASTLE, x, z) < 1.1 || bare(x, z, 3);
   });
   group.add(nature.group);
   // Grass in relief, none in a building or car park laid out after it was painted.
@@ -291,6 +294,54 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     },
     inWater: (x, y, z) => water.isUnder(x, y, z),
   };
+}
+
+/**
+ * Ground nothing grows on, on the surface map's 2 m grid: every paved or dirt area laid out on it
+ * (runways, aprons, car parks, tracks, quarries) and every road with its shoulders. The test says
+ * whether any of it lies within `r` m of (x, z).
+ */
+function bareGround(surface: SurfaceMap, roads: RoadLine[]): (x: number, z: number, r: number) => boolean {
+  const { n, res, size } = surface;
+  const grid = Uint8Array.from(surface.data, (c) => (c ? 1 : 0));
+  const cellOf = (v: number): number => Math.floor((v + size / 2) / res);
+  for (const road of roads) {
+    const reach = road.def.width / 2 + 1.6;
+    const k = Math.ceil(reach / res);
+    const step = Math.max(1, Math.floor(res / road.ds));
+    for (let i = 0; i < road.n; i += step) {
+      const ci = cellOf(road.x[i]!);
+      const cj = cellOf(road.z[i]!);
+      for (let a = -k; a <= k; a++) {
+        for (let b = -k; b <= k; b++) {
+          if (a * a + b * b > (k + 0.5) ** 2) continue;
+          const ii = ci + a;
+          const jj = cj + b;
+          if (ii >= 0 && jj >= 0 && ii < n && jj < n) grid[jj * n + ii] = 1;
+        }
+      }
+    }
+  }
+  return (x, z, r) => {
+    const k = Math.ceil(r / res);
+    const ci = cellOf(x);
+    const cj = cellOf(z);
+    for (let a = -k; a <= k; a++) {
+      for (let b = -k; b <= k; b++) {
+        const ii = ci + a;
+        const jj = cj + b;
+        if (ii >= 0 && jj >= 0 && ii < n && jj < n && grid[jj * n + ii]) return true;
+      }
+    }
+    return false;
+  };
+}
+
+/** The trees (packed) whose trunk is not within 3.5 m of bare ground. */
+function offBare(trees: Float32Array, bare: (x: number, z: number, r: number) => boolean): number[] {
+  const keep: number[] = [];
+  for (let t = 0; t < trees.length; t += TREE_STRIDE) if (!bare(trees[t]!, trees[t + 2]!, 3.5)) for (let q = 0; q < TREE_STRIDE; q++) keep.push(trees[t + q]!);
+  return keep;
 }
 
 /** The trees (packed, TREE_STRIDE floats each) not within `margin` of any of these convex footprints. */

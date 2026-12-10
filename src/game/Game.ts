@@ -20,7 +20,14 @@ import { CARS, carById } from './catalog';
 import { buildParkedAircraft, F16, GameAircraft, PARKED } from './GameAircraft';
 import { GameCar, IDLE } from './GameCar';
 import { RaceSystem } from './race';
-import { Traffic } from './traffic';
+import { maskPaint, Traffic } from './traffic';
+
+/** Full cars kept ready for the traffic's wrecks, by model (saloons are the most common). */
+const WRECK_POOL: [string, number][] = [
+  ['sedan', 2],
+  ['offroad', 1],
+  ['supercar', 1],
+];
 
 export interface GameDeps {
   physics: Physics;
@@ -125,6 +132,9 @@ export class Game {
 
   /** Cars on the roads round the player. */
   readonly traffic: Traffic;
+  /** Stowed full cars for the traffic's wrecks, by model, and how many were built. */
+  private readonly wreckPool = new Map<string, GameCar[]>();
+  private readonly wrecksBuilt = new Map<string, number>();
 
   /** The player's headlights: on at night, in the rain and in fog. */
   private readonly beam = new THREE.SpotLight(0xfff0d8, 0, 140, 0.55, 0.45, 1.1);
@@ -159,6 +169,7 @@ export class Game {
     this.cars = [this.player, ...this.dummies];
     gs.scene.add(this.beam, this.beam.target);
     this.traffic = new Traffic(physics, gs.scene, deps.map.roads);
+    this.traffic.host = { take: (id, paint) => this.takeWreck(id, paint), give: (c) => this.giveWreck(c) };
     for (const c of this.dummies) this.hookTowers(c);
     this.race = new RaceSystem(deps.map.tracks, deps.hud, deps.map.stages);
     this.race.setCar(this.player.def.id);
@@ -722,6 +733,7 @@ export class Game {
     this.d.env.update(frameDt, now / 1000, gs.camera.position);
     this.traffic.level = this.d.env.settings.traffic;
     this.traffic.update(frameDt, flying && plane ? plane.view.pos : player.view.pos);
+    this.warmWrecks();
     gs.shelter(this.shelter);
     this.lights(flying);
     plane?.detail(gs.camera.position);
@@ -810,6 +822,50 @@ export class Game {
     this.d.map.update(this.simTime, gs.camera, this.player.view.pos);
     gs.followSun(gs.camera.position);
     gs.render();
+  }
+
+  /**
+   * Full cars for the traffic's wrecks, built in the background (one a frame, once the car models are
+   * in) and kept stowed: a traffic car about to be hit is swapped for one in under a millisecond.
+   */
+  private warmWrecks(): void {
+    if (this.d.env.settings.traffic <= 0) return;
+    for (const [id, n] of WRECK_POOL) {
+      if ((this.wrecksBuilt.get(id) ?? 0) >= n) continue;
+      if (!getCarTemplate(id)) return;
+      // Its own paint material (repainted for each wreck), parked out of the world.
+      const car = new GameCar(this.d.physics, this.d.gs.scene, carById(id), 0, 0, 0, 0xffffff);
+      car.stowed = true;
+      this.cars.push(car);
+      this.wrecksBuilt.set(id, (this.wrecksBuilt.get(id) ?? 0) + 1);
+      if (!this.wreckPool.has(id)) this.wreckPool.set(id, []);
+      this.wreckPool.get(id)!.push(car);
+      return;
+    }
+  }
+
+  private takeWreck(id: string, paint: number): GameCar | null {
+    const car = this.wreckPool.get(id)?.pop();
+    if (!car) return null;
+    car.model.root.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (!mat || mat.name !== 'paint') return;
+      // Painted into its textures (the supercar): masked like the traffic's, in this colour.
+      if (mat.map && !mat.userData['masked']) {
+        mat.userData['masked'] = true;
+        maskPaint(mat, 'diffuse * 0.85');
+      }
+      mat.color.setHex(paint);
+    });
+    car.repair();
+    car.stowed = false;
+    return car;
+  }
+
+  private giveWreck(car: GameCar): void {
+    car.repair();
+    car.stowed = true;
+    this.wreckPool.get(car.def.id)!.push(car);
   }
 
   /** `window.game`: the handle the automated browser checks drive the game with. */

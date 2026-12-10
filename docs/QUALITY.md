@@ -32,10 +32,22 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
   nettles, shrubs by habitat, refilled round the camera, colliders for the big rocks.
 
 - Traffic (`src/game/traffic.ts`): the player's three cars, simplified for traffic by
-  `node scripts/build-traffic.mjs` (wheels hung on the axles from the car configs, joined by
-  material, about 6k to 11k triangles), repainted car by car with instance colours (the supercar's
-  paint is in its specular colour map: used as a mask), lamp textures lit at night. Box cars stand
-  in until the models are in. Each shape draws only up to its highest slot in use.
+  `node scripts/build-traffic.mjs` (body joined by material, about 8k to 13k triangles, the four
+  wheels kept apart and tagged with where they hang at rest), repainted car by car with instance
+  colours (the supercar's paint is in its specular colour map: used as a mask), lamp textures lit at
+  night. The wheels roll with the car's speed (four instance matrices a car). Heading, side offset
+  and slope are interpolated between the road's samples (no stepping in bends). Cars give way to
+  cars crossing their path from another road (not on a bridge above), and at the end of a road carry
+  on along the road it meets, or turn back at a dead end. Box cars stand in until the models are in.
+  Each shape draws only up to its highest slot in use.
+- Traffic damage: a traffic car about to be hit is swapped for a full car of the same model (crumple
+  zones, dents, parts coming off, its paint), taken from a pool of stowed cars built in the background
+  one a frame once the car models are in (2 saloons, a 4x4, a supercar). The swap costs under a
+  millisecond; a full car only costs physics while it is a wreck. The wreck is put back in the pool
+  when out of sight or after 90 s. With the pool empty, the wreck is the old box body.
+- Vegetation: no trees, understory, plants or rocks on roads (stamped at half their width plus
+  1.6 m) or on painted surfaces (runway, aprons, car parks, tracks); trees keep 3.5 m off them.
+  Street trees on city pavements are left where they are.
 - Street lamps: domed heads with a glowing diffuser (city and mountain roads); Poly Haven lanterns
   (`street_lamp_01`, preloaded by `src/render/models.ts`) along the old towns' paved streets, knocked
   over like the other lamps, those standing in a wall removed when the world settles.

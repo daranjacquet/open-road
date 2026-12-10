@@ -163,7 +163,13 @@ function speciesOf(trees: Float32Array, t: number): number {
  * broadleaves' full models (thinned leaves, simplified wood) in their place. Colliders come from a
  * small pool that follows the player.
  */
-export function createVegetation(physics: Physics, trees: Float32Array, heightAt: (x: number, z: number) => number): Vegetation {
+export function createVegetation(
+  physics: Physics,
+  trees: Float32Array,
+  heightAt: (x: number, z: number) => number,
+  /** Ground nothing grows on (roads, runways, car parks): no understory there. */
+  bare: (x: number, z: number, r: number) => boolean = () => false,
+): Vegetation {
   const { RAPIER, world } = physics;
   const group = new THREE.Group();
   group.name = 'vegetation';
@@ -194,6 +200,7 @@ export function createVegetation(physics: Physics, trees: Float32Array, heightAt
     const r = 2 + h1 * 5;
     const x = trees[o]! + Math.cos(a) * r;
     const z = trees[o + 2]! + Math.sin(a) * r;
+    if (bare(x, z, 2.5)) continue;
     // Saplings under the conifers, shrubs under the broadleaves.
     const k = trees[o + 5]! === 0 ? Math.floor(h2 * 6) : 6 + Math.floor(((h2 * 7.31) % 1) * 5);
     under[k]!.push(x, heightAt(x, z) - 0.1, z, 0.7 + h1 * 0.7, h2 * 9);
