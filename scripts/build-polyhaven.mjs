@@ -29,7 +29,7 @@ const BUDGET = {
   rock: { leaves: 0, solid: 1800, tex: 1024 },
   stump: { leaves: 0, solid: 1500, tex: 512 },
   log: { leaves: 0, solid: 1500, tex: 512 },
-  lamp: { leaves: 0, solid: 2500, tex: 512 },
+  lamp: { leaves: 0, solid: 1000, tex: 512 },
   barrier: { leaves: 0, solid: 800, tex: 512 },
 };
 

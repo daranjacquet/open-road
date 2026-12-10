@@ -132,7 +132,7 @@ export class Traffic {
 
   private instanced(g: THREE.BufferGeometry, mat: THREE.Material): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(g, mat, MAX);
-    mesh.count = MAX;
+    mesh.count = 0;
     mesh.frustumCulled = false;
     mesh.castShadow = mat !== this.lights && !(mat as THREE.MeshStandardMaterial).transparent;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -305,7 +305,9 @@ export class Traffic {
     const sh = this.shapes[c.shape]!;
     this.m.makeScale(0, 0, 0);
     for (const im of sh.parts) im.setMatrixAt(c.slot, this.m);
+    // Slots handed out lowest first, so each shape draws only up to its highest one in use.
     this.free[c.shape]!.push(c.slot);
+    this.free[c.shape]!.sort((a, b) => b - a);
     this.cars.splice(this.cars.indexOf(c), 1);
   }
 
@@ -418,7 +420,14 @@ export class Traffic {
       const sh = this.shapes[c.shape]!;
       for (const im of sh.parts) im.setMatrixAt(c.slot, this.m);
     }
-    for (const sh of this.shapes) for (const im of sh.parts) im.instanceMatrix.needsUpdate = true;
+    const used = this.shapes.map(() => 0);
+    for (const c of this.cars) used[c.shape] = Math.max(used[c.shape]!, c.slot + 1);
+    this.shapes.forEach((sh, k) => {
+      for (const im of sh.parts) {
+        im.count = used[k]!;
+        im.instanceMatrix.needsUpdate = true;
+      }
+    });
   }
 
   get count(): number {

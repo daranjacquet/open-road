@@ -31,12 +31,23 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
 - Rocks and plants (`nature.ts`): scanned boulders, mossy rock sets, stones, stumps, logs, ferns,
   nettles, shrubs by habitat, refilled round the camera, colliders for the big rocks.
 
+- Traffic (`src/game/traffic.ts`): the player's three cars, simplified for traffic by
+  `node scripts/build-traffic.mjs` (wheels hung on the axles from the car configs, joined by
+  material, about 6k to 11k triangles), repainted car by car with instance colours (the supercar's
+  paint is in its specular colour map: used as a mask), lamp textures lit at night. Box cars stand
+  in until the models are in. Each shape draws only up to its highest slot in use.
+- Street lamps: domed heads with a glowing diffuser (city and mountain roads); Poly Haven lanterns
+  (`street_lamp_01`, preloaded by `src/render/models.ts`) along the old towns' paved streets, knocked
+  over like the other lamps, those standing in a wall removed when the world settles.
+- Montalto's cypresses: lumpy spindles (lathe with jittered clumps) with a leafy normal map.
+- City street trees: scanned broadleaves through the vegetation (impostors far, models near).
+- Performance (pane at pixel ratio 2, 951 x 1081): about 5.5 ms per frame without effects, 8 to 12 ms
+  with them; about 5.5 million triangles in view, mostly tree impostors.
+
 ## Still to do
 
-- Traffic: the player's car models (sedan, offroad, supercar) instead of boxes, repainted per car
-  (material `paint`), lamps on their bounding box (`src/game/traffic.ts`, see `getCarTemplate`).
-- Check the soft-light facades and darker leaves in the game; tune plant density and sizes.
-- Street lamps (street_lamp_01/02 models are built but not used yet), cypresses.
-- Performance check with the real game loop (the browser pane was hidden: use the gl.finish bench).
-- Tests, docs (README), commit, merge into main, Pages deploy.
+- `street_lamp_02` (a wall lantern) is built but not placed (it needs the facades' positions).
+- Load time: about 14 s to a playable world in the production build (app's pane), of which about
+  6 s generating the terrain in the worker (that step is unchanged by this pass); caching the
+  generated world would cut it.
 - The twin towers stay as they are (skyscrapers.ts and `twinTower()` are not to be changed).

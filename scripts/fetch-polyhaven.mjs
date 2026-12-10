@@ -1,3 +1,4 @@
+/* global fetch */
 // Download the CC0 assets listed in scripts/assets.json from Poly Haven into art/polyhaven/<id>/
 // (raw, not committed): textures as 1k JPG (colour, OpenGL normal, AO/rough/metal), models as glTF
 // with 1k textures. Usage: node scripts/fetch-polyhaven.mjs [id ...]
