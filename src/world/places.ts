@@ -313,6 +313,8 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   };
   village('Fishing village', ['fishing-high-street', 'fishing-cross-street'], 125, false, 31);
   village('Farming village', ['farming-village', 'farming-lane', 'farm-track'], 135, true, 47);
+  village('Castelvecchio', ['castelvecchio-street', 'castelvecchio-lane'], 125, false, 53);
+  village('Pineta', ['pineta-street', 'pineta-lane'], 125, false, 59);
 
   // ---- harbour: a wooden jetty out into the lake (drivable), moored boats ----
   {

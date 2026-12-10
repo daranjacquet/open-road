@@ -9,7 +9,7 @@ import { drawOverview, type Overview } from './overview';
 import { buildPlaces, placeMaterials } from './places';
 import { createSecrets, type Secrets } from './secrets';
 import { buildSites } from './sites';
-import { buildHillTown } from './hilltown';
+import { buildCastle, buildHillTown } from './hilltown';
 import { squareBounds } from './hilltown-plan';
 import type { RoadLine } from './roadline';
 import { buildRoads, HIGHWAY, roadMaterials } from './roads';
@@ -133,6 +133,10 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   group.add(places.group);
   const town = buildHillTown(physics, hm, world.roads, placeMats);
   group.add(town.group);
+  const castle = buildCastle(physics, hm, world.roads);
+  group.add(castle.group);
+  town.footprints.push(...castle.footprints);
+  town.spots.push(...castle.spots);
   const built = [...data.city.lots.map((l) => corners(l)), ...city.landmarks, ...places.footprints, ...town.footprints];
   const sites = buildSites(physics, hm, world.roads, surface, placeMats, built);
   group.add(sites.group);
@@ -194,6 +198,8 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     spot('Fishing harbour'),
     spot('Fishing village'),
     spot('Farming village'),
+    spot('Castelvecchio'),
+    spot('Pineta'),
     ...town.spots,
     spot('Petrol station'),
     spot('Airfield runway'),

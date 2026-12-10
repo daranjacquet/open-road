@@ -166,3 +166,30 @@ of boxes would do) on the pads of `layout.ts`, with their roads in `layout.ts` (
 - Cost: render time per view (dev build, 951 x 1081 at pixel ratio 1.5) about the
   same as before (1.3 to 3.3 ms), 120 fps in the meadow with the grass (display cap), CPU 3 ms a
   frame.
+
+## New places (December 2026, after phase 5)
+
+The south and north were too empty: more to explore and more roads to drive, never straight.
+
+- Montalto, a hill town (`hilltown-plan.ts`, `hilltown.ts`): a hill with a plateau added to the
+  relief (`HILLS` in island.ts; the baked routes stay as they were, the planner never went there),
+  streets laid out on it in the town's own frame (u along the plateau, w across): the corso from
+  the west gate to the east gate, the wall streets forking off it inside each gate, six cross lanes
+  between them, two inner streets; stone setts (`RoadDef.setts`), 6 to 8 m wide (drivable). Street
+  ends snap to the nearest street (`RoadDef.snap`). Terraced houses along both sides of every street
+  and rows behind them, stone bases on the slope; the square (paved, the terrain too), church, bell
+  tower, fountain, town hall and tower; walls with a fortified gate wherever a road comes in;
+  vineyards in rows on the south flank, olive groves, cypresses along the road up; no woods on the
+  upper flanks.
+- Roads to it (planned, after every other road so nothing else moved): from the foothills rally's
+  interchange (`via`), to the south coast road, to the Grand Prix circuit road, to the coast road
+  by the city.
+- North-east: a castle knoll (second entry of `HILLS`) with the ruined castle (broken curtain wall,
+  round towers, keep), the hamlet of Castelvecchio, the castle road from a new highway interchange
+  through the hamlet to the village road, a lane up to the castle.
+- North: the hamlet of Pineta, its road from the touge's interchange (`via`) on to the north coast.
+- Level crossings meet at the very crossing point (between two samples), and the fades back onto
+  close crossings never reach the next one (the town's streets cross every 40 m).
+- Bridge piers never stand on a road below; the one in a highway's central reserve runs along the
+  highway (a slanted bridge turned it across a carriageway).
+- The metro's piers are kept clear of street trees, forest and grass.

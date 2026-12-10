@@ -4,7 +4,7 @@
  * and the tyre grip read the same numbers.
  */
 import { CITY_AREA } from './cityplan';
-import { townReach } from './hilltown-plan';
+import { CASTLE, plateauReach, townReach } from './hilltown-plan';
 import type { Heightmap } from './heightmap';
 import type { RoadLine } from './roadline';
 import { DRIFT, PADS, padDistance, PLACES, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from './layout';
@@ -25,8 +25,10 @@ export function forestDensity(x: number, z: number, h: number, ny: number, n = f
   const cx = Math.max(CITY.x0 - x, 0, x - CITY.x1);
   const cz = Math.max(CITY.z0 - z, 0, z - CITY.z1);
   base *= smoothstep(0, 120, Math.hypot(cx, cz));
-  // Montalto's plateau is built over, its walls standing clear above the woods on the flanks.
-  base *= smoothstep(1.02, 1.2, townReach(x, z));
+  // Montalto's plateau is built over and its upper flanks farmed (vines, olives): the woods start
+  // lower down.
+  base *= smoothstep(1.9, 2.5, townReach(x, z));
+  base *= smoothstep(1.1, 1.6, plateauReach(CASTLE, x, z));
   const d = base * smoothstep(0.38, 0.56, n + base * 0.3);
   return d * smoothstep(0.6, 0.78, ny);
 }

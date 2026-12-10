@@ -677,34 +677,39 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       const b = Math.min(road.n - 1, j + 1);
       decks.push(deckGeometry(road, a, b));
       const spacing = Math.round(28 / ds);
-      // Never a pier on a road below (an overpass): one in the highway's central reserve instead.
-      const under = road.def.overpass ? roads.filter((o) => (o.def.lanes ?? 1) >= 2) : (road.def.lanes ?? 1) >= 2 ? roads.filter((o) => o.def.beneath) : [];
+      // Never a pier on a road below (the pier is a wall across the deck: none of it on the other
+      // road's asphalt or shoulder); an overpass gets one in the highway's central reserve instead.
+      const under = roads.filter((o) => o !== road);
       const below = (k: number): boolean =>
         under.some((o) => {
           const q = o.nearest(road.x[k]!, road.z[k]!);
-          return q.dist < o.def.width / 2 + 1.5 && o.y[q.i]! < road.y[k]! - 3;
+          return q.dist < o.def.width / 2 + hw * 0.7 + 2.5 && o.y[q.i]! < road.y[k]! - 3;
         });
-      const piers: number[] = [];
-      for (let k = i + Math.round(spacing / 2); k < j; k += spacing) if (!below(k)) piers.push(k);
-      for (const o of road.def.overpass ? under : []) {
+      // (Each pier: its sample, and which way its width runs: across the deck, or along the
+      // highway in its central reserve, wherever the bridge crosses it at a slant.)
+      const piers: { k: number; yaw: number }[] = [];
+      for (let k = i + Math.round(spacing / 2); k < j; k += spacing) if (!below(k)) piers.push({ k, yaw: Math.atan2(road.tx[k]!, road.tz[k]!) });
+      for (const o of road.def.overpass ? under.filter((h) => (h.def.lanes ?? 1) >= 2) : []) {
         let best = -1;
         let bd = 2;
+        let at = 0;
         for (let k = i; k < j; k++) {
-          const d = o.nearest(road.x[k]!, road.z[k]!).dist;
-          if (d < bd) {
-            bd = d;
+          const q = o.nearest(road.x[k]!, road.z[k]!);
+          if (q.dist < bd) {
+            bd = q.dist;
             best = k;
+            at = q.i;
           }
         }
-        if (best >= 0) piers.push(best);
+        // Width along the highway: a wall across its carriageways turned the deck's way.
+        if (best >= 0) piers.push({ k: best, yaw: Math.atan2(o.leftX(at), o.leftZ(at)) });
       }
-      for (const k of piers) {
+      for (const { k, yaw } of piers) {
         if (susp && k >= susp.start && k <= susp.end) continue;
         const top = road.y[k]! - 1.2;
         const ground = hm.heightAt(road.x[k]!, road.z[k]!) - 1;
         const h = top - ground;
         if (h < 1) continue;
-        const yaw = Math.atan2(road.tx[k]!, road.tz[k]!);
         const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
         pillars.push(new THREE.Matrix4().compose(new THREE.Vector3(road.x[k]!, ground + h / 2, road.z[k]!), q, new THREE.Vector3(hw * 1.2, h, 1.6)));
         world.createCollider(

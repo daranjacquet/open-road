@@ -91,7 +91,7 @@ function alongU(u0: number, u1: number, step: number, f: (u: number) => number):
  */
 export function townStreets(): RoadDef[] {
   const L = TOWN.L * GATE_U;
-  const defs: RoadDef[] = [street('corso', alongU(-L, L, 22, corsoW), 6.5)];
+  const defs: RoadDef[] = [street('corso', alongU(-L, L, 22, corsoW), 8)];
   for (const side of [-1, 1]) {
     // Out of the corso inside the gate, round under the wall, back into it inside the other gate.
     const u0 = -TOWN.L * 0.84;
@@ -100,7 +100,7 @@ export function townStreets(): RoadDef[] {
     pts.push(...alongU(-TOWN.L * 0.68, TOWN.L * 0.68, 24, (u) => muraW(u, side)));
     pts.push(townAt(TOWN.L * 0.77, muraW(TOWN.L * 0.77, side) * 0.6));
     pts.push(townAt(-u0, corsoW(-u0)));
-    defs.push(street(side < 0 ? 'mura-north' : 'mura-south', pts, 5.5));
+    defs.push(street(side < 0 ? 'mura-north' : 'mura-south', pts, 7));
   }
   CROSS_U.forEach((uc, k) => {
     const w0 = muraW(uc, -1);
@@ -113,11 +113,11 @@ export function townStreets(): RoadDef[] {
       const bend = j === 0 || j === n ? 0 : 6 * Math.sin(w / 23 + k * 1.7);
       pts.push(townAt(uc + bend, j === 0 ? w0 : j === n ? w1 : w));
     }
-    defs.push(street(`vicolo-${k + 1}`, pts, 4.6));
+    defs.push(street(`vicolo-${k + 1}`, pts, 6.2));
   });
   const ua = CROSS_U[0]!;
   const ub = CROSS_U[CROSS_U.length - 1]!;
-  for (const side of [-1, 1]) defs.push(street(side < 0 ? 'via-north' : 'via-south', alongU(ua, ub, 22, (u) => viaW(u, side)), 5));
+  for (const side of [-1, 1]) defs.push(street(side < 0 ? 'via-north' : 'via-south', alongU(ua, ub, 22, (u) => viaW(u, side)), 6.5));
   return defs;
 }
 
@@ -135,3 +135,16 @@ export function squareBounds(): [number, number, number, number] {
   const pts = [townAt(u0, w0), townAt(u1, w0), townAt(u1, w1), townAt(u0, w1)];
   return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 }
+
+/** How far out a world point lies on a hill, as a share of its plateau (1 on the plateau's edge). */
+export function plateauReach(hill: number, x: number, z: number): number {
+  const h = HILLS[hill]!;
+  const c = Math.cos(h.angle);
+  const s = Math.sin(h.angle);
+  const dx = x - h.x;
+  const dz = z - h.z;
+  return Math.hypot((dx * c + dz * s) / (h.long * h.plateau), (-dx * s + dz * c) / (h.r * h.plateau));
+}
+
+/** The ruined castle's knoll. */
+export const CASTLE = 1;

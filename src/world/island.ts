@@ -76,8 +76,11 @@ export interface Hill {
   plateau: number;
 }
 
-/** Montalto, the hill town in the south. */
-export const HILLS: Hill[] = [{ x: -750, z: 2250, h: 85, crown: 6, r: 560, long: 720, angle: 0.12, plateau: 0.29 }];
+/** Montalto, the hill town in the south; the knoll of the ruined castle in the north-east. */
+export const HILLS: Hill[] = [
+  { x: -750, z: 2250, h: 85, crown: 6, r: 560, long: 720, angle: 0.12, plateau: 0.29 },
+  { x: 1850, z: -1950, h: 52, crown: 3, r: 160, long: 200, angle: 0.4, plateau: 0.36 },
+];
 
 /** Height the hills add at (x, z). */
 export function hillHeight(x: number, z: number): number {

@@ -592,7 +592,7 @@ export const ROADS: RoadDef[] = [
     smoothing: 36,
     guardrails: true,
     snap: 12,
-    plan: { grade: 0.08, cell: 10, turn: 100, hairpin: 18, gap: 45, meander: 12 },
+    plan: { grade: 0.08, cell: 10, turn: 140, hairpin: 18, gap: 45 },
     points: [[...GATES.south], [-650, 2760], [-619, 3130]],
   },
   {
@@ -619,6 +619,107 @@ export const ROADS: RoadDef[] = [
     snap: 12,
     plan: { grade: 0.08, cell: 10, turn: 140, hairpin: 18, gap: 45 },
     points: [[...GATES.east], [-170, 1990], [470, 2140], [704, 2509]],
+  },
+
+  // ---- the north-east: the hamlet of Castelvecchio under the ruined castle -------------------------
+  {
+    id: 'castelvecchio-street',
+    name: 'Castelvecchio',
+    width: 6,
+    lines: false,
+    maxGrade: 0.1,
+    smoothing: 16,
+    points: [[2160, -1650], [2155, -1580], [2150, -1500], [2140, -1430], [2125, -1360]],
+  },
+  {
+    id: 'castelvecchio-lane',
+    name: 'Castelvecchio',
+    width: 6,
+    lines: false,
+    maxGrade: 0.1,
+    smoothing: 16,
+    points: [[2062, -1506], [2106, -1503], [2150, -1500], [2195, -1494], [2238, -1484]],
+  },
+  {
+    // From the island highway (an interchange of its own) up the north-east slopes, round under
+    // the castle's knoll, into the hamlet.
+    id: 'castle-road',
+    name: 'Castle road',
+    width: 7,
+    maxGrade: 0.09,
+    smoothing: 40,
+    ramps: 'start',
+    snap: 12,
+    plan: { grade: 0.07, hairpin: 18, meander: 12 },
+    points: [[2240, -2215], [2040, -1960], [2160, -1650]],
+  },
+  {
+    // On south out of the hamlet, down to the village road.
+    id: 'castelvecchio-road',
+    name: 'Castle road',
+    width: 6.5,
+    maxGrade: 0.09,
+    smoothing: 36,
+    snap: 12,
+    plan: { grade: 0.075, hairpin: 16, meander: 14 },
+    points: [[2125, -1360], [2120, -1010], [2006, -632]],
+  },
+  {
+    // Up from the hamlet in hairpins to the castle's gate.
+    id: 'castle-lane',
+    name: 'Castle lane',
+    width: 5,
+    lines: false,
+    maxGrade: 0.12,
+    smoothing: 24,
+    guardrails: true,
+    snap: 12,
+    plan: { grade: 0.1, cell: 10, turn: 100, hairpin: 14, gap: 35 },
+    points: [[2062, -1506], [1960, -1770], [1878, -1898]],
+  },
+
+  // ---- the north: the hamlet of Pineta between the highway and the coast ---------------------------
+  {
+    id: 'pineta-street',
+    name: 'Pineta',
+    width: 6,
+    lines: false,
+    maxGrade: 0.1,
+    smoothing: 16,
+    points: [[5, -2585], [2, -2642], [0, -2700], [-3, -2760], [-8, -2820]],
+  },
+  {
+    id: 'pineta-lane',
+    name: 'Pineta',
+    width: 6,
+    lines: false,
+    maxGrade: 0.1,
+    smoothing: 16,
+    points: [[-110, -2706], [-55, -2703], [0, -2700], [55, -2696], [110, -2689]],
+  },
+  {
+    // From the touge's interchange (its north roundabout) across the hills to the hamlet.
+    id: 'pineta',
+    name: 'Pineta road',
+    width: 7,
+    maxGrade: 0.09,
+    smoothing: 40,
+    ramps: 'start',
+    via: 'touge',
+    snap: 12,
+    plan: { grade: 0.07, hairpin: 18, meander: 14 },
+    points: [[-340, -2290], [-210, -2430], [5, -2585]],
+  },
+  {
+    // On north out of the hamlet, through the pines down to the north coast road.
+    id: 'pineta-coast',
+    name: 'Pineta road',
+    width: 6.5,
+    maxGrade: 0.09,
+    smoothing: 36,
+    snap: 12,
+    plan: { grade: 0.07, hairpin: 18, meander: 14 },
+    points: [[-8, -2820], [-120, -2990], [-164, -3152]],
   },
 ];
 

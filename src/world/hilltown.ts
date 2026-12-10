@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasTexture, gableRoof, rng, StaticBatch, tiledBox } from './batch';
 import type { Heightmap } from './heightmap';
 import { groundDecal, type PlaceMaterials } from './places';
 import type { RoadLine } from './roadline';
 import type { Physics } from '../core/physics';
-import { corsoW, SQUARE, TOWN, townAt, townLocal, townReach } from './hilltown-plan';
+import { CASTLE, corsoW, plateauReach, SQUARE, TOWN, townAt, townLocal, townReach } from './hilltown-plan';
+import { HILLS } from './island';
 
 export interface HillTown {
   group: THREE.Group;
@@ -357,6 +359,69 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
   }
 
   b.build(group);
+
+  // ---- vineyards in rows across the south flank, olive groves on the others ----
+  {
+    const vines: THREE.Matrix4[] = [];
+    const olives: THREE.Matrix4[] = [];
+    const mtx = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const steep = (x: number, z: number): boolean => Math.abs(ground(x + 2, z) - ground(x - 2, z)) > 1.6 || Math.abs(ground(x, z + 2) - ground(x, z - 2)) > 1.6;
+    // Plots: patches of the flank, decided by a coarse hash so they read as parcels.
+    const plot = (u: number, w: number): number => {
+      const a = Math.floor(u / 70);
+      const c2 = Math.floor(w / 55);
+      const h = Math.sin(a * 127.1 + c2 * 311.7) * 43758.5453;
+      return h - Math.floor(h);
+    };
+    for (let w = TOWN.W * 1.1; w < TOWN.W * 2.1; w += 2.8) {
+      for (let u = -TOWN.L * 2; u < TOWN.L * 2; u += 1.7) {
+        const reach = Math.hypot(u / TOWN.L, w / TOWN.W);
+        if (reach < 1.16 || reach > 2.1 || plot(u, w) < 0.35) continue;
+        const [x, z] = townAt(u, w);
+        if (steep(x, z) || !clear(x, z, 2.5)) continue;
+        q.setFromAxisAngle(up, -TOWN.angle);
+        vines.push(mtx.compose(new THREE.Vector3(x, ground(x, z), z), q, new THREE.Vector3(1, 0.9 + r() * 0.3, 1)).clone());
+      }
+    }
+    for (let k = 0; k < 2600 && olives.length < 900; k++) {
+      const a = r() * Math.PI * 2;
+      const f = 1.18 + r() * 0.9;
+      const u = TOWN.L * f * Math.cos(a);
+      const w = TOWN.W * f * Math.sin(a);
+      if (w > TOWN.W * 0.9 || plot(u + 33, w + 17) < 0.45) continue;
+      const [x, z] = townAt(u, w);
+      if (steep(x, z) || !clear(x, z, 4) || !free({ x, z, hx: 2.2, hz: 2.2, c: 1, s: 0 })) continue;
+      placed.push({ x, z, hx: 2.2, hz: 2.2, c: 1, s: 0 });
+      const sc = 0.8 + r() * 0.45;
+      q.setFromAxisAngle(up, r() * 6.3);
+      olives.push(mtx.compose(new THREE.Vector3(x, ground(x, z), z), q, new THREE.Vector3(sc, sc, sc)).clone());
+      footprints.push(corners({ x, z, hx: 1.5, hz: 1.5, c: 1, s: 0 }));
+    }
+    // A vine: a low leafy hedge piece on its post (rows of them make the vineyard).
+    const vine = new THREE.BoxGeometry(0.9, 1.3, 1.7).translate(0, 0.75, 0);
+    const vineMesh = new THREE.InstancedMesh(vine, std({ color: 0x4f6e2c, flatShading: true }), vines.length);
+    vines.forEach((v, k) => vineMesh.setMatrixAt(k, v));
+    // An olive: a short twisted trunk and a silvery, lumpy crown.
+    const olive = mergeGeometries([
+      new THREE.CylinderGeometry(0.22, 0.35, 1.8, 5).translate(0.1, 0.9, 0).toNonIndexed(),
+      new THREE.IcosahedronGeometry(2.1, 0).scale(1.2, 0.75, 1.1).translate(0, 2.7, 0),
+    ])!;
+    const oliveMesh = new THREE.InstancedMesh(olive, std({ color: 0x7c8a5e, flatShading: true }), olives.length);
+    olives.forEach((v, k) => oliveMesh.setMatrixAt(k, v));
+    const { RAPIER, world } = physics;
+    for (const o of olives) {
+      const p = new THREE.Vector3().setFromMatrixPosition(o);
+      world.createCollider(RAPIER.ColliderDesc.cylinder(0.9, 0.3).setTranslation(p.x, p.y + 0.9, p.z), b.body);
+    }
+    for (const im of [vineMesh, oliveMesh]) {
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.computeBoundingSphere();
+      group.add(im);
+    }
+  }
   const [cx, cz] = centre;
   const [fu] = townLocal(cx, cz);
   const [sx, sz] = townAt(fu - 30, corsoW(fu - 30));
@@ -366,4 +431,124 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
     paved,
     spots: [{ name: 'Montalto', x: sx, y: top, z: sz, yaw: Math.atan2(cx - sx, cz - sz) }],
   };
+}
+
+/**
+ * The ruined castle on its knoll in the north-east: a curtain wall round the top, broken down to a
+ * few metres in places and gone in others, round towers at its corners (one fallen to a stump), the
+ * square keep, a gateway where the lane comes up.
+ */
+export function buildCastle(physics: Physics, hm: Heightmap, roads: RoadLine[]): HillTown {
+  const group = new THREE.Group();
+  group.name = 'castle';
+  const b = new StaticBatch(physics);
+  const r = rng(911);
+  const hill = HILLS[CASTLE]!;
+  const footprints: [number, number][][] = [];
+  const ground = (x: number, z: number): number => hm.heightAt(x, z);
+  const L = hill.long * hill.plateau;
+  const W = hill.r * hill.plateau;
+  const c = Math.cos(hill.angle);
+  const sn = Math.sin(hill.angle);
+  const at = (u: number, w: number): [number, number] => [hill.x + c * u - sn * w, hill.z + sn * u + c * w];
+  const stone = new THREE.MeshStandardMaterial({
+    roughness: 0.95,
+    map: canvasTexture(128, 128, (g) => {
+      g.fillStyle = '#6f6a60';
+      g.fillRect(0, 0, 128, 128);
+      for (let y = 0; y < 128; y += 12) {
+        for (let x = (y / 12) % 2 ? -10 : 0; x < 128; x += 20 + Math.random() * 8) {
+          const k = Math.random() * 30;
+          g.fillStyle = `rgb(${120 + k},${114 + k},${100 + k})`;
+          g.fillRect(x + 1, y + 1, 18 + Math.random() * 6, 10);
+        }
+      }
+      // Moss and streaks.
+      for (let i = 0; i < 30; i++) {
+        g.fillStyle = `rgba(${Math.random() < 0.5 ? '60,80,40' : '40,36,30'},${0.1 + Math.random() * 0.15})`;
+        g.fillRect(Math.random() * 128, Math.random() * 128, 4 + Math.random() * 10, 10 + Math.random() * 30);
+      }
+    }),
+  });
+  const near = roads.filter((rd) => {
+    for (let i = 0; i < rd.n; i += 4) if (plateauReach(CASTLE, rd.x[i]!, rd.z[i]!) < 1.4) return true;
+    return false;
+  });
+  const clear = (x: number, z: number, margin: number): boolean => near.every((rd) => rd.nearest(x, z).dist > rd.def.width / 2 + margin);
+  const square = (x: number, z: number, h: number): [number, number][] => [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]];
+
+  // The curtain wall: 2 m thick, up to 10 m, broken down and gapped.
+  const N = 120;
+  const rim = (k: number): [number, number] => at(L * 0.96 * Math.cos((k / N) * Math.PI * 2), W * 0.96 * Math.sin((k / N) * Math.PI * 2));
+  let lastGate = -99;
+  for (let k = 0; k < N; k++) {
+    const [ax, az] = rim(k);
+    const [bx, bz] = rim(k + 1);
+    const x = (ax + bx) / 2;
+    const z = (az + bz) / 2;
+    if (!clear(x, z, 3)) {
+      if (k - lastGate > 3) {
+        // The gateway: two half-ruined towers either side of the lane.
+        for (const [tx, tz] of [rim(k - 1), rim(k + 3)]) {
+          const g0 = ground(tx, tz) - 1;
+          b.box(tx, g0 + 6, tz, 4.4, 12, 4.4, stone, hill.angle, 3);
+          footprints.push(square(tx, tz, 2.4));
+        }
+        lastGate = k;
+      }
+      continue;
+    }
+    // Ruined: here and there a breach, elsewhere the wall broken to some height.
+    if (r() < 0.13) continue;
+    const len = Math.hypot(bx - ax, bz - az) + 0.2;
+    const yaw = Math.atan2(bz - az, bx - ax);
+    const g0 = Math.min(ground(ax, az), ground(bx, bz)) - 1.2;
+    const h = 2.5 + r() * 8;
+    b.add(tiledBox(len, h + 1.2, 2, 3, 3), stone, x, g0 + (h + 1.2) / 2, z, -yaw);
+    b.collideBox(x, g0 + (h + 1.2) / 2, z, len / 2, (h + 1.2) / 2, 1, -yaw);
+    footprints.push(square(x, z, len / 2));
+  }
+  // Round towers at the four corners (one a stump).
+  [0.125, 0.375, 0.625, 0.875].forEach((f, k) => {
+    const [x, z] = at(L * 0.98 * Math.cos(f * Math.PI * 2), W * 0.98 * Math.sin(f * Math.PI * 2));
+    if (!clear(x, z, 4)) return;
+    const g0 = ground(x, z) - 1;
+    const h = k === 2 ? 4 : 15 + r() * 4;
+    b.add(new THREE.CylinderGeometry(4.2, 4.6, h, 14), stone, x, g0 + h / 2, z);
+    const { RAPIER, world } = physics;
+    world.createCollider(RAPIER.ColliderDesc.cylinder(h / 2, 4.5).setTranslation(x, g0 + h / 2, z), b.body);
+    if (k !== 2) for (let j = 0; j < 8; j++) b.add(new THREE.BoxGeometry(1.2, 1.2, 1.2), stone, x + Math.cos((j / 8) * Math.PI * 2) * 3.9, g0 + h + 0.6, z + Math.sin((j / 8) * Math.PI * 2) * 3.9, 0, 0, 0, false);
+    footprints.push(square(x, z, 4.6));
+  });
+  // The keep, at the back of the courtyard, crenellated.
+  {
+    const [x, z] = at(-L * 0.35, -W * 0.15);
+    const g0 = ground(x, z) - 1;
+    b.box(x, g0 + 13, z, 13, 26, 13, stone, -hill.angle, 3);
+    for (let j = -2; j <= 2; j++) {
+      for (const [p, q] of [
+        [j * 2.6, 6.2],
+        [j * 2.6, -6.2],
+        [6.2, j * 2.6],
+        [-6.2, j * 2.6],
+      ] as const) {
+        b.add(new THREE.BoxGeometry(1.3, 1.6, 1.3), stone, x + p * c - q * sn, g0 + 26.8, z + p * sn + q * c, -hill.angle, 0, 0, false);
+      }
+    }
+    footprints.push(square(x, z, 7));
+  }
+  // Fallen blocks in the grass.
+  for (let k = 0; k < 18; k++) {
+    const a = r() * Math.PI * 2;
+    const f = 0.3 + r() * 0.6;
+    const [x, z] = at(L * f * Math.cos(a), W * f * Math.sin(a));
+    if (!clear(x, z, 2)) continue;
+    const s = 0.8 + r() * 1.4;
+    b.box(x, ground(x, z) + s * 0.3, z, s * 1.4, s * 0.8, s, stone, r() * 3);
+  }
+  b.build(group);
+  const lane = roads.find((rd) => rd.def.id === 'castle-lane');
+  const end = lane ? lane.n - 1 - Math.round(15 / lane.ds) : 0;
+  const spots = lane ? [{ name: 'Ruined castle', x: lane.x[end]!, y: lane.y[end]!, z: lane.z[end]!, yaw: Math.atan2(hill.x - lane.x[end]!, hill.z - lane.z[end]!) }] : [];
+  return { group, footprints, paved: [], spots };
 }
