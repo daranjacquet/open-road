@@ -573,6 +573,7 @@ export const ROADS: RoadDef[] = [
     // plain and up the north flank in hairpins to the north gate.
     id: 'montalto',
     name: 'Montalto road',
+    stage: { name: 'Montalto hillclimb', start: 0.05, finish: 0.97 },
     width: 7,
     maxGrade: 0.09,
     smoothing: 40,
@@ -668,6 +669,7 @@ export const ROADS: RoadDef[] = [
     // Up from the hamlet in hairpins to the castle's gate.
     id: 'castle-lane',
     name: 'Castle lane',
+    stage: { name: 'Castle climb', start: 0.04, finish: 0.95 },
     width: 5,
     lines: false,
     maxGrade: 0.12,

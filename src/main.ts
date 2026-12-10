@@ -12,6 +12,7 @@ import { buildCarModel } from './render/car';
 import { loadCarTemplates } from './render/car/glb';
 import { AdaptiveResolution } from './render/quality';
 import { createScene } from './render/scene';
+import { Environment } from './world/environment';
 import { warmUp } from './render/warmup';
 import { Garage, PLANE_ID } from './ui/garage';
 import { Hud } from './ui/hud';
@@ -84,7 +85,8 @@ async function boot(): Promise<void> {
   audio.muted = false;
   mark('rig+audio');
 
-  const game = new Game({ physics, gs, map, input: new Input(), rig, hud, audio, debug, resolution, onFatal: showFatal });
+  const env = new Environment(gs, physics);
+  const game = new Game({ physics, gs, map, input: new Input(), rig, hud, audio, debug, resolution, env, onFatal: showFatal });
   mark('cars-built');
   hud.attachMap(map.overview, map.locations, (loc) => game.teleport(loc));
 
@@ -111,6 +113,34 @@ async function boot(): Promise<void> {
     .name('Resolution scale')
     .onChange((v: string) => (resolution.fixed = v === 'auto' ? null : Number(v)));
   gfx.close();
+  // Time of day, weather and traffic (saved).
+  const world = garage.gui.addFolder('World');
+  const ws = env.settings;
+  const hourCtl = world.add(ws, 'hour', 0, 24, 0.25).name('Time of day (h)').onChange(() => env.save());
+  world.add(ws, 'cycle').name('Clock runs').onChange(() => env.save());
+  world.add(ws, 'dayMinutes', 4, 120, 1).name('Day length (min)').onChange(() => env.save());
+  world
+    .add(ws, 'weather', { Clear: 'clear', Cloudy: 'cloudy', Rain: 'rain', Fog: 'fog' })
+    .name('Weather')
+    .onChange(() => env.save());
+  world.add(ws, 'traffic', 0, 1, 0.05).name('Traffic').onChange(() => env.save());
+  // (The clock moves the slider while it runs.)
+  setInterval(() => hourCtl.updateDisplay(), 1000);
+  world.close();
+  // Best times of the car being driven, on every circuit and stage (each start is under Go to).
+  const records = garage.gui.addFolder('Records (this car)');
+  const clock = (t: number | null): string => (t === null ? '-' : `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, '0')}`);
+  const showRecords = (): void => {
+    for (const c of [...records.controllers]) c.destroy();
+    for (const r of game.race.records()) {
+      records.add({ v: clock(r.best) }, 'v').name(`${r.kind === 'lap' ? 'Lap: ' : ''}${r.name}`).disable();
+    }
+  };
+  showRecords();
+  setInterval(() => {
+    if (!records._closed) showRecords();
+  }, 2000);
+  records.close();
 
   status('Preparing graphics…');
   const gpu = await warmUp(gs.renderer, gs.scene, gs.camera, gs.scene);

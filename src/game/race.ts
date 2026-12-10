@@ -24,6 +24,14 @@ export class RaceSystem {
     this.stageTimers = this.stages.map((s) => new StageTimer(s, `open-road:best:stage-${s.id}:${carId}`));
   }
 
+  /** Every timed event and the current car's best on it (seconds, null if none yet). */
+  records(): { name: string; kind: 'lap' | 'stage'; best: number | null }[] {
+    return [
+      ...this.timers.map((t) => ({ name: t.line.def.name, kind: 'lap' as const, best: t.state.best })),
+      ...this.stageTimers.map((t) => ({ name: t.stage.name, kind: 'stage' as const, best: t.state.best })),
+    ];
+  }
+
   /** Teleport or respawn: the running lap or stage run is void. */
   reset(): void {
     for (const t of this.timers) t.reset();

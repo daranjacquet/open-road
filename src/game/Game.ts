@@ -13,12 +13,14 @@ import type { Garage } from '../ui/garage';
 import type { Hud } from '../ui/hud';
 import type { DriveInput } from '../vehicle/Vehicle';
 import type { GameMap, Location } from '../world/map';
+import type { Environment } from '../world/environment';
 import { STUNT_PARK } from '../world/layout';
 import { LIMIT, SPAWN } from '../world/map';
 import { CARS, carById } from './catalog';
 import { buildParkedAircraft, F16, GameAircraft, PARKED } from './GameAircraft';
 import { GameCar, IDLE } from './GameCar';
 import { RaceSystem } from './race';
+import { Traffic } from './traffic';
 
 export interface GameDeps {
   physics: Physics;
@@ -30,6 +32,8 @@ export interface GameDeps {
   audio: GameAudio;
   debug: DebugOverlay;
   resolution: AdaptiveResolution;
+  /** Time of day and weather. */
+  env: Environment;
   /** Unrecoverable error (the game is paused): show it to the player. */
   onFatal?: (message: string) => void;
 }
@@ -46,6 +50,7 @@ const BOOST = 2;
 
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _up = new THREE.Vector3();
 
 /**
  * The running game: cars, fixed-step simulation, per-frame systems and rendering. `main.ts` builds
@@ -118,6 +123,26 @@ export class Game {
     this.d.hud.toast(message);
   }
 
+  /** Cars on the roads round the player. */
+  readonly traffic: Traffic;
+
+  /** The player's headlights: on at night, in the rain and in fog. */
+  private readonly beam = new THREE.SpotLight(0xfff0d8, 0, 140, 0.55, 0.45, 1.1);
+
+  private lights(flying: boolean): void {
+    const env = this.d.env;
+    const want = flying ? 0 : Math.max(env.night, env.settings.weather === 'rain' || env.settings.weather === 'fog' ? 0.6 : 0);
+    const b = this.beam;
+    // (Always in the scene, dark by day: a light coming and going would recompile every shader.)
+    b.intensity += (want * 900 - b.intensity) * 0.1;
+    if (b.intensity < 0.5) b.intensity = 0;
+    const v = this.player.view;
+    _v.set(0, 0, 1).applyQuaternion(v.quat);
+    b.position.copy(v.pos).addScaledVector(_v, 2.2).add(_up.set(0, 0.7, 0));
+    b.target.position.copy(v.pos).addScaledVector(_v, 30).add(_up.set(0, -1.5, 0));
+    b.target.updateMatrixWorld();
+  }
+
   /** A car swap is waiting for its model: ignore further swaps until it is done. */
   private swapping = false;
 
@@ -132,6 +157,8 @@ export class Game {
       new GameCar(physics, gs.scene, CARS[1]!, P.x - 15, P.z - 85, Math.PI / 2, 0xe0b020, deps.map.heightAt(P.x - 15, P.z - 85)),
     ];
     this.cars = [this.player, ...this.dummies];
+    gs.scene.add(this.beam, this.beam.target);
+    this.traffic = new Traffic(physics, gs.scene, deps.map.roads);
     for (const c of this.dummies) this.hookTowers(c);
     this.race = new RaceSystem(deps.map.tracks, deps.hud, deps.map.stages);
     this.race.setCar(this.player.def.id);
@@ -514,6 +541,7 @@ export class Game {
     plane?.fixedUpdate(FIXED_DT, driving ? PARKED : this.flightCmd);
     // The aircraft's velocity going into the step: a crash stops it within the step.
     const lv = plane ? plane.aircraft.body.linvel() : null;
+    this.traffic.fixedUpdate(FIXED_DT, this.player.vehicle.body);
     this.d.physics.step();
     for (let i = 0; i < cars.length; i++) cars[i]!.vehicle.afterPhysicsStep();
     if (plane) {
@@ -691,7 +719,11 @@ export class Game {
     const cam = gs.camera.position;
     const covered = map.inTunnel(cam.x, cam.y, cam.z) ? 1 : 0;
     this.shelter += (covered - this.shelter) * Math.min(1, frameDt * 4);
+    this.d.env.update(frameDt, now / 1000, gs.camera.position);
+    this.traffic.level = this.d.env.settings.traffic;
+    this.traffic.update(frameDt, flying && plane ? plane.view.pos : player.view.pos);
     gs.shelter(this.shelter);
+    this.lights(flying);
     plane?.detail(gs.camera.position);
     this.lap('camera');
     gs.renderer.render(gs.scene, gs.camera);
@@ -788,6 +820,8 @@ export class Game {
       input: d.input,
       rig: d.rig,
       map: d.map,
+      env: d.env,
+      traffic: this.traffic,
       resolution: d.resolution,
       renderer: d.gs.renderer,
       frameStats: this.frameStats,

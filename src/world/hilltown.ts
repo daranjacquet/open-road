@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasTexture, gableRoof, rng, StaticBatch, tiledBox } from './batch';
+import { glowAtNight, windowGlow } from '../render/glow';
 import type { Heightmap } from './heightmap';
 import { groundDecal, type PlaceMaterials } from './places';
 import type { RoadLine } from './roadline';
@@ -100,7 +101,13 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
   const footprints: [number, number][][] = [];
   const ground = (x: number, z: number): number => hm.heightAt(x, z);
   const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ roughness: 0.9, ...o });
-  const walls = WALLS.map(([base, shutter]) => std({ map: facade(base, shutter) }));
+  const walls = WALLS.map(([base, shutter], k) => {
+    const m = std({ map: facade(base, shutter) });
+    // Lamplight in some windows at night.
+    m.emissiveMap = windowGlow(128, 102, [[50, 26, 28, 50]], 4, 0.45, 700 + k);
+    m.emissive.set(0xffffff);
+    return glowAtNight(m, 0, 0.9);
+  });
   // Warm limestone in courses of blocks (walls, towers, the church).
   const ashlar = std({
     map: canvasTexture(128, 128, (g) => {

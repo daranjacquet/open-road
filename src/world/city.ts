@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { glowAtNight, windowGlow } from '../render/glow';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { isCityStreet, type CityPlan, type Lot } from './cityplan';
 import { buildCarPark, buildPlaza } from './cityextras';
@@ -276,13 +277,20 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   // ---- materials ----
   let seed = 11;
   const kinds: Facade[] = ['glass', 'office', 'brick', 'concrete'];
-  const facadeMats = kinds.map((kind) => {
+  const facadeMats = kinds.map((kind, k) => {
     const glass = kind === 'glass';
-    return new THREE.MeshStandardMaterial({ map: facadeTexture(kind, seed++), roughness: glass ? 0.25 : 0.85, metalness: glass ? 0.5 : 0 });
+    const m = new THREE.MeshStandardMaterial({ map: facadeTexture(kind, seed++), roughness: glass ? 0.25 : 0.85, metalness: glass ? 0.5 : 0 });
+    // At night, a share of the windows lit (the same window layout as the texture).
+    const ww = kind === 'office' ? 48 : 32;
+    const rects: [number, number, number, number][] = [];
+    for (let fy = 0; fy < 4; fy++) for (let wx = 0; wx < 4; wx++) rects.push(glass ? [wx * 64 + 2, fy * 56 + 6, 60, 48] : [wx * 64 + (64 - ww) / 2, fy * 56 + 12, ww, 34]);
+    m.emissiveMap = windowGlow(256, 224, rects, 3, glass ? 0.3 : 0.38, 500 + k);
+    m.emissive.set(0xffffff);
+    return glowAtNight(m, 0, 1.1);
   });
   const wtcMat = new THREE.MeshStandardMaterial({ map: twinFacadeTexture(), color: 0xe8ebef, roughness: 0.32, metalness: 0.55 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x5d5f63, roughness: 0.95 });
-  const shopMat = new THREE.MeshStandardMaterial({ map: shopTexture(), roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.12 });
+  const shopMat = glowAtNight(new THREE.MeshStandardMaterial({ map: shopTexture(), roughness: 0.7, emissive: 0xffffff, emissiveIntensity: 0.12 }), 0.12, 0.9);
   shopMat.emissiveMap = shopMat.map;
   const houseMats = ['#e3d6b8', '#efe3a8', '#c9d3d6', '#e6c3a8'].map((c) => new THREE.MeshStandardMaterial({ map: houseTexture(c), roughness: 0.9, side: THREE.DoubleSide }));
   const tileTex = canvasTex(64, 64, (g) => {
@@ -483,7 +491,7 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6 });
   fur.defineMesh('pole', new THREE.CylinderGeometry(0.08, 0.11, 1, 8).translate(0, 0.5, 0), metal);
   fur.defineMesh('arm', new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), metal);
-  fur.defineMesh('lamp', new THREE.BoxGeometry(0.35, 0.12, 0.7), new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), false);
+  fur.defineMesh('lamp', new THREE.BoxGeometry(0.35, 0.12, 0.7), glowAtNight(new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), 0.5, 5), false);
   fur.defineMesh('tlbox', new THREE.BoxGeometry(0.34, 1.0, 0.28), new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.6 }));
   const lampColors = { red: 0xff2a1a, amber: 0xffa21a, green: 0x2aff6a } as const;
   const lampMats: Record<string, THREE.MeshBasicMaterial> = {};

@@ -471,7 +471,8 @@ describe('rally stages', () => {
     for (const road of world.roads.filter((r) => r.def.stage)) {
       const st = road.def.stage!;
       const stage = { id: road.def.id, name: st.name, line: road, startI: Math.round(st.start * (road.n - 1)), finishI: Math.round(st.finish * (road.n - 1)) };
-      expect(road.length, road.def.id).toBeGreaterThan(1200);
+      // (A short hillclimb of a kilometre or so is a stage too.)
+      expect(road.length, road.def.id).toBeGreaterThan(900);
       const timer = new StageTimer(stage, 'test');
       const v = 25; // m/s
       let t = 0;

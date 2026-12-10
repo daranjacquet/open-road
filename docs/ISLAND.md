@@ -51,7 +51,7 @@ records, and a settings panel for traffic density, weather and time of day.
 3. City (hilly, non-grid) with the twin towers; villages.
 4. Airport, port, beach/marina/lighthouse, dam, quarry/mine, base, farms/wind, stunt park, secrets (done, see below).
 5. Textures and visual quality (ground, water, vegetation), view distance, performance (done, see below).
-6. Day/night, weather, traffic, timed events, settings.
+6. Day/night, weather, traffic, timed events, settings (done, see below).
 
 ## How the roads are laid out
 
@@ -193,3 +193,29 @@ The south and north were too empty: more to explore and more roads to drive, nev
 - Bridge piers never stand on a road below; the one in a highway's central reserve runs along the
   highway (a slanted bridge turned it across a carriageway).
 - The metro's piers are kept clear of street trees, forest and grass.
+
+## Phase 6: day and night, weather, traffic, events (December 2026)
+
+- `src/world/environment.ts`: the time of day moves the sun (east at 6, south at noon, west at
+  18, a little above the horizon at both), its colour warms low down; at night the light comes
+  from the moon, stars come out under clear skies, street lamps and shop windows glow and a share
+  of the city's and Montalto's windows are lit (`render/glow.ts`: emissive window maps tiling
+  slower than the facades). Sky light and exposure follow the daylight.
+- Weather (clear, cloudy, rain, fog), eased in over a few seconds: the sky's clouds and a grey
+  veil over it, sunlight, fog (much closer in fog and rain), mountain fog thickening above 200 m,
+  rain streaks round the camera (GPU), roads soaking in about a minute (darker, glossy, puddles;
+  `ROAD_WET`) and drying in a few, grip falling with it (`Physics.wetness`, `WET_LOSS`: wet asphalt
+  about 0.72 of dry).
+- Headlights: a spot light ahead of the player's car at night, in rain and in fog (always in the
+  scene, dark by day: a light that came and went would recompile every shader).
+- Traffic (`src/game/traffic.ts`): up to 44 cars round the player on the highway (two lanes each
+  way, the fast lane quicker) and the paved roads (not the stages, old towns' streets, slip roads
+  or tracks), right-hand traffic, slowing for bends (2.6 m/s² sideways), keeping their distance,
+  braking for the player or a wreck ahead; they appear 220 to 700 m away and go beyond 820 m. Three
+  low-poly shapes, instanced (nine draw calls), lamps lit at night. Within 150 m they get a
+  kinematic body; one the player is about to hit becomes a dynamic wreck (pushed, spun), cleared
+  later. No measurable cost per physics step.
+- Timed events: the Montalto hillclimb and the Castle climb join the stages; the garage's Records
+  folder lists the current car's best on every circuit and stage (their starts are under Go to).
+- Settings (garage, World): time of day, clock running and day length, weather, traffic; saved
+  (`open-road:world`).

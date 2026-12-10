@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { glowAtNight } from '../render/glow';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
@@ -194,6 +195,7 @@ function dirtRoadMaterial(): THREE.MeshStandardMaterial {
     shader.uniforms['uGround'] = { value: ground.shade };
     shader.uniforms['uGroundSlope'] = { value: ground.slope };
     shader.uniforms['uGroundPatch'] = { value: ground.patch };
+    shader.uniforms['uWet'] = ROAD_WET;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aRoad;\nvarying vec3 vGW;\nvarying vec2 vRoad;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoad = aRoad;');
@@ -250,6 +252,9 @@ normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
  * that go to grass at their outer edge, so the road runs into the land rather than lying on it.
  * Each vertex carries `aRoad` = (offset from the centre line, half width), in metres.
  */
+/** How wet the roads are (0..1): darker, and glossy where water lies. Set by the weather. */
+export const ROAD_WET = { value: 0 };
+
 function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = false, setts = false): THREE.MeshStandardMaterial {
   const ground = groundDetail();
   mat.name = key;
@@ -259,6 +264,7 @@ function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = fal
     shader.uniforms['uGround'] = { value: ground.shade };
     shader.uniforms['uGroundSlope'] = { value: ground.slope };
     shader.uniforms['uGroundPatch'] = { value: ground.patch };
+    shader.uniforms['uWet'] = ROAD_WET;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aRoad;\nvarying vec3 vGW;\nvarying vec2 vRoad;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoad = aRoad;');
@@ -269,6 +275,7 @@ function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = fal
 uniform sampler2D uGround;
 uniform sampler2D uGroundSlope;
 uniform sampler2D uGroundPatch;
+uniform float uWet;
 varying vec3 vGW;
 varying vec2 vRoad;
 vec3 gDetailN = vec3(0.0);
@@ -329,6 +336,10 @@ float aRough = 1.0;`,
   diffuseColor.rgb = mix(verge, asphalt, onRoad);
   // Older asphalt is rougher and greyer, newer and repaired darker and closer; paint is smooth.
   aRough = mix(1.0, mix(0.88 + 0.12 * age, 0.82, paint), onRoad);
+  // Rain: darker, and glossy (puddles in the hollows where the patches say so).
+  float puddle = smoothstep(0.55, 0.75, gPatch.r) * uWet;
+  diffuseColor.rgb *= 1.0 - 0.38 * uWet - 0.12 * puddle;
+  aRough *= 1.0 - 0.55 * uWet - 0.35 * puddle;
   vec2 gs = mix(mix(gSlope.zw * 0.5, gSlope.xy, grassy), gSlope.zw * 0.35, onRoad);
   gDetailN = vec3(-gs.x, 0.0, -gs.y);
 }`,
@@ -340,7 +351,7 @@ float aRough = 1.0;`,
 normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
       );
   };
-  mat.customProgramCacheKey = () => `asphalt-detail-v1-${key}`;
+  mat.customProgramCacheKey = () => `asphalt-detail-v2-${key}`;
   mat.userData.textures = [ground.shade, ground.slope, ground.patch];
   return mat;
 }
@@ -357,7 +368,7 @@ export function roadMaterials(): RoadMaterials {
     setts: asphaltDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), 'setts', false, true),
     post: new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }),
     barrier: new THREE.MeshStandardMaterial({ color: 0xd6d2c6, roughness: 0.75, vertexColors: true }),
-    lamp: new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }),
+    lamp: glowAtNight(new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }), 0.4, 5),
   };
   // Seen from underneath (a ditch, under an embankment's edge), a road is solid, never a window.
   for (const k of ['asphalt', 'plain', 'gravel', 'highway', 'street', 'setts'] as const) m[k].side = THREE.DoubleSide;

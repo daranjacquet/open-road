@@ -6,6 +6,13 @@ export interface GameScene {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   sun: THREE.DirectionalLight;
+  /** The procedural sky (its sun position and clouds follow the time of day and the weather). */
+  sky: Sky;
+  hemi: THREE.HemisphereLight;
+  /** Unit vector towards the sun (or the moon at night): the light follows it. */
+  sunDir: THREE.Vector3;
+  /** Sky light (hemisphere, environment) before a tunnel's shelter dims it. */
+  skyLight: { hemi: number; env: number };
   /** Keep the shadow frustum tight around a world position. */
   followSun(target: THREE.Vector3): void;
   /**
@@ -16,7 +23,6 @@ export interface GameScene {
   resize(): void;
 }
 
-const SUN_DIR = new THREE.Vector3(0.45, 0.62, 0.3).normalize();
 
 export function createScene(canvas: HTMLCanvasElement): GameScene {
   // Reversed depth (where the GPU allows it): precise depth from 10 cm to the far side of the island.
@@ -46,7 +52,8 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   u['rayleigh']!.value = 1.6;
   u['mieCoefficient']!.value = 0.004;
   u['mieDirectionalG']!.value = 0.8;
-  u['sunPosition']!.value.copy(SUN_DIR).multiplyScalar(1000);
+  const sunDir = new THREE.Vector3(0.45, 0.62, 0.3).normalize();
+  u['sunPosition']!.value.copy(sunDir).multiplyScalar(1000);
   // The sky box travels with the camera, so it always surrounds it whatever the size of the world.
   sky.frustumCulled = false;
   // Drawn after the opaque scenery: the shader puts it on the far plane, so only the pixels nothing
@@ -99,7 +106,7 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
     const z = Math.round(target.z / snap) * snap;
     const back = wide ? 400 : 120;
     sun.target.position.set(x, target.y, z);
-    sun.position.set(x + SUN_DIR.x * back, target.y + SUN_DIR.y * back, z + SUN_DIR.z * back);
+    sun.position.set(x + sunDir.x * back, target.y + sunDir.y * back, z + sunDir.z * back);
     sun.target.updateMatrixWorld();
   };
   followSun(new THREE.Vector3());
@@ -114,10 +121,11 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   window.addEventListener('resize', resize);
   resize();
 
+  const skyLight = { hemi: 0.3, env: 0.3 };
   const shelter = (k: number): void => {
     const f = 1 - 0.8 * Math.min(1, Math.max(0, k));
-    hemi.intensity = 0.3 * f;
-    scene.environmentIntensity = 0.3 * f;
+    hemi.intensity = skyLight.hemi * f;
+    scene.environmentIntensity = skyLight.env * f;
     const w = k > 0.02;
     if (w === wide) return;
     wide = w;
@@ -130,7 +138,7 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
     sc.updateProjectionMatrix();
   };
 
-  return { renderer, scene, camera, sun, followSun, shelter, resize };
+  return { renderer, scene, camera, sun, sky, hemi, sunDir, skyLight, followSun, shelter, resize };
 }
 
 /** The sky shader pins itself to the far plane (z = w); with a reversed depth buffer that is z = 0. */

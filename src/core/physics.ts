@@ -10,6 +10,12 @@ export const SURFACE_GRIP: Record<Surface, number> = {
   dirt: 0.84,
   grass: 0.74,
 };
+/** Share of its grip each surface loses when soaked (wet asphalt about 0.7 of dry, mud a little less). */
+export const WET_LOSS: Record<Surface, number> = {
+  asphalt: 0.28,
+  dirt: 0.22,
+  grass: 0.18,
+};
 
 export interface Physics {
   RAPIER: typeof RAPIER;
@@ -26,6 +32,8 @@ export interface Physics {
    * heightmap here: shape queries cannot see a heightfield, so the crumple zones ask this instead.
    */
   groundHeight(x: number, z: number): number;
+  /** How wet the ground is (0 dry, 1 soaked): grip falls with it, most on asphalt. */
+  wetness: number;
   step(): void;
 }
 
@@ -65,6 +73,7 @@ export async function createPhysics(): Promise<Physics> {
     groundColliders: new Set<number>(),
     crushBodies: new Set<number>(),
     surfaceAt: () => 'asphalt',
+    wetness: 0,
     groundHeight: () => -Infinity,
     step() {
       world.step(events);
