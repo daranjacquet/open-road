@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { canvasTexture, StaticBatch, tiledBox } from './batch';
+import { cabGlazing, facadeMaps, hangarDoorMaps, letteringTexture, railingTexture, ribbedSheet, shedMaps } from './facades';
+import { photo, tintedPhoto } from '../render/photo';
+import { PAVE, type Pavement } from './terrain';
 import { PLACES } from './layout';
 import type { PlaceMaterials } from './places';
 import { ASPHALT, type SurfaceMap } from './surface';
@@ -18,6 +21,8 @@ export interface Airfield {
   spots: { name: string; x: number; y: number; z: number; yaw: number }[];
   /** Parking stands on the apron (ground position, nose heading) for parked aircraft. */
   stands: { x: number; z: number; yaw: number }[];
+  /** Runway, blast pads, taxiways and apron: asphalt the terrain paints. */
+  pavements: Pavement[];
   /** Per frame: the PAPI lights show white or red for the camera's angle above the approach. */
   update(camera: THREE.Vector3): void;
 }
@@ -88,6 +93,11 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
   const cx = (a.x0 + a.x1) / 2;
   const zc = a.z;
   const spots: Airfield['spots'] = [];
+  // Asphalt painted by the terrain (a sheet laid over it flickered with the terrain's detail).
+  const pavements: Pavement[] = [];
+  const pave = (x: number, z: number, w: number, d: number): void => {
+    pavements.push({ x, z, hw: w / 2, hd: d / 2, kind: PAVE.asphalt });
+  };
   const paint = m.paint;
   const yellow = new THREE.MeshStandardMaterial({ color: 0xe8b80c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -4 });
   const lit = (color: number): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ color });
@@ -98,12 +108,12 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
   const fixture = new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.6 });
 
   // ---- runway pavement, blast pads, taxiway, apron ----
-  decal(b, m.asphalt, cx, y + 0.02, zc, len, WIDTH);
+  pave(cx, zc, len, WIDTH);
   surface.fillRect(a.x0, zc - HALF - 1, a.x1, zc + HALF + 1, ASPHALT);
   // Blast pads before each threshold, yellow chevrons pointing at the runway.
   for (const dir of [1, -1]) {
     const xT = dir > 0 ? a.x0 : a.x1;
-    decal(b, m.asphalt, xT - dir * 30, y + 0.019, zc, 60, WIDTH);
+    pave(xT - dir * 30, zc, 60, WIDTH);
     surface.fillRect(Math.min(xT, xT - dir * 60), zc - HALF, Math.max(xT, xT - dir * 60), zc + HALF, ASPHALT);
     for (let k = 0; k < 3; k++) {
       const s = 5 + k * 14;
@@ -219,13 +229,13 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
   }
 
   // ---- taxiway, links, holding points, signs ----
-  decal(b, m.asphalt, cx, y + 0.02, tz, len - 120, 16);
+  pave(cx, tz, len - 120, 16);
   surface.fillRect(a.x0 + 60, tz - 8, a.x1 - 60, tz + 8, ASPHALT);
   decal(b, yellow, cx, y + 0.031, tz, len - 120, 0.3);
   const holdSign = new THREE.MeshStandardMaterial({ map: signTexture('09-27', '#c8102e', '#ffffff'), roughness: 0.6 });
   const locSign = new THREE.MeshStandardMaterial({ map: signTexture('A', '#111111', '#ffd200'), roughness: 0.6 });
   for (const x of links) {
-    decal(b, m.asphalt, x, y + 0.021, (zc + tz) / 2, 16, tz - zc - 30);
+    pave(x, (zc + tz) / 2, 16, tz - zc - 30);
     surface.fillRect(x - 8, zc, x + 8, tz, ASPHALT);
     // Yellow centre line from the taxiway onto the runway centre line.
     decal(b, yellow, x, y + 0.031, (zc + HALF + tz) / 2, 0.3, tz - zc - HALF);
@@ -247,7 +257,7 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
 
   // ---- apron: parking stands with yellow lead-in lines, hangars, tower ----
   const ax = AX;
-  decal(b, m.asphalt, ax, y + 0.022, tz + 40, 260, 64);
+  pave(ax, tz + 40, 260, 64);
   surface.fillRect(ax - 130, tz, ax + 130, tz + 72, ASPHALT);
   decal(b, yellow, ax, y + 0.031, tz + 9.5, 250, 0.3);
   const stands: Airfield['stands'] = [];
@@ -262,25 +272,92 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
     // Nose to the north (towards the runway), parked aircraft face the taxiway.
     if (k === 0 || k === 2) stands.push({ x, z, yaw: Math.PI });
   }
-  // Hangars with arched roofs on the apron's west and east ends.
-  for (const hx of [ax - 160, ax + 160]) {
+  // ---- buildings: arched hangars, the control tower and its operations block, the terminal ----
+  const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ roughness: 0.9, ...o });
+  const maps = (f: { map: THREE.Texture; normalMap?: THREE.Texture; roughnessMap?: THREE.Texture }, o: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial =>
+    std({ map: f.map, normalMap: f.normalMap ?? null, roughnessMap: f.roughnessMap ?? null, metalnessMap: f.roughnessMap ?? null, roughness: 1, metalness: f.roughnessMap ? 1 : 0, ...o });
+  const cladding = maps(shedMaps('#c3c7c6', 61));
+  const roofing = maps(ribbedSheet('#9fa5a8', 62), { metalness: 0.45, roughness: 0.55 });
+  const doors = [hangarDoorMaps(63, false), hangarDoorMaps(64, true)].map((f) => maps(f));
+  const dark = std({ color: 0x141619, roughness: 1 });
+  const steel = std({ color: 0x4a4f53, roughness: 0.5, metalness: 0.6 });
+  const concrete = std({ map: tintedPhoto('white_plaster_rough_01', '#c9c7c1'), normalMap: photo('white_plaster_rough_01', 'nor') });
+  const railing = std({ map: railingTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.6 });
+  const scaleUV = (geo: THREE.BufferGeometry, su: number, sv: number): THREE.BufferGeometry => {
+    const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * su, uv.getY(k) * sv);
+    return geo;
+  };
+  const sign = (text: string, colour: string): THREE.MeshStandardMaterial => std({ map: letteringTexture(text, colour), transparent: true, alphaTest: 0.3, roughness: 0.6 });
+  // Hangars on the apron's west and east ends: clad walls, a barrel roof in profiled sheet, the
+  // gables closed, four sliding leaves across the front (one slid back, the hangar dark inside).
+  [ax - 160, ax + 160].forEach((hx, n) => {
     const hz = tz + 46;
-    b.add(tiledBox(36, 7, 30, 3, 2), m.metal, hx, y + 3.5, hz);
+    const front = hz - 15;
+    b.add(tiledBox(36, 7, 30, 16, 12), cladding, hx, y + 3.5, hz);
     b.collideBox(hx, y + 6, hz, 18, 6, 15);
-    const arch = new THREE.CylinderGeometry(18, 18, 30, 20, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).scale(1, 0.38, 1);
-    b.add(arch, m.metal, hx, y + 7, hz);
-    b.add(new THREE.BoxGeometry(30, 6.2, 0.2), m.concrete, hx, y + 3.2, hz - 15.05, 0, 0, 0, false);
-  }
-  // Control tower.
+    const rise = 18 * 0.38;
+    const arch = new THREE.CylinderGeometry(18, 18, 30.6, 24, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).scale(1.02, 0.38, 1);
+    b.add(scaleUV(arch, 10.7, 7.6), roofing, hx, y + 7, hz);
+    const half = new THREE.Shape();
+    half.moveTo(-18, 0);
+    for (let k = 1; k <= 24; k++) half.lineTo(-18 * Math.cos((k / 24) * Math.PI), rise * Math.sin((k / 24) * Math.PI));
+    for (const side of [-1, 1]) {
+      const gable = new THREE.ShapeGeometry(half);
+      const uv = gable.getAttribute('uv') as THREE.BufferAttribute;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, (uv.getX(k) + 18) / 16, (uv.getY(k) + 7) / 12);
+      if (side < 0) gable.rotateY(Math.PI);
+      b.add(gable, cladding, hx, y + 7, hz + side * 15.01, 0, 0, 0, false);
+    }
+    // The leaves on their track; the second one slid back behind the first.
+    b.add(new THREE.BoxGeometry(36, 0.5, 0.7), steel, hx, y + 6.85, front - 0.35, 0, 0, 0, false);
+    for (let k = 0; k < 4; k++) {
+      const open = k === 1;
+      const x = hx - 12.9 + k * 8.6 - (open ? 7.2 : 0);
+      const z = front - 0.14 - (k % 2) * 0.26;
+      b.add(new THREE.BoxGeometry(8.6, 6.6, 0.18), doors[(k + n) % 2]!, x, y + 3.3, z, 0, 0, 0, false);
+    }
+    b.add(new THREE.PlaneGeometry(7.2, 6.6).rotateY(Math.PI), dark, hx - 3.6, y + 3.3, front - 0.02, 0, 0, 0, false);
+    b.add(new THREE.PlaneGeometry(12, 1.5).rotateY(Math.PI), sign(`HANGAR ${n + 1}`, '#1d2a3a'), hx, y + 9.2, front - 0.05, 0, 0, 0, false);
+  });
+  // Control tower: an operations block at its foot, a square shaft with its stair windows, the
+  // octagonal cab with sloping glass over a gallery, the roof with its beacon and antennas.
   const tx = ax + 150;
   const tzz = tz + 14;
-  b.add(new THREE.CylinderGeometry(2.4, 2.8, 18, 12), m.concrete, tx, y + 9, tzz);
-  b.collideCylinder(tx, y + 9, tzz, 9, 2.8);
-  b.add(new THREE.CylinderGeometry(4.4, 3.6, 3.6, 8), m.glass, tx, y + 19.8, tzz);
-  b.add(new THREE.CylinderGeometry(4.8, 4.8, 0.6, 8), m.white, tx, y + 21.9, tzz);
-  // Rotating-beacon mast and antenna on the cab roof.
-  b.add(new THREE.CylinderGeometry(0.06, 0.06, 4, 6), m.metal, tx + 1.5, y + 24.2, tzz);
-  b.add(new THREE.SphereGeometry(0.3, 10, 8), green, tx - 1.2, y + 22.5, tzz);
+  const office = facadeMaps('office', 65);
+  const officeMat = maps(office);
+  b.add(tiledBox(14, 7, 10, 16, 14), officeMat, tx - 9, y + 3.5, tzz + 1);
+  b.collideBox(tx - 9, y + 3.5, tzz + 1, 7, 3.5, 5);
+  b.add(tiledBox(14.4, 0.7, 10.4, 4, 4), concrete, tx - 9, y + 7.35, tzz + 1, 0, 0, 0, false);
+  b.add(tiledBox(5.5, 18.6, 5.5, 4, 4), concrete, tx, y + 9.3, tzz);
+  b.collideBox(tx, y + 9.3, tzz, 2.75, 9.3, 2.75);
+  b.add(new THREE.BoxGeometry(0.9, 15, 0.1), m.glass, tx, y + 9.5, tzz - 2.78, 0, 0, 0, false);
+  b.add(new THREE.CylinderGeometry(4.4, 3.2, 1.6, 8).rotateY(Math.PI / 8), concrete, tx, y + 18.6, tzz);
+  b.add(new THREE.CylinderGeometry(5.6, 5.6, 0.3, 8).rotateY(Math.PI / 8), concrete, tx, y + 19.55, tzz);
+  b.add(scaleUV(new THREE.CylinderGeometry(5.5, 5.5, 1.0, 8, 1, true).rotateY(Math.PI / 8), 34, 1), railing, tx, y + 20.2, tzz, 0, 0, 0, false);
+  const cab = cabGlazing();
+  const cabMat = std({ map: cab.map, roughnessMap: cab.roughnessMap, metalnessMap: cab.roughnessMap, roughness: 1, metalness: 1 });
+  b.add(new THREE.CylinderGeometry(4.9, 4.2, 3.6, 8, 1, true).rotateY(Math.PI / 8), cabMat, tx, y + 21.5, tzz);
+  b.collideCylinder(tx, y + 21.5, tzz, 1.8, 4.9);
+  b.add(new THREE.CylinderGeometry(4.2, 4.2, 0.1, 8).rotateY(Math.PI / 8), dark, tx, y + 19.75, tzz, 0, 0, 0, false);
+  b.add(new THREE.CylinderGeometry(5.4, 5.0, 0.6, 8).rotateY(Math.PI / 8), m.white, tx, y + 23.6, tzz);
+  b.add(tiledBox(2.6, 1.6, 2.6, 4, 4), concrete, tx + 0.8, y + 24.7, tzz + 0.8, 0, 0, 0, false);
+  // Rotating-beacon mast and antennas on the cab roof.
+  b.add(new THREE.CylinderGeometry(0.06, 0.06, 4, 6), m.metal, tx + 1.5, y + 25.9, tzz - 1.5);
+  b.add(new THREE.CylinderGeometry(0.04, 0.04, 6, 6), m.metal, tx - 2.4, y + 26.9, tzz + 1.2);
+  b.add(new THREE.SphereGeometry(0.3, 10, 8), green, tx - 1.2, y + 24.2, tzz - 1.8);
+  // The terminal south of the apron: a glazed hall under a flat roof, a canopy over its doors.
+  {
+    const cxT = ax - 40;
+    const czT = tz + 84;
+    const glass = maps(facadeMaps('glass', 66));
+    b.add(tiledBox(44, 8, 14, 16, 14), glass, cxT, y + 4, czT);
+    b.collideBox(cxT, y + 4, czT, 22, 4, 7);
+    b.add(tiledBox(44.8, 1, 14.8, 4, 4), concrete, cxT, y + 8.5, czT, 0, 0, 0, false);
+    b.add(tiledBox(44, 0.3, 4.5, 4, 4), concrete, cxT, y + 4.4, czT - 9.25, 0, 0, 0, false);
+    for (let k = -3; k <= 3; k++) b.add(new THREE.CylinderGeometry(0.16, 0.16, 4.3, 10), steel, cxT + k * 6.8, y + 2.15, czT - 11.2);
+    b.add(new THREE.PlaneGeometry(16, 2).rotateY(Math.PI), sign('AEROPORTO', '#f2f2ee'), cxT, y + 6.3, czT - 7.06, 0, 0, 0, false);
+  }
 
   b.build(group);
   spots.push({ name: 'Airfield runway', x: a.x0 + 40, y, z: zc, yaw: Math.PI / 2 });
@@ -295,6 +372,7 @@ export function buildAirfield(physics: Physics, surface: SurfaceMap, m: PlaceMat
     group,
     spots,
     stands,
+    pavements,
     update(cam) {
       for (const p of papi) {
         // Seen from the approach side only; white above the unit's angle, red below.

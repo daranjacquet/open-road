@@ -54,7 +54,7 @@ export interface Pavement {
 /** Stone slabs (squares), asphalt (car parks), concrete slabs with joints (the port). */
 export const PAVE = { slabs: 0, asphalt: 1, concrete: 2 } as const;
 export type PaveKind = (typeof PAVE)[keyof typeof PAVE];
-const MAX_PAVE = 24;
+const MAX_PAVE = 32;
 /** An axis-aligned rectangle (x0, z0, x1, z1) as a pavement. */
 export function paveRect([x0, z0, x1, z1]: [number, number, number, number], kind: PaveKind): Pavement {
   return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2, kind };
@@ -420,7 +420,7 @@ for (int k = 0; k < ${MAX_HOLES}; k++) {
 normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
       );
   };
-  mat.customProgramCacheKey = () => 'terrain-v8';
+  mat.customProgramCacheKey = () => 'terrain-v9';
   mat.userData.uniforms = uniforms;
   mat.userData.textures = [heightTex, splat, uniforms.uDetail.value, uniforms.uNoise.value, ground.shade, ground.slope, ground.patch];
   return mat;

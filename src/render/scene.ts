@@ -55,8 +55,8 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   u['turbidity']!.value = 4;
   u['rayleigh']!.value = 1.6;
   // (A tighter, fainter glow round the sun than the default.)
-  u['mieCoefficient']!.value = 0.003;
-  u['mieDirectionalG']!.value = 0.86;
+  u['mieCoefficient']!.value = 0.001;
+  u['mieDirectionalG']!.value = 0.9;
   const sunDir = new THREE.Vector3(0.45, 0.62, 0.3).normalize();
   u['sunPosition']!.value.copy(sunDir).multiplyScalar(1000);
   // The sky box travels with the camera, so it always surrounds it whatever the size of the world.
@@ -162,12 +162,13 @@ const _y = new THREE.Vector3(0, 1, 0);
 
 /**
  * The sky shader pins itself to the far plane (z = w); with a reversed depth buffer that is z = 0.
- * And the glow round the sun is held under the bloom's threshold (12): all of it bloomed, a blinding
- * white blot a fifth of the screen wide; now only the disc itself flares.
+ * And the sky is scaled down where it is brighter than 1.6 (the disc: 30), keeping its hue: a
+ * per-channel clamp turned the glow cyan, and a brighter cap left a white blot a third of the
+ * screen wide. Under the bloom's threshold (12), only the disc flares, a little.
  */
 function farPlaneSky(sky: Sky): void {
   const m = sky.material;
-  m.fragmentShader = m.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'texColor = min( texColor, vec3( mix( 8.0, 1e5, sundisc ) ) );\n\t\t\tgl_FragColor = vec4( texColor, 1.0 );');
+  m.fragmentShader = m.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'texColor *= min( 1.0, mix( 1.6, 30.0, sundisc ) / max( 1e-4, max( texColor.r, max( texColor.g, texColor.b ) ) ) );\n\t\t\tgl_FragColor = vec4( texColor, 1.0 );');
   m.vertexShader = m.vertexShader.replace(
     'gl_Position.z = gl_Position.w;',
     '#ifdef USE_REVERSED_DEPTH_BUFFER\n\tgl_Position.z = 0.0;\n#else\n\tgl_Position.z = gl_Position.w;\n#endif',

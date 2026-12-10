@@ -536,3 +536,359 @@ export function shedMaps(colour: string, seed: number): FacadeMaps {
   }
   return { map: texture(cc, true), normalMap: texture(nc, false), roughnessMap: texture(rc, false), windows: [] };
 }
+
+/**
+ * A village house's wall, one tile = 4 m x `storey` m (a floor, one window), 64 px a metre: old
+ * lime plaster in the house's colour, worn through to the stone in patches, a window set back in a
+ * stone surround with its sill, louvred shutters folded back (or half closed), rain streaks under
+ * the sill, damp at the foot. `windows` in a 128 px wide tile (for windowGlow at that size).
+ */
+export function villageMaps(wall: string, shutter: string, seed: number, storey = 3, stone = false): FacadeMaps {
+  const r = rng(seed);
+  const w = 256;
+  const h = Math.round(storey * 64);
+  const mk = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return [c, c.getContext('2d')!];
+  };
+  const [cc, g] = mk();
+  const [nc, n] = mk();
+  const [rc, q] = mk();
+  drawPhoto(g, stone ? 'rustic_stone_wall' : 'white_plaster_rough_01', 0, 0, w, h, wall, 2, storey / 2);
+  n.fillStyle = FLAT;
+  n.fillRect(0, 0, w, h);
+  q.fillStyle = 'rgb(0,240,0)';
+  q.fillRect(0, 0, w, h);
+  // Plaster worn through to the stone: patches with a lip (the plaster's edge stands proud).
+  for (let k = 0; k < 2; k++) {
+    if (stone || r() < 0.35) continue;
+    const px = r() * w;
+    const py = r() * h;
+    const pw = 24 + r() * 40;
+    const ph = 14 + r() * 26;
+    // (Ragged: a few overlapping blobs, half see-through, so the patch has no clean outline.)
+    g.save();
+    g.globalAlpha = 0.5;
+    g.beginPath();
+    for (let b = 0; b < 4; b++) g.ellipse(px + (r() - 0.5) * pw * 0.6, py + (r() - 0.5) * ph * 0.5, (pw / 3) * (0.6 + r() * 0.6), (ph / 3) * (0.6 + r() * 0.6), r() * 3, 0, Math.PI * 2);
+    g.clip();
+    drawPhoto(g, 'rustic_stone_wall', px - pw, py - ph, pw * 2, ph * 2, '#a89c88', 1, 1);
+    g.restore();
+    n.strokeStyle = nrm(0, 1, 0.5);
+    n.lineWidth = 2;
+    n.beginPath();
+    n.ellipse(px, py, pw / 2, ph / 2, 0, Math.PI, Math.PI * 2);
+    n.stroke();
+  }
+  // Blotches of damp and sun-bleach.
+  for (let k = 0; k < 30; k++) {
+    g.fillStyle = `rgba(${r() < 0.5 ? '255,245,225' : '70,55,35'},${r() * 0.06})`;
+    g.beginPath();
+    g.arc(r() * w, r() * h, 6 + r() * 24, 0, Math.PI * 2);
+    g.fill();
+  }
+  // The window: 1.1 m x 1.7 m, its stone surround 12 cm wide.
+  const ww = 70;
+  const wh = Math.min(108, h - 70);
+  const x = (w - ww) / 2;
+  const y = Math.round(h * 0.25);
+  const st = 8;
+  g.fillStyle = '#d8ccb4';
+  g.fillRect(x - st, y - st, ww + 2 * st, wh + st);
+  g.fillStyle = 'rgba(0,0,0,0.08)';
+  for (let k = 0; k < 6; k++) g.fillRect(x - st, y - st + k * ((wh + st) / 6), ww + 2 * st, 1);
+  n.fillStyle = nrm(0, 1, 0.4);
+  n.fillRect(x - st, y - st, ww + 2 * st, 2);
+  n.fillStyle = nrm(-1, 0, 0.4);
+  n.fillRect(x - st, y - st, 2, wh + st);
+  n.fillStyle = nrm(1, 0, 0.4);
+  n.fillRect(x + ww + st - 2, y - st, 2, wh + st);
+  // Reveals (the wall's depth), then the glass behind a frame with its glazing bars.
+  g.fillStyle = '#8f8574';
+  g.fillRect(x, y, ww, wh);
+  n.fillStyle = nrm(0, -1, 0.9);
+  n.fillRect(x, y, ww, 7);
+  n.fillStyle = nrm(1, 0, 0.9);
+  n.fillRect(x, y, 6, wh);
+  n.fillStyle = nrm(-1, 0, 0.9);
+  n.fillRect(x + ww - 6, y, 6, wh);
+  const gx = x + 6;
+  const gy = y + 7;
+  const gw = ww - 12;
+  const gh = wh - 7;
+  const glass = g.createLinearGradient(0, gy, 0, gy + gh);
+  glass.addColorStop(0, '#3a4650');
+  glass.addColorStop(1, '#1d242a');
+  g.fillStyle = glass;
+  g.fillRect(gx, gy, gw, gh);
+  if (r() < 0.6) {
+    g.fillStyle = 'rgba(236,230,214,0.55)';
+    g.fillRect(gx + 2, gy + 2, gw * (0.2 + r() * 0.2), gh - 4);
+  }
+  q.fillStyle = 'rgb(0,25,110)';
+  q.fillRect(gx, gy, gw, gh);
+  const frame = r() < 0.5 ? '#efe9dc' : '#6b4a2f';
+  g.fillStyle = frame;
+  for (const [bx, by, bw, bh] of [
+    [gx, gy, gw, 4],
+    [gx, gy + gh - 4, gw, 4],
+    [gx, gy, 4, gh],
+    [gx + gw - 4, gy, 4, gh],
+    [gx + gw / 2 - 2, gy, 4, gh],
+    [gx, gy + gh / 3, gw, 3],
+    [gx, gy + (2 * gh) / 3, gw, 3],
+  ] as const) {
+    g.fillRect(bx, by, bw, bh);
+    q.fillStyle = 'rgb(0,150,0)';
+    q.fillRect(bx, by, bw, bh);
+  }
+  // Louvred shutters: folded back against the wall, or one half closed over the window.
+  const louvre = (sx: number, sw: number): void => {
+    g.fillStyle = shutter;
+    g.fillRect(sx, y - 2, sw, wh + 2);
+    for (let ly = y + 3; ly < y + wh - 2; ly += 6) {
+      g.fillStyle = 'rgba(0,0,0,0.28)';
+      g.fillRect(sx + 3, ly, sw - 6, 2);
+      g.fillStyle = 'rgba(255,255,255,0.08)';
+      g.fillRect(sx + 3, ly + 2, sw - 6, 1);
+      n.fillStyle = nrm(0, 1, 0.7);
+      n.fillRect(sx + 3, ly + 2, sw - 6, 2);
+      n.fillStyle = nrm(0, -1, 0.5);
+      n.fillRect(sx + 3, ly, sw - 6, 1);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.fillRect(sx, y - 2, 2, wh + 2);
+    g.fillRect(sx + sw - 2, y - 2, 2, wh + 2);
+    // Faded paint.
+    for (let k = 0; k < 20; k++) {
+      g.fillStyle = `rgba(255,255,255,${r() * 0.08})`;
+      g.fillRect(sx + r() * sw, y + r() * wh, 2 + r() * 6, 1 + r() * 4);
+    }
+    q.fillStyle = 'rgb(0,170,0)';
+    q.fillRect(sx, y - 2, sw, wh + 2);
+  };
+  const half = ww / 2;
+  if (r() < 0.25) {
+    louvre(x, half);
+    louvre(x + ww + st + 2, half);
+  } else {
+    louvre(x - st - 2 - half, half);
+    louvre(x + ww + st + 2, half);
+  }
+  // The sill: stone, standing out, its shadow and the streaks the rain leaves below.
+  g.fillStyle = '#d2c6ae';
+  g.fillRect(x - st - 4, y + wh, ww + 2 * st + 8, 8);
+  n.fillStyle = nrm(0, 1, 0.95);
+  n.fillRect(x - st - 4, y + wh, ww + 2 * st + 8, 3);
+  n.fillStyle = nrm(0, -1, 0.8);
+  n.fillRect(x - st - 4, y + wh + 6, ww + 2 * st + 8, 2);
+  g.fillStyle = 'rgba(0,0,0,0.3)';
+  g.fillRect(x - st - 4, y + wh + 8, ww + 2 * st + 8, 3);
+  for (let k = 0; k < 7; k++) {
+    const sx = x - st + r() * (ww + 2 * st);
+    const grad = g.createLinearGradient(0, y + wh + 10, 0, y + wh + 10 + 30 + r() * 30);
+    grad.addColorStop(0, 'rgba(50,40,30,0.16)');
+    grad.addColorStop(1, 'rgba(50,40,30,0)');
+    g.fillStyle = grad;
+    g.fillRect(sx, y + wh + 10, 2 + r() * 3, 60);
+  }
+  // Shadow under the floor above (a string course), damp at the tile's foot.
+  g.fillStyle = 'rgba(0,0,0,0.1)';
+  g.fillRect(0, 0, w, 4);
+  const foot = g.createLinearGradient(0, h - 18, 0, h);
+  foot.addColorStop(0, 'rgba(60,50,35,0)');
+  foot.addColorStop(1, 'rgba(60,50,35,0.12)');
+  g.fillStyle = foot;
+  g.fillRect(0, h - 18, w, 18);
+  return { map: texture(cc, true), normalMap: texture(nc, false), roughnessMap: texture(rc, false), windows: [[gx / 2, gy / 2, gw / 2, gh / 2]] };
+}
+
+/** A wrought-iron balcony railing (alpha): top rail, bars, a scroll now and then. 1 m a tile. */
+export function railingTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#1f1d1b';
+  g.fillRect(0, 0, 128, 8);
+  g.fillRect(0, 120, 128, 8);
+  for (let x = 4; x < 128; x += 16) g.fillRect(x, 0, 4, 128);
+  g.strokeStyle = '#1f1d1b';
+  g.lineWidth = 3;
+  for (const cx of [32, 96]) {
+    g.beginPath();
+    g.arc(cx - 4, 64, 10, 0, Math.PI * 2);
+    g.stroke();
+  }
+  return texture(c, true);
+}
+
+/** Profiled steel roofing, 4 m a tile, the ribs across v (they run along u: round an arch). */
+export function ribbedSheet(colour: string, seed: number): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const r = rng(seed);
+  const s = 256;
+  const mk = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+    const c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    return [c, c.getContext('2d')!];
+  };
+  const [cc, g] = mk();
+  const [nc, n] = mk();
+  g.fillStyle = colour;
+  g.fillRect(0, 0, s, s);
+  n.fillStyle = FLAT;
+  n.fillRect(0, 0, s, s);
+  for (let y = 0; y < s; y += 16) {
+    n.fillStyle = nrm(0, 1, 0.7);
+    n.fillRect(0, y, s, 3);
+    n.fillStyle = nrm(0, -1, 0.7);
+    n.fillRect(0, y + 6, s, 3);
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.fillRect(0, y, s, 3);
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    g.fillRect(0, y + 6, s, 3);
+  }
+  // Laps between sheets, streaks of grime and rust down the slope.
+  g.fillStyle = 'rgba(0,0,0,0.15)';
+  for (let x = 0; x < s; x += 64) g.fillRect(x, 0, 2, s);
+  for (let k = 0; k < 40; k++) {
+    g.fillStyle = `rgba(${r() < 0.4 ? '120,70,35' : '40,38,35'},${0.04 + r() * 0.08})`;
+    g.fillRect(r() * s, r() * s, 6 + r() * 30, 1 + r() * 4);
+  }
+  return { map: texture(cc, true), normalMap: texture(nc, false) };
+}
+
+/**
+ * A hangar's sliding door leaf, one tile = the whole leaf (8.6 m x 6.6 m), 48 px a metre: steel
+ * panels ribbed upright, a row of windows high up, the bottom rail and guide, a wicket door on some.
+ */
+export function hangarDoorMaps(seed: number, wicket: boolean): FacadeMaps {
+  const r = rng(seed);
+  const w = 412;
+  const h = 316;
+  const mk = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return [c, c.getContext('2d')!];
+  };
+  const [cc, g] = mk();
+  const [nc, n] = mk();
+  const [rc, q] = mk();
+  g.fillStyle = '#b9bdbf';
+  g.fillRect(0, 0, w, h);
+  n.fillStyle = FLAT;
+  n.fillRect(0, 0, w, h);
+  q.fillStyle = 'rgb(0,120,160)';
+  q.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 12) {
+    n.fillStyle = nrm(-1, 0, 0.6);
+    n.fillRect(x, 0, 2, h);
+    n.fillStyle = nrm(1, 0, 0.6);
+    n.fillRect(x + 5, 0, 2, h);
+    g.fillStyle = 'rgba(0,0,0,0.08)';
+    g.fillRect(x + 5, 0, 2, h);
+  }
+  // Frame round the leaf, a mid rail.
+  g.fillStyle = '#8b9093';
+  for (const [x, y, bw, bh] of [
+    [0, 0, w, 8],
+    [0, h - 14, w, 14],
+    [0, 0, 8, h],
+    [w - 8, 0, 8, h],
+    [0, 150, w, 6],
+  ] as const) {
+    g.fillRect(x, y, bw, bh);
+    n.fillStyle = nrm(0, 1, 0.5);
+    n.fillRect(x, y, bw, 2);
+    n.fillStyle = nrm(0, -1, 0.5);
+    n.fillRect(x, y + bh - 2, bw, 2);
+  }
+  // A band of wired-glass windows.
+  for (let x = 20; x + 50 < w; x += 64) {
+    g.fillStyle = '#4c5961';
+    g.fillRect(x, 40, 50, 34);
+    g.fillStyle = 'rgba(255,255,255,0.12)';
+    g.fillRect(x + 4, 44, 20, 26);
+    q.fillStyle = 'rgb(0,30,120)';
+    q.fillRect(x, 40, 50, 34);
+    n.fillStyle = nrm(0, -1, 0.8);
+    n.fillRect(x, 40, 50, 3);
+  }
+  if (wicket) {
+    const x = w / 2 - 24;
+    g.strokeStyle = '#6f7477';
+    g.lineWidth = 3;
+    g.strokeRect(x, h - 14 - 100, 48, 100);
+    g.fillStyle = '#d6d8d4';
+    g.fillRect(x + 38, h - 70, 4, 12);
+  }
+  // Grime at the foot, scuffs.
+  const foot = g.createLinearGradient(0, h - 60, 0, h);
+  foot.addColorStop(0, 'rgba(50,45,40,0)');
+  foot.addColorStop(1, 'rgba(50,45,40,0.35)');
+  g.fillStyle = foot;
+  g.fillRect(0, h - 60, w, 60);
+  for (let k = 0; k < 30; k++) {
+    g.fillStyle = `rgba(60,50,40,${r() * 0.1})`;
+    g.fillRect(r() * w, r() * h, 1 + r() * 2, 10 + r() * 50);
+  }
+  return { map: texture(cc, true), normalMap: texture(nc, false), roughnessMap: texture(rc, false), windows: [] };
+}
+
+/** A control tower cab's glazing round 8 sides (u = once round): frames, tilted panes, consoles. */
+export function cabGlazing(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+  const w = 1024;
+  const h = 128;
+  const mk = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return [c, c.getContext('2d')!];
+  };
+  const [cc, g] = mk();
+  const [rc, q] = mk();
+  const glass = g.createLinearGradient(0, 0, 0, h);
+  glass.addColorStop(0, '#2b3a44');
+  glass.addColorStop(0.7, '#23313a');
+  glass.addColorStop(1, '#151c21');
+  g.fillStyle = glass;
+  g.fillRect(0, 0, w, h);
+  // Consoles and screens seen through the lower glass.
+  for (let k = 0; k < 24; k++) {
+    g.fillStyle = `rgba(${120 + Math.random() * 80},${180 + Math.random() * 60},255,0.35)`;
+    g.fillRect(k * 43 + 10, h - 34, 14, 9);
+  }
+  q.fillStyle = 'rgb(0,10,200)';
+  q.fillRect(0, 0, w, h);
+  g.fillStyle = '#d9dcda';
+  q.fillStyle = 'rgb(0,110,40)';
+  for (let k = 0; k < 8; k++) {
+    g.fillRect(k * 128 - 4, 0, 8, h);
+    q.fillRect(k * 128 - 4, 0, 8, h);
+  }
+  g.fillRect(0, 0, w, 7);
+  g.fillRect(0, h - 10, w, 10);
+  q.fillRect(0, 0, w, 7);
+  q.fillRect(0, h - 10, w, 10);
+  return { map: texture(cc, true), roughnessMap: texture(rc, false) };
+}
+
+/** A sign's lettering on a transparent ground (alpha), `px` tall letters. */
+export function letteringTexture(text: string, colour: string, w = 1024, h = 128): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d')!;
+  g.fillStyle = colour;
+  g.font = `bold ${Math.round(h * 0.72)}px Helvetica, Arial, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2 + 4, w - 20);
+  const t = texture(c, true);
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}

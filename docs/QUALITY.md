@@ -85,7 +85,24 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
     trades), lit shelves inside; striped awnings with a scalloped valance in geometry.
   - Houses: plaster with louvred shutters, framed windows and stone sills, a stone plinth, a
     chimney. Warehouses: profiled steel sheet in relief, roller doors, personnel doors, roof lights.
-  - Still plain: the villages, the airport's buildings, the metro's concrete, the stunt park.
+  - Villages and Montalto (`villageMaps`): old lime plaster worn to the stone in patches, windows
+    in stone surrounds with glazing bars, louvred shutters (open or half closed), sills with rain
+    streaks; stone footings, framed doors, chimneys, wrought-iron balconies, shops on Montalto's
+    ground floors; whitewashed and stone houses get windows too. Montalto's square is painted by
+    the terrain (stone flags) instead of a patchwork sheet over it.
+  - Airfield: runway, taxiways and apron painted by the terrain (asphalt); barrel-roofed hangars in
+    profiled sheet with closed gables and sliding leaves (one open, dark inside); a control tower
+    (shaft, flared service floor, gallery, sloping glazed cab, radar mast) and its operations
+    block; a glazed terminal with a canopy.
+  - Container ship: welded plating with rust weeping (UVs on the lofted hull), the line's and the
+    ship's names, forecastle and anchors fitted to the hull's lines, five stepped decks with
+    walkways and railings, the bridge with wings, the funnel in the line's colours, a freefall
+    lifeboat.
+  - The plaster photo (`white_plaster_rough_01`) is olive grey: materials that use a photo whole
+    take `tintedPhoto` (the photo's grain in the wanted hue), as the canvas facades always did.
+  - Sun: the sky is scaled down above 1.6 (the disc 30) keeping its hue; mie 0.001, g 0.9. The
+    glow round the sun was a white blot a third of the screen wide.
+  - Still plain: the metro's concrete, the stunt park.
 - Performance (pane at pixel ratio 2, 951 x 1081): about 5.5 ms per frame without effects, 8 to 12 ms
   with them; about 5.5 million triangles in view, mostly tree impostors.
 

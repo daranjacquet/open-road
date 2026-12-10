@@ -165,7 +165,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   group.add(nature.group);
   // The paved ground, painted by the terrain: the downtown floor and Montalto's square in slabs,
   // the forecourts, car parks and the port.
-  const pavements: Pavement[] = [paveRect(data.city.floor.rect, PAVE.slabs), paveRect(squareBounds(), PAVE.slabs), ...places.pavements, ...sites.pavements];
+  const pavements: Pavement[] = [paveRect(data.city.floor.rect, PAVE.slabs), paveRect(squareBounds(), PAVE.slabs), ...town.pavements, ...places.pavements, ...sites.pavements];
   terrain.pave(pavements);
   // Grass in relief, none in a building or on paved ground laid out after it was painted.
   const paveCorners = pavements.map((p): [number, number][] => {

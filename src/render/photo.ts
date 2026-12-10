@@ -103,5 +103,27 @@ export function drawPhoto(g: CanvasRenderingContext2D, id: string, x: number, y:
   g.restore();
 }
 
+/**
+ * A building photo in the hue of `tint`, its grain kept (drawPhoto's soft light): for a material
+ * that uses a photo whole, where the photo's own colour is not the one wanted (the plaster photo
+ * is a dull olive grey). The photo must be loaded (BUILDING_PHOTOS are, before the world builds).
+ */
+export function tintedPhoto(id: string, tint: string, size = 512): THREE.Texture {
+  const key = `${id}_tint_${tint}`;
+  let t = cache.get(key);
+  if (!t) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    drawPhoto(c.getContext('2d')!, id, 0, 0, size, size, tint);
+    const ct = new THREE.CanvasTexture(c);
+    ct.wrapS = ct.wrapT = THREE.RepeatWrapping;
+    ct.colorSpace = THREE.SRGBColorSpace;
+    ct.anisotropy = 8;
+    t = ct;
+    cache.set(key, t);
+  }
+  return t;
+}
+
 /** The photos the buildings are drawn with. */
 export const BUILDING_PHOTOS = ['white_plaster_rough_01', 'plastered_wall_02', 'brick_wall_02', 'concrete_wall_003', 'castle_wall_varriation', 'rustic_stone_wall', 'clay_roof_tiles_02', 'roof_slates_02'];

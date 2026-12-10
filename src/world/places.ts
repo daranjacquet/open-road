@@ -7,11 +7,16 @@ import type { RoadLine } from './roadline';
 import { ASPHALT, DIRT, type SurfaceMap } from './surface';
 import type { Physics } from '../core/physics';
 import { PAVE, type Pavement } from './terrain';
-import { drawPhoto, photo } from '../render/photo';
+import { photo } from '../render/photo';
+import { glowAtNight, windowGlow } from '../render/glow';
+import { villageMaps } from './facades';
 
 export interface PlaceMaterials {
   plaster: THREE.MeshStandardMaterial;
   plaster2: THREE.MeshStandardMaterial;
+  /** Whitewashed and stone village houses (with their windows). */
+  whitewash: THREE.MeshStandardMaterial;
+  stoneHouse: THREE.MeshStandardMaterial;
   roof: THREE.MeshStandardMaterial;
   slate: THREE.MeshStandardMaterial;
   stone: THREE.MeshStandardMaterial;
@@ -28,27 +33,13 @@ export interface PlaceMaterials {
   accent: THREE.MeshStandardMaterial;
 }
 
-/** A plaster wall tile: 4 m wide, 3 m tall (one floor), one window with shutters. */
-function plasterTexture(base: string): THREE.CanvasTexture {
-  return canvasTexture(128, 96, (g) => {
-    drawPhoto(g, 'white_plaster_rough_01', 0, 0, 128, 96, base, 2, 2);
-    for (let i = 0; i < 500; i++) {
-      g.fillStyle = `rgba(0,0,0,${Math.random() * 0.05})`;
-      g.fillRect(Math.random() * 128, Math.random() * 96, 2, 2);
-    }
-    g.fillStyle = '#5b4632';
-    g.fillRect(34, 26, 12, 46);
-    g.fillRect(82, 26, 12, 46);
-    g.fillStyle = '#f2efe6';
-    g.fillRect(46, 24, 36, 50);
-    g.fillStyle = '#2d3b47';
-    g.fillRect(49, 27, 30, 44);
-    g.fillStyle = '#f2efe6';
-    g.fillRect(63, 27, 2, 44);
-    g.fillRect(49, 47, 30, 2);
-    g.fillStyle = 'rgba(0,0,0,0.25)';
-    g.fillRect(0, 92, 128, 4);
-  });
+/** A village house's plaster wall (4 m x 3 m a tile), its windows lit now and then at night. */
+function plasterMat(base: string, shutter: string, seed: number, stone = false): THREE.MeshStandardMaterial {
+  const f = villageMaps(base, shutter, seed, 3, stone);
+  const m = new THREE.MeshStandardMaterial({ map: f.map, normalMap: f.normalMap, roughnessMap: f.roughnessMap, metalnessMap: f.roughnessMap, roughness: 1, metalness: 1 });
+  m.emissiveMap = windowGlow(128, 96, f.windows, 4, 0.4, seed);
+  m.emissive.set(0xffffff);
+  return glowAtNight(m, 0, 0.9);
 }
 
 function stripes(base: string, line: string, h: number, every: number): THREE.CanvasTexture {
@@ -70,8 +61,10 @@ export function placeMaterials(asphaltMap: THREE.Texture): PlaceMaterials {
   asphalt.needsUpdate = true;
   asphalt.repeat.set(1 / 6, 1 / 6);
   return {
-    plaster: std({ map: plasterTexture('#e6dcc8') }),
-    plaster2: std({ map: plasterTexture('#e9cfae') }),
+    plaster: plasterMat('#e6dcc8', '#4f6b52', 811),
+    plaster2: plasterMat('#e3c39e', '#6b4a2f', 812),
+    whitewash: plasterMat('#f2efe8', '#2f5a7a', 813),
+    stoneHouse: plasterMat('#cdbfa8', '#5a3e2a', 814, true),
     roof: std({ map: photo('clay_roof_tiles_02', 'diff'), normalMap: photo('clay_roof_tiles_02', 'nor') }),
     slate: std({ map: photo('roof_slates_02', 'diff'), normalMap: photo('roof_slates_02', 'nor') }),
     stone: std({ map: photo('rustic_stone_wall', 'diff'), normalMap: photo('rustic_stone_wall', 'nor') }),
@@ -89,34 +82,24 @@ export function placeMaterials(asphaltMap: THREE.Texture): PlaceMaterials {
   };
 }
 
-/**
- * A decal that follows the ground (2 m grid, `lift` above it): forecourts, squares and car parks
- * next to roads, where the ground is not quite flat.
- */
-export function groundDecal(b: StaticBatch, hm: Heightmap, mat: THREE.Material, x: number, z: number, w: number, d: number, yaw = 0, lift = 0.03): void {
-  const g = new THREE.PlaneGeometry(w, d, Math.max(1, Math.ceil(w / 2)), Math.max(1, Math.ceil(d / 2))).rotateX(-Math.PI / 2).rotateY(yaw);
-  const pos = g.getAttribute('position') as THREE.BufferAttribute;
-  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i) + x;
-    const pz = pos.getZ(i) + z;
-    pos.setXYZ(i, px, hm.heightAt(px, pz) + lift, pz);
-    uv.setXY(i, uv.getX(i) * w, uv.getY(i) * d);
-  }
-  g.computeVertexNormals();
-  b.add(g, mat, 0, 0, 0, 0, 0, 0, false);
-}
-
 /** A house with a pitched roof: footprint w (along its front) x d, walls h; front faces yaw. */
 export function house(b: StaticBatch, m: PlaceMaterials, x: number, y: number, z: number, w: number, d: number, h: number, yaw: number, wall: THREE.Material, roof: THREE.Material): void {
   b.add(tiledBox(w, h, d, 4, 3), wall, x, y + h / 2, z, yaw);
   b.collideBox(x, y + h / 2, z, w / 2, h / 2, d / 2, yaw);
   // Ridge parallel to the front.
   b.add(gableRoof(d, w, Math.min(3.2, d * 0.38)), roof, x, y + h, z, yaw + Math.PI / 2);
-  // Front door.
+  // Stone footing, the front door in its stone frame, a chimney through the back slope.
+  b.add(tiledBox(w + 0.12, 0.9, d + 0.12, 3, 3), m.stone, x, y + 0.45, z, yaw, 0, 0, false);
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
-  b.add(new THREE.BoxGeometry(1.1, 2.1, 0.1), m.wood, x + s * (d / 2 + 0.02), y + 1.05, z + c * (d / 2 + 0.02), yaw, 0, 0, false);
+  b.add(new THREE.BoxGeometry(1.6, 2.55, 0.08), m.stone, x + s * (d / 2 + 0.03), y + 1.27, z + c * (d / 2 + 0.03), yaw, 0, 0, false);
+  b.add(new THREE.BoxGeometry(1.1, 2.1, 0.1), m.wood, x + s * (d / 2 + 0.05), y + 1.05, z + c * (d / 2 + 0.05), yaw, 0, 0, false);
+  const rise = Math.min(3.2, d * 0.38);
+  const along = w * 0.3 * (w % 2 < 1 ? 1 : -1);
+  const cx = x + c * along - s * d * 0.18;
+  const cz = z - s * along - c * d * 0.18;
+  b.add(tiledBox(0.7, rise + 1.4, 0.9, 3, 3), m.stone, cx, y + h + (rise + 1.4) / 2 - 0.3, cz, yaw, 0, 0, false);
+  b.add(new THREE.BoxGeometry(0.9, 0.12, 1.1), m.stone, cx, y + h + rise + 1.16, cz, yaw, 0, 0, false);
 }
 
 export interface Places {
@@ -305,7 +288,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
             b.add(gableRoof(w, d, 4.5, 0.6), m.slate, hx, under.lo - 0.2 + h, hz, yaw);
           } else {
             const h = r() < 0.55 ? 5.6 : 8.4;
-            const wall = farming ? (r() < 0.5 ? m.plaster2 : m.stone) : r() < 0.6 ? m.plaster : m.white;
+            const wall = farming ? (r() < 0.5 ? m.plaster2 : m.stoneHouse) : r() < 0.6 ? m.plaster : m.whitewash;
             house(b, m, hx, under.lo - 0.2, hz, w, d, h, yaw, wall, farming || r() < 0.6 ? m.roof : m.slate);
           }
         }
@@ -399,6 +382,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   // ---- airfield: runway 09/27 with its markings and lights, taxiway, apron, hangars, tower ----
   const airfield = buildAirfield(physics, surface, m);
   group.add(airfield.group);
+  pavements.push(...airfield.pavements);
   spots.push(...airfield.spots);
 
   // ---- farm: barn, farmhouse, silos, hay bales ----

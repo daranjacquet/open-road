@@ -1,13 +1,15 @@
 import * as THREE from 'three';
-import { canvasTexture, gableRoof, rng, StaticBatch, tiledBox } from './batch';
+import { gableRoof, rng, StaticBatch, tiledBox } from './batch';
 import { glowAtNight, windowGlow } from '../render/glow';
-import { drawPhoto, photo } from '../render/photo';
+import { photo } from '../render/photo';
 import type { Heightmap } from './heightmap';
-import { groundDecal, type PlaceMaterials } from './places';
+import type { PlaceMaterials } from './places';
+import { PAVE, type Pavement } from './terrain';
 import type { RoadLine } from './roadline';
 import type { Physics } from '../core/physics';
 import { CASTLE, corsoW, plateauReach, SQUARE, TOWN, townAt, townLocal, townReach } from './hilltown-plan';
 import { HILLS } from './island';
+import { railingTexture, shopMaps, villageMaps } from './facades';
 
 export interface HillTown {
   group: THREE.Group;
@@ -15,37 +17,11 @@ export interface HillTown {
   footprints: [number, number][][];
   /** The square's paving (corners): no grass or tree there. */
   paved: [number, number][][];
+  /** The square's flags, painted by the terrain. */
+  pavements: Pavement[];
   /** Olive trees on the slopes, packed like the scattered trees (TREE_STRIDE, kind 2). */
   olives: Float32Array;
   spots: { name: string; x: number; y: number; z: number; yaw: number }[];
-}
-
-/** A plastered floor (4 m x 3.2 m): a tall window between shutters, a sill, a string course. */
-function facade(base: string, shutter: string): THREE.CanvasTexture {
-  return canvasTexture(128, 102, (g) => {
-    drawPhoto(g, 'white_plaster_rough_01', 0, 0, 128, 102, base, 2, 2);
-    // Weathered plaster: blotches and grime.
-    for (let i = 0; i < 40; i++) {
-      g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,240,220' : '60,40,20'},${Math.random() * 0.07})`;
-      g.beginPath();
-      g.arc(Math.random() * 128, Math.random() * 102, 4 + Math.random() * 14, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.fillStyle = shutter;
-    g.fillRect(36, 26, 13, 50);
-    g.fillRect(79, 26, 13, 50);
-    g.fillStyle = 'rgba(0,0,0,0.25)';
-    for (let y = 30; y < 74; y += 6) {
-      g.fillRect(37, y, 11, 1);
-      g.fillRect(80, y, 11, 1);
-    }
-    g.fillStyle = '#2a2620';
-    g.fillRect(50, 26, 28, 50);
-    g.fillStyle = '#ede4d2';
-    g.fillRect(47, 76, 34, 4);
-    g.fillStyle = 'rgba(0,0,0,0.12)';
-    g.fillRect(0, 98, 128, 4);
-  });
 }
 
 const WALLS: [string, string][] = [
@@ -104,31 +80,28 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
   const ground = (x: number, z: number): number => hm.heightAt(x, z);
   const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ roughness: 0.9, ...o });
   const walls = WALLS.map(([base, shutter], k) => {
-    const m = std({ map: facade(base, shutter) });
+    const f = villageMaps(base, shutter, 700 + k, 3.2);
+    const m = std({ map: f.map, normalMap: f.normalMap, roughnessMap: f.roughnessMap, metalnessMap: f.roughnessMap, roughness: 1, metalness: 1 });
     // Lamplight in some windows at night.
-    m.emissiveMap = windowGlow(128, 102, [[50, 26, 28, 50]], 4, 0.45, 700 + k);
+    m.emissiveMap = windowGlow(128, 102, f.windows, 4, 0.45, 700 + k);
     m.emissive.set(0xffffff);
     return glowAtNight(m, 0, 0.9);
   });
   // Limestone walls, towers and the church (photo).
   const ashlar = std({ map: photo('castle_wall_varriation', 'diff'), normalMap: photo('castle_wall_varriation', 'nor'), color: 0xf0e2c8 });
-  const masonry = std({ color: 0xc2ae8e });
+  const masonry = std({ map: photo('castle_wall_varriation', 'diff'), normalMap: photo('castle_wall_varriation', 'nor'), color: 0xd9c3a0 });
+  // Shopfronts on the ground floors (one front of the city's four-shop tile each).
+  const shopTile = shopMaps(301);
+  const bottega = glowAtNight(
+    std({ map: shopTile.map, normalMap: shopTile.normalMap, roughnessMap: shopTile.roughnessMap, metalnessMap: shopTile.roughnessMap, roughness: 1, metalness: 1, emissive: 0xffffff, emissiveMap: shopTile.glow }),
+    0.1,
+    0.9,
+  );
   const darkWood = std({ color: 0x4a3322 });
   const cypress = std({ color: 0x2e4a28, roughness: 0.95, normalMap: photo('forest_leaves_02', 'nor', 4), normalScale: new THREE.Vector2(1.1, 1.1) });
   const water = std({ color: 0x3d6f80, roughness: 0.1, metalness: 0.2 });
-  const flags = std({
-    map: canvasTexture(64, 64, (g) => {
-      g.fillStyle = '#a79a86';
-      g.fillRect(0, 0, 64, 64);
-      for (let y = 0; y < 64; y += 16) {
-        for (let x = (y / 16) % 2 ? -12 : 0; x < 64; x += 24) {
-          g.fillStyle = `rgb(${150 + Math.random() * 30},${138 + Math.random() * 30},${118 + Math.random() * 30})`;
-          g.fillRect(x + 1, y + 1, 22, 14);
-        }
-      }
-    }),
-  });
-  (flags.map as THREE.Texture).repeat.set(1 / 3, 1 / 3);
+  const railing = std({ map: railingTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.6 });
+  railing.map!.repeat.set(1, 1);
 
   // The town's streets and every road that comes near (for clearances).
   const near = roads.filter((rd) => {
@@ -157,9 +130,11 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
   const [u0, w0, u1, w1] = SQUARE;
   const um = (u0 + u1) / 2;
   const paved: [number, number][][] = [];
+  const pavements: Pavement[] = [];
   const sq = (a: number, bw: number): void => {
     const [x, z] = townAt(um, (a + bw) / 2);
-    groundDecal(b, hm, flags, x, z, u1 - u0, bw - a, -TOWN.angle, 0.05);
+    // Stone flags painted by the terrain (a sheet laid over the slope flickered through it).
+    pavements.push({ x, z, hw: (u1 - u0) / 2, hd: (bw - a) / 2, yaw: -TOWN.angle, kind: PAVE.slabs });
     paved.push(corners(local(um, (a + bw) / 2, (u1 - u0) / 2, (bw - a) / 2)));
   };
   sq(w0, -8);
@@ -258,11 +233,44 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
           } else {
             b.add(gableRoof(d, w, d * 0.2, 0.35), m.roof, x, y + h, z, yaw + Math.PI / 2);
           }
+          // A wrought-iron balcony on the first floor now and then, a chimney.
+          const fsx = -lx;
+          const fsz = -lz;
+          if (floors >= 3 && r() < 0.45) {
+            const bw = Math.min(3.2, w - 1.6);
+            const bx = x + fsx * (d / 2 + 0.45);
+            const bz = z + fsz * (d / 2 + 0.45);
+            b.add(new THREE.BoxGeometry(bw, 0.16, 0.9), ashlar, bx, y + 3.25, bz, yaw, 0, 0, false);
+            const front = new THREE.PlaneGeometry(bw, 0.95);
+            const uv = front.getAttribute('uv') as THREE.BufferAttribute;
+            for (let k = 0; k < uv.count; k++) uv.setX(k, uv.getX(k) * bw);
+            b.add(front, railing, x + fsx * (d / 2 + 0.88), y + 3.8, z + fsz * (d / 2 + 0.88), yaw, 0, 0, false);
+            for (const e of [-1, 1]) {
+              const side = new THREE.PlaneGeometry(0.85, 0.95).rotateY(Math.PI / 2);
+              b.add(side, railing, bx + Math.cos(yaw) * e * (bw / 2), y + 3.8, bz - Math.sin(yaw) * e * (bw / 2), yaw, 0, 0, false);
+            }
+          }
+          if (r() < 0.6) {
+            const along = (r() - 0.5) * w * 0.6;
+            const cx = x + Math.cos(yaw) * along - fsx * d * 0.25;
+            const cz = z - Math.sin(yaw) * along - fsz * d * 0.25;
+            b.add(tiledBox(0.6, 2.2, 0.8, 3, 3), ashlar, cx, y + h + 0.9, cz, yaw, 0, 0, false);
+            b.add(new THREE.BoxGeometry(0.85, 0.1, 1.05), m.roof, cx, y + h + 2.05, cz, yaw, 0, 0, false);
+          }
           // The street door, and a shop's front on a ground floor now and then.
           const fx = x - lx * (d / 2 + 0.03);
           const fz = z - lz * (d / 2 + 0.03);
-          const shop = r() < 0.3;
-          b.add(new THREE.BoxGeometry(shop ? Math.min(3.4, w - 1.5) : 1.2, shop ? 2.6 : 2.3, 0.12), shop ? m.glass : darkWood, fx, y + (shop ? 1.3 : 1.15), fz, yaw, 0, 0, false);
+          if (r() < 0.3) {
+            const sw = Math.min(3.8, w - 1.4);
+            const front = new THREE.PlaneGeometry(sw, 3.4);
+            const uv = front.getAttribute('uv') as THREE.BufferAttribute;
+            const k = Math.floor(r() * 4);
+            for (let j = 0; j < uv.count; j++) uv.setX(j, (k + 0.03 + uv.getX(j) * 0.94 * (sw / 4)) / 4);
+            b.add(front, bottega, fx, y + 1.7, fz, yaw, 0, 0, false);
+          } else {
+            b.add(new THREE.BoxGeometry(1.6, 2.6, 0.08), ashlar, fx, y + 1.3, fz, yaw, 0, 0, false);
+            b.add(new THREE.BoxGeometry(1.2, 2.3, 0.12), darkWood, fx, y + 1.15, fz, yaw, 0, 0, false);
+          }
           reserve(q);
           s += w / 2;
           w = 6 + r() * 4;
@@ -422,6 +430,7 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
     group,
     footprints,
     paved,
+    pavements,
     olives: Float32Array.from(oliveTrees),
     spots: [{ name: 'Montalto', x: sx, y: top, z: sz, yaw: Math.atan2(cx - sx, cz - sz) }],
   };
@@ -526,7 +535,7 @@ export function buildCastle(physics: Physics, hm: Heightmap, roads: RoadLine[]):
   const lane = roads.find((rd) => rd.def.id === 'castle-lane');
   const end = lane ? lane.n - 1 - Math.round(15 / lane.ds) : 0;
   const spots = lane ? [{ name: 'Ruined castle', x: lane.x[end]!, y: lane.y[end]!, z: lane.z[end]!, yaw: Math.atan2(hill.x - lane.x[end]!, hill.z - lane.z[end]!) }] : [];
-  return { group, footprints, paved: [], olives: new Float32Array(0), spots };
+  return { group, footprints, paved: [], pavements: [], olives: new Float32Array(0), spots };
 }
 
 /**

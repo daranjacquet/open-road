@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { glowAtNight, windowGlow } from '../render/glow';
-import { photo } from '../render/photo';
+import { photo, tintedPhoto } from '../render/photo';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { isCityStreet, type CityPlan, type Lot } from './cityplan';
 import { buildCarPark, buildPlaza } from './cityextras';
@@ -313,7 +313,7 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     return new THREE.MeshStandardMaterial({ map: f.map, normalMap: f.normalMap, roughnessMap: f.roughnessMap, metalnessMap: f.roughnessMap, roughness: 1, metalness: 1 });
   });
   // Cornices, string courses and parapet caps in pale stone; the plinths in a darker one.
-  const trimMat = new THREE.MeshStandardMaterial({ map: photo('white_plaster_rough_01', 'diff'), normalMap: photo('white_plaster_rough_01', 'nor'), color: 0xd9d4c8, roughness: 0.8 });
+  const trimMat = new THREE.MeshStandardMaterial({ map: tintedPhoto('white_plaster_rough_01', '#ddd8cc'), normalMap: photo('white_plaster_rough_01', 'nor'), roughness: 0.8 });
   const plinthMat = new THREE.MeshStandardMaterial({ map: photo('rustic_stone_wall', 'diff'), normalMap: photo('rustic_stone_wall', 'nor'), color: 0xb0aaa0, roughness: 0.9 });
   /**
    * A building's crown at `y`: a cornice standing out 0.3 m (its soffit, face and cap), the

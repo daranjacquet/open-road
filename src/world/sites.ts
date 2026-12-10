@@ -16,7 +16,7 @@ import { house, type PlaceMaterials } from './places';
 import type { RoadLine } from './roadline';
 import { ASPHALT, type SurfaceMap } from './surface';
 import type { Physics } from '../core/physics';
-import { photo } from '../render/photo';
+import { photo, tintedPhoto } from '../render/photo';
 import { PAVE, type Pavement } from './terrain';
 
 type Spot = { name: string; x: number; y: number; z: number; yaw: number };
@@ -83,7 +83,7 @@ function siteMaterials() {
     olive: std({ color: 0x5a6340, roughness: 0.9 }),
     arch: std({ color: 0x7d8288, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }),
     turbine: std({ color: 0xeef0f0, roughness: 0.45 }),
-    quay: std({ map: photo('concrete_wall_003', 'diff'), normalMap: photo('concrete_wall_003', 'nor'), color: 0xd2d0ca, roughness: 0.92 }),
+    quay: std({ map: tintedPhoto('concrete_wall_003', '#bdbab3'), normalMap: photo('concrete_wall_003', 'nor'), roughness: 0.92 }),
     ramp: std({ color: 0x5d636b, roughness: 0.9 }),
     spill: std({ color: 0xcfe6f0, transparent: true, opacity: 0.75, roughness: 0.2 }),
     towel: std({ color: 0x2a7fbf }),
@@ -619,7 +619,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
     const az0 = fz0 + 20;
     const az1 = fz1 - 20;
     if (clearOfRoads(ax, (az0 + az1) / 2, 10, 2)) {
-      b.box(ax, y + 0.02, (az0 + az1) / 2, 26, 0.04, az1 - az0, m.asphalt, 0, 0, false);
+      pavements.push({ x: ax, z: (az0 + az1) / 2, hw: 13, hd: (az1 - az0) / 2, kind: PAVE.asphalt });
       for (let z = az0 + 40; z < az1 - 40; z += 30) b.box(ax, y + 0.05, z, 0.8, 0.02, 15, m.paint, 0, 0, false);
       for (const zz of [az0 + 8, az1 - 8]) for (let k = -4; k <= 4; k++) if (k) b.box(ax + k * 2.6, y + 0.05, zz, 1.2, 0.02, 12, m.paint, 0, 0, false);
       paved.push([ax - 13, az0, ax + 13, az1]);
