@@ -128,3 +128,10 @@ export const GATES = {
   north: townAt(NORTH_GATE_U, muraW(NORTH_GATE_U, -1)),
   south: townAt(SOUTH_GATE_U, muraW(SOUTH_GATE_U, 1)),
 } as const;
+
+/** The square's bounds in world axes (x0, z0, x1, z1): the terrain is paved there. */
+export function squareBounds(): [number, number, number, number] {
+  const [u0, w0, u1, w1] = SQUARE;
+  const pts = [townAt(u0, w0), townAt(u1, w0), townAt(u1, w1), townAt(u0, w1)];
+  return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+}

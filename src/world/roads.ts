@@ -320,8 +320,8 @@ float aRough = 1.0;`,
     float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
     float near = 1.0 - smoothstep(6.0, 20.0, gDist);
     float jnt = (1.0 - smoothstep(0.36, 0.47, max(f.x, f.y))) ;
-    vec3 stone = vec3(0.42, 0.4, 0.37) * mix(1.0, 0.8 + 0.4 * h, near) * (0.88 + 0.24 * gPatch.g) * (0.92 + 0.16 * gShade.b);
-    asphalt = mix(stone * 0.55, stone, mix(1.0, jnt, near));
+    vec3 stone = vec3(0.34, 0.31, 0.27) * mix(1.0, 0.82 + 0.36 * h, near) * (0.88 + 0.24 * gPatch.g) * (0.92 + 0.16 * gShade.b);
+    asphalt = mix(stone * 0.7, stone, mix(1.0, jnt, near));
     onRoad = 1.0;
     paint = 0.0;
   }

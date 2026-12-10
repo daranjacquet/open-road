@@ -1,0 +1,369 @@
+import * as THREE from 'three';
+import { canvasTexture, gableRoof, rng, StaticBatch, tiledBox } from './batch';
+import type { Heightmap } from './heightmap';
+import { groundDecal, type PlaceMaterials } from './places';
+import type { RoadLine } from './roadline';
+import type { Physics } from '../core/physics';
+import { corsoW, SQUARE, TOWN, townAt, townLocal, townReach } from './hilltown-plan';
+
+export interface HillTown {
+  group: THREE.Group;
+  /** Buildings, walls and towers (corners), for the map and to keep trees out. */
+  footprints: [number, number][][];
+  /** The square's paving (corners): no grass or tree there. */
+  paved: [number, number][][];
+  spots: { name: string; x: number; y: number; z: number; yaw: number }[];
+}
+
+/** A plastered floor (4 m x 3.2 m): a tall window between shutters, a sill, a string course. */
+function facade(base: string, shutter: string): THREE.CanvasTexture {
+  return canvasTexture(128, 102, (g) => {
+    g.fillStyle = base;
+    g.fillRect(0, 0, 128, 102);
+    // Weathered plaster: blotches and grime.
+    for (let i = 0; i < 40; i++) {
+      g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,240,220' : '60,40,20'},${Math.random() * 0.07})`;
+      g.beginPath();
+      g.arc(Math.random() * 128, Math.random() * 102, 4 + Math.random() * 14, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = shutter;
+    g.fillRect(36, 26, 13, 50);
+    g.fillRect(79, 26, 13, 50);
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    for (let y = 30; y < 74; y += 6) {
+      g.fillRect(37, y, 11, 1);
+      g.fillRect(80, y, 11, 1);
+    }
+    g.fillStyle = '#2a2620';
+    g.fillRect(50, 26, 28, 50);
+    g.fillStyle = '#ede4d2';
+    g.fillRect(47, 76, 34, 4);
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    g.fillRect(0, 98, 128, 4);
+  });
+}
+
+const WALLS: [string, string][] = [
+  ['#d9a35f', '#3f6b46'],
+  ['#c9775a', '#6b4a2f'],
+  ['#e8d5ab', '#3f6b46'],
+  ['#e3b39a', '#4b6378'],
+  ['#dcc28c', '#6b4a2f'],
+  ['#c99a74', '#3f6b46'],
+];
+
+/** An oriented rectangle: centre, half sizes, and the cos/sin of the yaw a box of it is turned by
+ * (its width along (c, -s), its depth along (s, c)). */
+interface Rect {
+  x: number;
+  z: number;
+  hx: number;
+  hz: number;
+  c: number;
+  s: number;
+}
+
+function overlaps(a: Rect, b: Rect): boolean {
+  const axes: [number, number][] = [
+    [a.c, -a.s],
+    [a.s, a.c],
+    [b.c, -b.s],
+    [b.s, b.c],
+  ];
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  for (const [ax, az] of axes) {
+    const ra = Math.abs(a.hx * (a.c * ax - a.s * az)) + Math.abs(a.hz * (a.s * ax + a.c * az));
+    const rb = Math.abs(b.hx * (b.c * ax - b.s * az)) + Math.abs(b.hz * (b.s * ax + b.c * az));
+    if (Math.abs(dx * ax + dz * az) > ra + rb) return false;
+  }
+  return true;
+}
+
+function corners(r: Rect): [number, number][] {
+  return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([p, q]) => [r.x + r.hx * p * r.c + r.hz * q * r.s, r.z - r.hx * p * r.s + r.hz * q * r.c]);
+}
+
+/**
+ * Montalto: tall terraced houses shoulder to shoulder along every street, the church and its bell
+ * tower on the square with a fountain, the town hall and its tower across it, walls round the
+ * plateau with a fortified gate wherever a road comes in, cypresses along the road up.
+ */
+export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[], m: PlaceMaterials): HillTown {
+  const group = new THREE.Group();
+  group.name = 'montalto';
+  const b = new StaticBatch(physics);
+  const r = rng(4242);
+  const footprints: [number, number][][] = [];
+  const ground = (x: number, z: number): number => hm.heightAt(x, z);
+  const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ roughness: 0.9, ...o });
+  const walls = WALLS.map(([base, shutter]) => std({ map: facade(base, shutter) }));
+  // Warm limestone in courses of blocks (walls, towers, the church).
+  const ashlar = std({
+    map: canvasTexture(128, 128, (g) => {
+      g.fillStyle = '#8f7d63';
+      g.fillRect(0, 0, 128, 128);
+      for (let y = 0; y < 128; y += 16) {
+        for (let x = (y / 16) % 2 ? -16 : 0; x < 128; x += 32) {
+          const k = Math.random() * 26;
+          g.fillStyle = `rgb(${178 + k},${160 + k},${128 + k})`;
+          g.fillRect(x + 1, y + 1, 30, 14);
+        }
+      }
+    }),
+  });
+  const masonry = std({ color: 0xc2ae8e });
+  const darkWood = std({ color: 0x4a3322 });
+  const cypress = std({ color: 0x23402a, flatShading: true });
+  const water = std({ color: 0x3d6f80, roughness: 0.1, metalness: 0.2 });
+  const flags = std({
+    map: canvasTexture(64, 64, (g) => {
+      g.fillStyle = '#a79a86';
+      g.fillRect(0, 0, 64, 64);
+      for (let y = 0; y < 64; y += 16) {
+        for (let x = (y / 16) % 2 ? -12 : 0; x < 64; x += 24) {
+          g.fillStyle = `rgb(${150 + Math.random() * 30},${138 + Math.random() * 30},${118 + Math.random() * 30})`;
+          g.fillRect(x + 1, y + 1, 22, 14);
+        }
+      }
+    }),
+  });
+  (flags.map as THREE.Texture).repeat.set(1 / 3, 1 / 3);
+
+  // The town's streets and every road that comes near (for clearances).
+  const near = roads.filter((rd) => {
+    for (let i = 0; i < rd.n; i += 4) if (townReach(rd.x[i]!, rd.z[i]!) < 1.25) return true;
+    return false;
+  });
+  const streets = near.filter((rd) => rd.def.id.startsWith('montalto-'));
+  const clear = (x: number, z: number, margin: number): boolean => near.every((rd) => rd.nearest(x, z).dist > rd.def.width / 2 + margin);
+  const placed: Rect[] = [];
+  const free = (q: Rect): boolean => placed.every((p) => Math.hypot(p.x - q.x, p.z - q.z) > p.hx + p.hz + q.hx + q.hz || !overlaps(p, q));
+  const local = (u: number, w: number, hx: number, hz: number, along = true): Rect => {
+    const [x, z] = townAt(u, w);
+    // A box turned by yaw has its width along (cos yaw, -sin yaw): along the town's axis at -angle.
+    const yaw = along ? -TOWN.angle : -TOWN.angle + Math.PI / 2;
+    return { x, z, hx, hz, c: Math.cos(yaw), s: Math.sin(yaw) };
+  };
+  const reserve = (q: Rect): void => {
+    placed.push(q);
+    footprints.push(corners(q));
+  };
+  const lowest = (q: Rect): number => Math.min(...corners(q).map(([x, z]) => ground(x, z)), ground(q.x, q.z));
+  // The yaw a box of this rectangle is turned by.
+  const yawOf = (q: Rect): number => Math.atan2(q.s, q.c);
+
+  // ---- the square: paving either side of the corso, the church, the bell tower, the town hall ----
+  const [u0, w0, u1, w1] = SQUARE;
+  const um = (u0 + u1) / 2;
+  const paved: [number, number][][] = [];
+  const sq = (a: number, bw: number): void => {
+    const [x, z] = townAt(um, (a + bw) / 2);
+    groundDecal(b, hm, flags, x, z, u1 - u0, bw - a, -TOWN.angle, 0.05);
+    paved.push(corners(local(um, (a + bw) / 2, (u1 - u0) / 2, (bw - a) / 2)));
+  };
+  sq(w0, -8);
+  sq(10, w1);
+  const centre = townAt(um, corsoW(um));
+  const top = ground(...centre);
+  {
+    // The church: its front on the square, the nave running north.
+    const q = local(7, w0 - 14, 7, 14);
+    reserve(q);
+    const y = lowest(q) - 0.3;
+    const yaw = yawOf(q);
+    b.add(tiledBox(14, 13, 28, 4, 3), ashlar, q.x, y + 6.5, q.z, yaw);
+    b.collideBox(q.x, y + 6.5, q.z, 7, 6.5, 14, yaw);
+    b.add(gableRoof(14, 28, 4.2), m.roof, q.x, y + 13, q.z, yaw);
+    // The front's gable and its rose window.
+    const [fx, fz] = townAt(7, w0 + 0.2);
+    b.add(new THREE.CylinderGeometry(2.2, 2.2, 0.3, 20).rotateX(Math.PI / 2), darkWood, fx, y + 9.5, fz, yaw);
+    b.add(new THREE.BoxGeometry(3, 4.6, 0.3), darkWood, fx, y + 2.3, fz, yaw);
+    // The bell tower beside it.
+    const t = local(-7, w0 - 8, 3.2, 3.2);
+    reserve(t);
+    const ty = lowest(t) - 0.3;
+    b.box(t.x, ty + 17, t.z, 6.4, 34, 6.4, ashlar, yawOf(t), 3);
+    b.add(new THREE.BoxGeometry(6.6, 4, 6.6), darkWood, t.x, ty + 30, t.z, yawOf(t), 0, 0, false);
+    b.add(new THREE.ConeGeometry(4.8, 6, 4).rotateY(Math.PI / 4 + yawOf(t)), m.roof, t.x, ty + 37, t.z);
+  }
+  {
+    // The town hall across the square, crenellated, and its tall tower.
+    const q = local(5, w1 + 10, 12, 9);
+    reserve(q);
+    const y = lowest(q) - 0.3;
+    const yaw = yawOf(q);
+    b.add(tiledBox(24, 15, 18, 4, 3.2), masonry, q.x, y + 7.5, q.z, yaw);
+    b.collideBox(q.x, y + 7.5, q.z, 12, 7.5, 9, yaw);
+    for (const [x, z] of corners({ ...q, hx: q.hx - 0.5, hz: q.hz - 0.5 })) b.add(new THREE.BoxGeometry(1.2, 1.4, 1.2), masonry, x, y + 15.7, z, yaw, 0, 0, false);
+    for (let k = -5; k <= 5; k++) {
+      for (const side of [-1, 1]) {
+        const [x, z] = townAt(5 + k * 2.1, w1 + 10 + side * 8.5);
+        b.add(new THREE.BoxGeometry(1.1, 1.3, 0.8), masonry, x, y + 15.6, z, yaw, 0, 0, false);
+      }
+    }
+    const t = local(19, w1 + 6, 3.6, 3.6);
+    reserve(t);
+    const ty = lowest(t) - 0.3;
+    b.box(t.x, ty + 21, t.z, 7.2, 42, 7.2, masonry, yawOf(t), 3.2);
+    for (const [x, z] of corners({ ...t, hx: 3.4, hz: 3.4 })) b.add(new THREE.BoxGeometry(1.3, 1.8, 1.3), masonry, x, ty + 42.9, z, yawOf(t), 0, 0, false);
+  }
+  {
+    // The fountain on the square.
+    const [x, z] = townAt(7, w0 + 10);
+    const y = ground(x, z);
+    b.add(new THREE.CylinderGeometry(3.6, 3.8, 0.9, 12), ashlar, x, y + 0.45, z);
+    b.add(new THREE.CylinderGeometry(3.2, 3.2, 0.1, 12), water, x, y + 0.75, z, 0, 0, 0, false);
+    b.add(new THREE.CylinderGeometry(0.45, 0.6, 2.6, 8), ashlar, x, y + 1.6, z);
+    b.add(new THREE.CylinderGeometry(1.3, 0.4, 0.5, 10), ashlar, x, y + 2.9, z);
+    const { RAPIER, world } = physics;
+    world.createCollider(RAPIER.ColliderDesc.cylinder(0.45, 3.7).setTranslation(x, y + 0.45, z), b.body);
+    reserve({ x, z, hx: 3.8, hz: 3.8, c: 1, s: 0 });
+  }
+  // The rest of the square stays open.
+  placed.push(local(um, (w0 + w1) / 2, (u1 - u0) / 2, (w1 - w0) / 2));
+
+  // ---- houses: terraced, shoulder to shoulder along both sides of every street ----
+  // The front rows first (every street), then rows behind them filling the blocks.
+  for (const back of [0, 11.5, 23]) for (const st of streets) {
+    if (townReach(st.x[st.n >> 1]!, st.z[st.n >> 1]!) > 1) continue;
+    const hw = st.def.width / 2 + back;
+    for (const side of [1, -1]) {
+      let s = 4;
+      let w = 6 + r() * 4;
+      while (s < st.length - 4) {
+        const i = Math.min(st.n - 1, Math.round(s / st.ds));
+        const d = 8.5 + r() * 3.5;
+        const off = hw + 0.4 + d / 2;
+        const lx = st.leftX(i) * side;
+        const lz = st.leftZ(i) * side;
+        const x = st.x[i]! + lx * off;
+        const z = st.z[i]! + lz * off;
+        // Front towards the street: local +z is (sin yaw, cos yaw).
+        const yaw = Math.atan2(-lx, -lz);
+        const q: Rect = { x, z, hx: w / 2 - 0.05, hz: d / 2, c: Math.cos(yaw), s: Math.sin(yaw) };
+        const fits = townReach(x, z) < 0.93 && corners(q).every(([cx, cz]) => clear(cx, cz, 0.25) && townReach(cx, cz) < 0.97) && free(q);
+        if (fits) {
+          const floors = 2 + Math.floor(r() * 2.6);
+          const h = floors * 3.2 + 0.5;
+          const y = st.y[i]! - 0.08;
+          const lo = lowest(q);
+          // On the slope, a stone base down to the ground (the street side is at street level).
+          if (lo < y - 0.25) b.add(tiledBox(w, y - lo + 0.6, d, 4, 3), ashlar, x, (y + lo - 0.6) / 2, z, yaw, 0, 0, false);
+          b.add(tiledBox(w, h, d, 4, 3.2), walls[Math.floor(r() * walls.length)]!, x, y + h / 2, z, yaw);
+          b.collideBox(x, Math.min(y, lo) + (h + y - Math.min(y, lo)) / 2, z, w / 2, (h + y - Math.min(y, lo)) / 2, d / 2, yaw);
+          // Low-pitched tiled roof, its ridge along the street; now and then a roof terrace instead.
+          if (r() < 0.12) {
+            b.add(new THREE.BoxGeometry(w, 0.9, d), masonry, x, y + h + 0.45, z, yaw, 0, 0, false);
+          } else {
+            b.add(gableRoof(d, w, d * 0.2, 0.35), m.roof, x, y + h, z, yaw + Math.PI / 2);
+          }
+          // The street door, and a shop's front on a ground floor now and then.
+          const fx = x - lx * (d / 2 + 0.03);
+          const fz = z - lz * (d / 2 + 0.03);
+          const shop = r() < 0.3;
+          b.add(new THREE.BoxGeometry(shop ? Math.min(3.4, w - 1.5) : 1.2, shop ? 2.6 : 2.3, 0.12), shop ? m.glass : darkWood, fx, y + (shop ? 1.3 : 1.15), fz, yaw, 0, 0, false);
+          reserve(q);
+          s += w / 2;
+          w = 6 + r() * 4;
+          s += w / 2;
+        } else {
+          s += 2;
+        }
+      }
+    }
+  }
+
+  // ---- the walls round the plateau, and a fortified gate where a road comes in ----
+  {
+    const N = 360;
+    const rim = (k: number): [number, number] => townAt(TOWN.L * Math.cos((k / N) * Math.PI * 2), TOWN.W * Math.sin((k / N) * Math.PI * 2));
+    const open = Array.from({ length: N }, (_, k) => {
+      const [x, z] = rim(k);
+      return !clear(x, z, 2.5);
+    });
+    for (let k = 0; k < N; k++) {
+      const [ax, az] = rim(k);
+      const [bx, bz] = rim(k + 1);
+      if (open[k] || open[(k + 1) % N]) continue;
+      const x = (ax + bx) / 2;
+      const z = (az + bz) / 2;
+      const len = Math.hypot(bx - ax, bz - az) + 0.3;
+      const yaw = Math.atan2(bz - az, bx - ax);
+      const g0 = Math.min(ground(ax, az), ground(bx, bz)) - 1.5;
+      const g1 = Math.max(ground(ax, az), ground(bx, bz)) + 6.5;
+      b.add(tiledBox(len, g1 - g0, 1.6, 3, 3), ashlar, x, (g0 + g1) / 2, z, -yaw);
+      b.collideBox(x, (g0 + g1) / 2, z, len / 2, (g1 - g0) / 2, 0.8, -yaw);
+      if (k % 2 === 0) b.add(new THREE.BoxGeometry(1.1, 1.0, 1.7), ashlar, x, g1 + 0.5, z, -yaw, 0, 0, false);
+      footprints.push(corners({ x, z, hx: len / 2, hz: 0.8, c: Math.cos(-yaw), s: Math.sin(-yaw) }));
+    }
+    // Each gap: a tower either side and an arch over the road.
+    for (let k = 0; k < N; k++) {
+      if (!open[k] || open[(k + N - 1) % N]) continue;
+      let e = k;
+      while (open[(e + 1) % N] && e - k < N) e++;
+      const [ax, az] = rim(k - 1);
+      const [bx, bz] = rim(e + 1);
+      const mx = (ax + bx) / 2;
+      const mz = (az + bz) / 2;
+      const road = near.reduce((best, rd) => (rd.nearest(mx, mz).dist < best.nearest(mx, mz).dist ? rd : best));
+      const q = road.nearest(mx, mz);
+      const ry = road.y[q.i]!;
+      for (const [tx, tz] of [
+        [ax, az],
+        [bx, bz],
+      ] as const) {
+        const g0 = ground(tx, tz) - 1.5;
+        const g1 = Math.max(ground(tx, tz), ry) + 10.5;
+        b.box(tx, (g0 + g1) / 2, tz, 4.6, g1 - g0, 4.6, ashlar, Math.atan2(bz - az, bx - ax), 3);
+        for (const [cx, cz] of corners({ x: tx, z: tz, hx: 2, hz: 2, c: 1, s: 0 })) b.add(new THREE.BoxGeometry(1, 1.1, 1), ashlar, cx, g1 + 0.55, cz, 0, 0, 0, false);
+        footprints.push(corners({ x: tx, z: tz, hx: 2.3, hz: 2.3, c: 1, s: 0 }));
+      }
+      // The arch: a lintel high over the road (cars pass under), the gateway's depth.
+      const span = Math.hypot(bx - ax, bz - az);
+      b.box(mx, ry + 7.4, mz, span, 3.2, 3.2, ashlar, -Math.atan2(bz - az, bx - ax), 3);
+    }
+  }
+
+  // ---- cypresses: along the road up from the plain, and dotted round the walls ----
+  {
+    const road = roads.find((rd) => rd.def.id === 'montalto');
+    const trees: [number, number][] = [];
+    if (road) {
+      for (let i = road.n - 1; i > 0; i -= Math.max(1, Math.round(13 / road.ds))) {
+        if (townReach(road.x[i]!, road.z[i]!) > 2.3) break;
+        for (const side of [1, -1]) {
+          const off = road.def.width / 2 + 4.5;
+          trees.push([road.x[i]! + road.leftX(i) * off * side, road.z[i]! + road.leftZ(i) * off * side]);
+        }
+      }
+    }
+    for (let k = 0; k < 70; k++) {
+      const a = r() * Math.PI * 2;
+      const f = 1.08 + r() * 0.35;
+      trees.push(townAt(TOWN.L * f * Math.cos(a), TOWN.W * f * Math.sin(a)));
+    }
+    const { RAPIER, world } = physics;
+    for (const [x, z] of trees) {
+      if (!clear(x, z, 2.5) || !free({ x, z, hx: 1.2, hz: 1.2, c: 1, s: 0 })) continue;
+      const y = ground(x, z);
+      const h = 9 + r() * 5;
+      b.add(new THREE.CylinderGeometry(0.15, 0.22, 1.6, 5), darkWood, x, y + 0.8, z, 0, 0, 0, false);
+      b.add(new THREE.ConeGeometry(1.15, h, 7), cypress, x, y + 1.2 + h / 2, z, r() * 6);
+      world.createCollider(RAPIER.ColliderDesc.cylinder(1, 0.35).setTranslation(x, y + 1, z), b.body);
+      footprints.push(corners({ x, z, hx: 1.2, hz: 1.2, c: 1, s: 0 }));
+    }
+  }
+
+  b.build(group);
+  const [cx, cz] = centre;
+  const [fu] = townLocal(cx, cz);
+  const [sx, sz] = townAt(fu - 30, corsoW(fu - 30));
+  return {
+    group,
+    footprints,
+    paved,
+    spots: [{ name: 'Montalto', x: sx, y: top, z: sz, yaw: Math.atan2(cx - sx, cz - sz) }],
+  };
+}

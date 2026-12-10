@@ -9,6 +9,8 @@ import { drawOverview, type Overview } from './overview';
 import { buildPlaces, placeMaterials } from './places';
 import { createSecrets, type Secrets } from './secrets';
 import { buildSites } from './sites';
+import { buildHillTown } from './hilltown';
+import { squareBounds } from './hilltown-plan';
 import type { RoadLine } from './roadline';
 import { buildRoads, HIGHWAY, roadMaterials } from './roads';
 import { buildSigns } from './signs';
@@ -97,7 +99,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     hm,
     splatTexture(hm, data.splat),
     tunnels.flatMap((t) => t.holes),
-    [data.city.floor.rect],
+    [data.city.floor.rect, squareBounds()],
   );
   group.add(terrain.group);
   lap('terrain');
@@ -129,7 +131,9 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   const placeMats = placeMaterials(asphalt);
   const places = buildPlaces(physics, hm, world.roads, surface, placeMats);
   group.add(places.group);
-  const built = [...data.city.lots.map((l) => corners(l)), ...city.landmarks, ...places.footprints];
+  const town = buildHillTown(physics, hm, world.roads, placeMats);
+  group.add(town.group);
+  const built = [...data.city.lots.map((l) => corners(l)), ...city.landmarks, ...places.footprints, ...town.footprints];
   const sites = buildSites(physics, hm, world.roads, surface, placeMats, built);
   group.add(sites.group);
   const secrets = createSecrets(sites.secrets);
@@ -139,10 +143,10 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   lap('roads+places');
 
   // No tree in a building or a car park laid out after the trees were scattered.
-  const vegetation = createVegetation(physics, clearOf(data.trees, [...city.landmarks, ...places.footprints, ...sites.footprints], 2));
+  const vegetation = createVegetation(physics, clearOf(data.trees, [...city.landmarks, ...places.footprints, ...town.footprints, ...sites.footprints], 2));
   group.add(vegetation.group);
   // Grass in relief, none in a building or car park laid out after it was painted.
-  const grass = createGrass(hm, clearGrass(hm, data.grass, [...city.landmarks, ...places.footprints, ...sites.footprints], 3), terrain.heightTexture, terrain.macroNoise);
+  const grass = createGrass(hm, clearGrass(hm, data.grass, [...city.landmarks, ...places.footprints, ...town.footprints, ...town.paved, ...sites.footprints], 3), terrain.heightTexture, terrain.macroNoise);
   group.add(grass.group);
   const water = createWater({ heights: terrain.heightTexture, cell: hm.cell, half: hm.half, verts: hm.verts });
   group.add(water.mesh);
@@ -190,6 +194,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     spot('Fishing harbour'),
     spot('Fishing village'),
     spot('Farming village'),
+    ...town.spots,
     spot('Petrol station'),
     spot('Airfield runway'),
     { ...spot('F-16'), name: 'Fly the F-16 (runway 27)', aircraft: true },
