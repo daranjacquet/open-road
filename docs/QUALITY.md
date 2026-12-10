@@ -53,6 +53,23 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
   over like the other lamps, those standing in a wall removed when the world settles.
 - Montalto's cypresses: lumpy spindles (lathe with jittered clumps) with a leafy normal map.
 - City street trees: scanned broadleaves through the vegetation (impostors far, models near).
+- Second look (10 December 2026), after "the trees are buggy, far textures crawl, the sun blinds":
+  - Near tree models: each leaf is now a card fitted to its UV box (least-squares affine fit, its own
+    plane; the old nearest-corner method made twisted shards); wood simplified with its UVs kept
+    (no more `simplifySloppy` smearing the bark); a single leaf of up to 100 triangles is still
+    carded; budget 20k leaf and 6k wood triangles a tree. No roughness or metal map on the leaves
+    (they read as silver mirrors).
+  - Leaf and impostor alpha is scaled up with the mip level (`KEEP_COVERAGE`): far crowns no longer
+    thin out and sparkle. Impostors tinted to match the near models.
+  - Shimmer: the adaptive resolution no longer drops below one pixel per CSS pixel when it is the
+    CPU (physics) that makes frames slow; on the GPU it first turns to the lite effects (no AO,
+    2048 shadow map), then 0.85 and 0.75 at worst (`tests/quality.test.ts`). AO fades out from 60 to
+    160 m; field furrows fade when finer than a pixel; the shadow map moves in whole texels of its
+    own, in the light's view. Impostors only cast shadows within reach of the shadow map.
+  - Sun: the sky is capped under the bloom threshold except on the sun's disc (the whole sky around
+    it bloomed into a white blot); less mie haze.
+  - Headlights: decay 0.6 (the road just ahead of the bumper was burnt white), and a ray ahead dims
+    the beam when it meets something within 12 m.
 - Performance (pane at pixel ratio 2, 951 x 1081): about 5.5 ms per frame without effects, 8 to 12 ms
   with them; about 5.5 million triangles in view, mostly tree impostors.
 

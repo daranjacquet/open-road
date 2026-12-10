@@ -295,13 +295,21 @@ for (int k = 0; k < ${MAX_HOLES}; k++) {
   #define LAYER(L, S) tLayer(float(L), tW / S, tMix)
   vec4 cLush = LAYER(0, 2.6);
   vec4 cDry = LAYER(1, 2.6);
+  // (The dry grass photo is close to orange: toned down towards straw.)
+  cDry.rgb = mix(vec3(dot(cDry.rgb, vec3(0.3, 0.55, 0.15))), cDry.rgb, 0.75);
   vec3 grass = mix(cLush.rgb, cDry.rgb, clamp(smoothstep(0.55, 0.85, macro) * 0.8 + smoothstep(0.6, 0.9, gPatch.r) * 0.5, 0.0, 1.0));
   grass *= (0.85 + 0.3 * macro2) * (0.88 + 0.24 * gPatch.g);
   vec3 forest = LAYER(2, 3.5).rgb * 0.9;
   vec3 soil = LAYER(6, 3.2).rgb;
-  float rows = smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(tW.x * 1.9 + macro2 * 3.0));
-  vec3 cropTint = mix(vec3(0.95, 0.8, 0.45), vec3(0.45, 0.65, 0.25), smoothstep(0.35, 0.75, sp.b));
-  vec3 crops = mix(soil, soil * cropTint * 1.6, rows * 0.75);
+  // (The tilled soil's photo is a strong orange: a little less saturated.)
+  soil = mix(vec3(dot(soil, vec3(0.3, 0.55, 0.15))), soil, 0.7);
+  // Furrows: flattened to their mean where they get finer than a few pixels (far off they made
+  // moiré bands that crawled as the camera moved).
+  float rowPhase = tW.x * 1.9 + macro2 * 3.0;
+  float rows = smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(rowPhase));
+  rows = mix(rows, 0.5, smoothstep(0.4, 1.2, fwidth(rowPhase)));
+  vec3 cropTint = mix(vec3(0.88, 0.8, 0.6), vec3(0.5, 0.66, 0.3), smoothstep(0.35, 0.75, sp.b));
+  vec3 crops = mix(soil, soil * cropTint * 1.25, rows * 0.45);
   vec3 dirt = LAYER(3, 3.0).rgb * (0.9 + 0.2 * macro2);
   vec3 sand = LAYER(4, 3.5).rgb;
   float rockW = smoothstep(0.8, 0.64, tN.y);

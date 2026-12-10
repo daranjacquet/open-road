@@ -109,6 +109,19 @@ if (tDist >= uRange.x && tDist < uRange.y) {
 }
 `;
 
+/**
+ * Cut-out foliage keeps its coverage with distance: the further mip levels average the leaves'
+ * alpha with the gaps between them, under the cut-off, so far crowns went thin and sparkled as they
+ * moved. The alpha is scaled up with the mip level the texture is read at.
+ */
+const KEEP_COVERAGE = (uv: string): string => /* glsl */ `{
+  vec2 texel = ${uv} * vec2(textureSize(map, 0));
+  vec2 ddx = dFdx(texel);
+  vec2 ddy = dFdy(texel);
+  float lod = max(0.0, 0.5 * log2(max(dot(ddx, ddx), dot(ddy, ddy))));
+  sampledDiffuseColor.a *= 1.0 + lod * 0.3;
+}`;
+
 function impostorMaterials(sp: Species, near: number, far = FAR): { mat: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } {
   const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}assets/impostors/${sp.imp.file}`);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -127,6 +140,14 @@ function impostorMaterials(sp: Species, near: number, far = FAR): { mat: THREE.M
       // (Not the instance matrix again: the vertex is already placed.)
       .replace('#include <project_vertex>', 'vec4 mvPosition = viewMatrix * modelMatrix * vec4(transformed, 1.0);\ngl_Position = projectionMatrix * mvPosition;')
       .replace('#include <worldpos_vertex>', '#if defined( USE_SHADOWMAP ) || defined( USE_ENVMAP ) || NUM_SPOT_LIGHT_COORDS > 0\nvec4 worldPosition = modelMatrix * vec4(transformed, 1.0);\n#endif');
+    if (!lit) {
+      // Into the shadow map only the trees under it (it spans ±110 m round the car): the light's
+      // "camera" sees thousands more across the island, each costing a matrix inverse per vertex.
+      shader.vertexShader = shader.vertexShader.replace(
+        'if (tDist >= uRange.x && tDist < uRange.y) {',
+        'vec3 tFwd = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);\nif (tDist >= uRange.x && tDist < uRange.y && length(cross(tOrigin - cameraPosition, tFwd)) < 180.0) {',
+      );
+    }
     if (lit) {
       // Lit as a rounded crown: its normal leans towards the camera and up.
       shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(vec3(0.0, 0.8, 0.0) + normalize(cameraPosition - (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz) * 0.6);');
@@ -134,16 +155,18 @@ function impostorMaterials(sp: Species, near: number, far = FAR): { mat: THREE.M
     }
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vImpUv;')
-      .replace('#include <map_fragment>', 'vec4 sampledDiffuseColor = texture2D(map, vImpUv);\ndiffuseColor *= sampledDiffuseColor;')
+      .replace('#include <map_fragment>', `vec4 sampledDiffuseColor = texture2D(map, vImpUv);\n${KEEP_COVERAGE('vImpUv')}\ndiffuseColor *= sampledDiffuseColor;`)
       .replace('#include <alphamap_fragment>', '');
   };
-  const t = sp.tint ?? 1.15;
-  const mat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(t, t, t), alphaTest: 0.5, roughness: 0.9, side: THREE.DoubleSide, alphaToCoverage: true });
+  // (Greener and a shade darker than their renders: lit from above by the blue sky they came out
+  // pale blue-grey beside the models that take over near the camera.)
+  const t = (sp.tint ?? 1.15) * 0.8;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(t * 0.92, t, t * 0.78), alphaTest: 0.5, roughness: 0.9, side: THREE.DoubleSide, alphaToCoverage: true });
   mat.onBeforeCompile = (s) => patch(s, true);
   mat.customProgramCacheKey = () => 'impostor-v1';
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
   depth.onBeforeCompile = (s) => patch(s, false);
-  depth.customProgramCacheKey = () => 'impostor-depth-v1';
+  depth.customProgramCacheKey = () => 'impostor-depth-v2';
   return { mat, depth };
 }
 
@@ -257,13 +280,20 @@ export function createVegetation(
           mat.transparent = false;
           mat.alphaTest = 0.45;
           mat.alphaToCoverage = true;
-          // Leaves: matte, a shade darker (lit from both sides they came out pale).
+          // Leaves: matte. Their roughness map (black round the leaves, and low on them) made
+          // every leaf a silvery mirror of the sky; without it they are the green of their picture.
           const leaf = mat as THREE.MeshStandardMaterial;
-          leaf.color.multiplyScalar(0.55);
+          leaf.roughnessMap = null;
+          leaf.metalnessMap = null;
+          leaf.color.multiplyScalar(0.8);
           leaf.normalScale.multiplyScalar(0.4);
           leaf.envMapIntensity = 0.3;
-          leaf.roughness = 1;
+          leaf.roughness = 0.85;
           leaf.metalness = 0;
+          leaf.onBeforeCompile = (sh) => {
+            sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `vec4 sampledDiffuseColor = texture2D(map, vMapUv);\n${KEEP_COVERAGE('vMapUv')}\ndiffuseColor *= sampledDiffuseColor;`);
+          };
+          leaf.customProgramCacheKey = () => 'leaf-coverage-v1';
         }
         const geo = mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)))!;
         const im = new THREE.InstancedMesh(geo, mat, CAP);

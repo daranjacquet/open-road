@@ -54,8 +54,9 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   const u = sky.material.uniforms;
   u['turbidity']!.value = 4;
   u['rayleigh']!.value = 1.6;
-  u['mieCoefficient']!.value = 0.004;
-  u['mieDirectionalG']!.value = 0.8;
+  // (A tighter, fainter glow round the sun than the default.)
+  u['mieCoefficient']!.value = 0.003;
+  u['mieDirectionalG']!.value = 0.86;
   const sunDir = new THREE.Vector3(0.45, 0.62, 0.3).normalize();
   u['sunPosition']!.value.copy(sunDir).multiplyScalar(1000);
   // The sky box travels with the camera, so it always surrounds it whatever the size of the world.
@@ -105,13 +106,22 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   // vault keeps the sun off the walls far ahead too.
   let wide = false;
   let reach = S;
+  // The shadow map moves with the car in whole texels of its own (in the light's view, across the
+  // beam): moved freely, or snapped on the world's grid (which a slanting sun does not see square),
+  // the edges of every shadow crawled as the car drove.
+  const right = new THREE.Vector3();
+  const upL = new THREE.Vector3();
+  const snapped = new THREE.Vector3();
   const followSun = (target: THREE.Vector3): void => {
-    const snap = (2 * reach) / 4096; // texel size: snap the light to avoid shadow shimmer
-    const x = Math.round(target.x / snap) * snap;
-    const z = Math.round(target.z / snap) * snap;
+    const snap = (2 * reach) / sun.shadow.mapSize.x;
+    right.crossVectors(sunDir, Math.abs(sunDir.y) > 0.99 ? _x : _y).normalize();
+    upL.crossVectors(right, sunDir).normalize();
+    const a = target.dot(right);
+    const b = target.dot(upL);
+    snapped.copy(target).addScaledVector(right, Math.round(a / snap) * snap - a).addScaledVector(upL, Math.round(b / snap) * snap - b);
     const back = wide ? 400 : 250;
-    sun.target.position.set(x, target.y, z);
-    sun.position.set(x + sunDir.x * back, target.y + sunDir.y * back, z + sunDir.z * back);
+    sun.target.position.copy(snapped);
+    sun.position.copy(snapped).addScaledVector(sunDir, back);
     sun.target.updateMatrixWorld();
   };
   followSun(new THREE.Vector3());
@@ -147,9 +157,17 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   return { renderer, scene, camera, sun, sky, hemi, sunDir, skyLight, followSun, shelter, resize, post, render: () => post.render(scene, camera) };
 }
 
-/** The sky shader pins itself to the far plane (z = w); with a reversed depth buffer that is z = 0. */
+const _x = new THREE.Vector3(1, 0, 0);
+const _y = new THREE.Vector3(0, 1, 0);
+
+/**
+ * The sky shader pins itself to the far plane (z = w); with a reversed depth buffer that is z = 0.
+ * And the glow round the sun is held under the bloom's threshold (12): all of it bloomed, a blinding
+ * white blot a fifth of the screen wide; now only the disc itself flares.
+ */
 function farPlaneSky(sky: Sky): void {
   const m = sky.material;
+  m.fragmentShader = m.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'texColor = min( texColor, vec3( mix( 8.0, 1e5, sundisc ) ) );\n\t\t\tgl_FragColor = vec4( texColor, 1.0 );');
   m.vertexShader = m.vertexShader.replace(
     'gl_Position.z = gl_Position.w;',
     '#ifdef USE_REVERSED_DEPTH_BUFFER\n\tgl_Position.z = 0.0;\n#else\n\tgl_Position.z = gl_Position.w;\n#endif',

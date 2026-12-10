@@ -143,7 +143,7 @@ scripts/     optimize-models.mjs (meshopt compression of the Blender exports)
 
 Layering, enforced by ESLint (`npm run lint`, `eslint.config.js`): `core` <- `vehicle`, `damage` (simulation, no rendering) <- `render`, `world`, `audio` <- `game` <- `ui` <- `main`. Only type-only imports may point up (damage names render's mesh types, game names the HUD and garage types). `npm run check` runs lint, types and tests; CI runs lint, tests and the build before deploying.
 
-**Performance**: the render resolution adapts to the frame rate (pixel ratio 0.6 to 1.5; *Garage > Graphics* pins it), the physics loop does not allocate, and a crash's dent normals are recomputed under a per-frame budget. See [docs/AUDIT.md](docs/AUDIT.md) for measurements.
+**Performance**: the render quality adapts to the frame rate when the graphics card is what holds it back (pixel ratio 1.5 down to 1, then lighter effects, then 0.75 at worst; *Garage > Graphics* pins it), the physics loop does not allocate, and a crash's dent normals are recomputed under a per-frame budget. See [docs/AUDIT.md](docs/AUDIT.md) for measurements.
 
 ### Driving
 - Physics steps at a fixed **120 Hz** with render interpolation, independent of frame rate.

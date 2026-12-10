@@ -31,8 +31,14 @@ export class PostChain {
     this.composer.addPass(new RenderPass(scene, camera));
     this.ao = new GTAOPass(scene, camera, size.x / 2, size.y / 2);
     this.ao.setGBuffer(depth);
-    this.ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.4, thickness: 1.5, scale: 1.0, samples: 12 });
+    this.ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.4, thickness: 1.5, scale: 1.0, samples: 8 });
     this.ao.blendIntensity = 0.85;
+    // Faded out past 60..160 m: from depth alone, at half resolution, the occlusion of far trees and
+    // hillsides is noise that crawls as the camera moves (and contact shadows that far are lost in
+    // the haze anyway).
+    const gtao = this.ao.gtaoMaterial;
+    gtao.fragmentShader = gtao.fragmentShader.replace('ao = pow(ao, scale);', 'ao = pow(ao, scale);\n\t\t\tao = mix(ao, 1., smoothstep(60., 160., abs(viewPos.z)));');
+    gtao.needsUpdate = true;
     // (Kept at half the drawing size whatever the composer asks.)
     const aoSize = this.ao.setSize.bind(this.ao);
     this.ao.setSize = (w: number, h: number) => aoSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));

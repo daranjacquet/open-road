@@ -1,8 +1,9 @@
 // Turn the raw Poly Haven downloads (art/polyhaven/<id>/) into game-ready assets in public/assets/:
 // - textures: colour, normal and AO/rough/metal maps, resized, WebP;
 // - models: leaves and twigs (alpha-blended cards modelled leaf by leaf, tens of triangles each)
-//   rebuilt as one flat card per leaf, thinned out to a budget and the survivors grown to keep the
-//   crown full; trunks, rocks and props simplified; textures WebP; one GLB per model (its top-level
+//   rebuilt as one flat card per leaf (in the leaf's own plane, its picture on it), thinned out to
+//   a budget and the survivors grown to keep the crown full; trunks, rocks and props simplified
+//   (texture seams kept, the smallest twigs dropped); textures WebP; one GLB per model (its top-level
 //   nodes are its variants). Usage: node scripts/build-polyhaven.mjs [id ...]
 import { readFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ mkdirSync(OUT_M, { recursive: true });
 
 /** Per model kind: triangles left for its leaves (whole model) and for its solid parts, texture size. */
 const BUDGET = {
-  tree: { leaves: 14000, solid: 3500, tex: 1024 },
+  tree: { leaves: 20000, solid: 6000, tex: 1024 },
   'bush tree': { leaves: 6000, solid: 2500, tex: 1024 },
   sapling: { leaves: 5000, solid: 1500, tex: 1024 },
   plant: { leaves: 6000, solid: 800, tex: 512 },
@@ -107,7 +108,7 @@ function cardLeaves(prim, keep, grow, rnd) {
   const I = [];
   for (const verts of islands.values()) {
     if (rnd() > keep) continue;
-    // Corners in texture space: the vertex nearest each corner of the island's UV box.
+    // The island's box in texture space.
     let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
     for (const i of verts) {
       u0 = Math.min(u0, uv[i * 2]);
@@ -115,41 +116,63 @@ function cardLeaves(prim, keep, grow, rnd) {
       v0 = Math.min(v0, uv[i * 2 + 1]);
       v1 = Math.max(v1, uv[i * 2 + 1]);
     }
-    const corner = (cu, cv) => {
-      let best = verts[0];
-      let bd = Infinity;
-      for (const i of verts) {
-        const d = (uv[i * 2] - cu) ** 2 + (uv[i * 2 + 1] - cv) ** 2;
-        if (d < bd) {
-          bd = d;
-          best = i;
-        }
-      }
-      return best;
-    };
-    const cs = [corner(u0, v0), corner(u1, v0), corner(u1, v1), corner(u0, v1)];
-    let cx = 0, cy = 0, cz = 0, nx = 0, ny = 0, nz = 0;
+    // The card: the leaf's own plane, from a least-squares fit of position against texture
+    // coordinates (p = a u + b v + c), through the corners of its box in texture space, so the
+    // picture of the leaf lies on it the way it lay on the leaf (corner vertices picked as they
+    // came gave twisted, smeared shards).
+    const M = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const R = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let nx = 0, ny = 0, nz = 0;
     for (const i of verts) {
-      cx += pos[i * 3] / verts.length;
-      cy += pos[i * 3 + 1] / verts.length;
-      cz += pos[i * 3 + 2] / verts.length;
+      const r = [uv[i * 2], uv[i * 2 + 1], 1];
+      for (let a = 0; a < 3; a++) {
+        for (let b = 0; b < 3; b++) M[a * 3 + b] += r[a] * r[b];
+        for (let c = 0; c < 3; c++) R[a * 3 + c] += r[a] * pos[i * 3 + c];
+      }
       if (nor) {
         nx += nor[i * 3];
         ny += nor[i * 3 + 1];
         nz += nor[i * 3 + 2];
       }
     }
-    const nl = Math.hypot(nx, ny, nz) || 1;
-    const base = P.length / 3;
+    const A = solve3(M, R);
+    if (!A) continue;
+    const at = (u, v) => [0, 1, 2].map((c) => A[c] * u + A[3 + c] * v + A[6 + c]);
     const cuv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-    cs.forEach((i, k) => {
-      P.push(cx + (pos[i * 3] - cx) * grow, cy + (pos[i * 3 + 1] - cy) * grow, cz + (pos[i * 3 + 2] - cz) * grow);
-      N.push(nx / nl, ny / nl, nz / nl);
+    const corners = cuv.map(([u, v]) => at(u, v));
+    const cx = corners.reduce((s, c) => s + c[0], 0) / 4;
+    const cy = corners.reduce((s, c) => s + c[1], 0) / 4;
+    const cz = corners.reduce((s, c) => s + c[2], 0) / 4;
+    // Its normal: across the plane, on the side the leaf's own normals were.
+    let fx = A[1] * A[5] - A[2] * A[4];
+    let fy = A[2] * A[3] - A[0] * A[5];
+    let fz = A[0] * A[4] - A[1] * A[3];
+    if (fx * nx + fy * ny + fz * nz < 0) [fx, fy, fz] = [-fx, -fy, -fz];
+    const nl = Math.hypot(fx, fy, fz) || 1;
+    const base = P.length / 3;
+    corners.forEach((c, k) => {
+      P.push(cx + (c[0] - cx) * grow, cy + (c[1] - cy) * grow, cz + (c[2] - cz) * grow);
+      N.push(fx / nl, fy / nl, fz / nl);
       U.push(cuv[k][0], cuv[k][1]);
     });
     I.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
   return { P: new Float32Array(P), N: new Float32Array(N), U: new Float32Array(U), I: new Uint32Array(I), cards: I.length / 6, islands: islands.size };
+}
+
+/**
+ * Solve the 3x3 system M x = R for three right-hand sides at once (R and the result: 3 rows of 3,
+ * row k the coefficient of the k-th unknown for x, y, z); null if M is singular (a leaf whose
+ * texture coordinates lie on a line).
+ */
+function solve3(M, R) {
+  const [a, b, c, d, e, f, g, h, i] = M;
+  const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+  if (Math.abs(det) < 1e-14) return null;
+  const inv = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map((v) => v / det);
+  const out = new Array(9).fill(0);
+  for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) for (let col = 0; col < 3; col++) out[r * 3 + col] += inv[r * 3 + k] * R[k * 3 + col];
+  return out;
 }
 
 /** Keep a share of a primitive's islands (whole), each grown about its middle. */
@@ -247,7 +270,8 @@ for (const [id, kind] of Object.entries(manifest.models)) {
       if (!isLeaf(p.getMaterial())) continue;
       const all = cardLeaves(p, 1, 1, () => 0);
       // Whole fronds or sprigs of many triangles each keep their shape: thinned out as they are.
-      if (p.getIndices().getCount() / 3 / all.cards > 40) {
+      // (A finely modelled single leaf runs to 60 or so: a card still.)
+      if (p.getIndices().getCount() / 3 / all.cards > 100) {
         p.getMaterial().setAlphaMode('MASK').setAlphaCutoff(0.45).setDoubleSided(true);
         sprigs.push(p);
         continue;
@@ -284,13 +308,17 @@ for (const [id, kind] of Object.entries(manifest.models)) {
     for (const mesh of root.listMeshes()) {
       for (const p of mesh.listPrimitives()) {
         if (isLeaf(p.getMaterial())) continue;
+        // Texture coordinates weigh in (seams stay where they were, the bark is not smeared) and
+        // bits too small to matter (the finest twigs) are dropped whole; never the sloppy
+        // simplifier, which ignores both.
         const pos = p.getAttribute('POSITION').getArray();
+        const uvs = p.getAttribute('TEXCOORD_0')?.getArray();
         const idx = new Uint32Array(p.getIndices().getArray());
         const target = Math.max(36, Math.floor((idx.length * ratio) / 3) * 3);
-        const [out] = MeshoptSimplifier.simplify(idx, pos, 3, target, 0.05, ['LockBorder']);
-        let res = out;
-        if (res.length > target * 1.6) res = MeshoptSimplifier.simplifySloppy(idx, pos, 3, null, target, 0.08)[0] ?? res;
-        p.getIndices().setArray(res);
+        const [out] = uvs
+          ? MeshoptSimplifier.simplifyWithAttributes(idx, pos, 3, new Float32Array(uvs), 2, [0.5, 0.5], null, target, 0.03, ['Prune'])
+          : MeshoptSimplifier.simplify(idx, pos, 3, target, 0.03, ['Prune']);
+        p.getIndices().setArray(out);
       }
     }
   }

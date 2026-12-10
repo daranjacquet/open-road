@@ -58,6 +58,7 @@ const BOOST = 2;
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _up = new THREE.Vector3();
+const _w = new THREE.Vector3();
 
 /**
  * The running game: cars, fixed-step simulation, per-frame systems and rendering. `main.ts` builds
@@ -138,22 +139,39 @@ export class Game {
   /** The traffic cars the audio hears this frame (reused). */
   private readonly heard: Heard[] = [];
 
-  /** The player's headlights: on at night, in the rain and in fog. */
-  private readonly beam = new THREE.SpotLight(0xfff0d8, 0, 140, 0.55, 0.45, 1.1);
+  /**
+   * The player's headlights: on at night, in the rain and in fog. A gentle falloff (0.6, not the
+   * physical 2 or the 1.1 it had): the light sits at the bumper, and the road a metre ahead of it
+   * blazed white while 30 m on it was dim. As bright as before at 15 m, a little further reach.
+   */
+  private readonly beam = new THREE.SpotLight(0xfff0d8, 0, 140, 0.55, 0.45, 0.6);
 
   private lights(flying: boolean): void {
     const env = this.d.env;
     const want = flying ? 0 : Math.max(env.night, env.settings.weather === 'rain' || env.settings.weather === 'fog' ? 0.6 : 0);
     const b = this.beam;
-    // (Always in the scene, dark by day: a light coming and going would recompile every shader.)
-    b.intensity += (want * 900 - b.intensity) * 0.1;
-    if (b.intensity < 0.5) b.intensity = 0;
     const v = this.player.view;
     _v.set(0, 0, 1).applyQuaternion(v.quat);
     b.position.copy(v.pos).addScaledVector(_v, 2.2).add(_up.set(0, 0.7, 0));
-    b.target.position.copy(v.pos).addScaledVector(_v, 30).add(_up.set(0, -1.5, 0));
+    b.target.position.copy(v.pos).addScaledVector(_v, 30).add(_up.set(0, -1.1, 0));
     b.target.updateMatrixWorld();
+    // Nose up against something (a wall, a car), the light on it falls off as 1/d: a few metres off
+    // it blazed white. Dimmed as if it lit nothing nearer than 12 m (the eye would close down too).
+    let near = 1;
+    if (want > 0) {
+      const { RAPIER, world } = this.d.physics;
+      const dir = _w.copy(b.target.position).sub(b.position).normalize();
+      const hit = world.castRay(new RAPIER.Ray(b.position, dir), 12, true, undefined, groups(0xffff, GROUP.SOLID), undefined, this.player.vehicle.body);
+      if (hit) near = Math.pow(Math.max(0.05, hit.timeOfImpact / 12), 0.6);
+    }
+    this.beamNear += (near - this.beamNear) * 0.2;
+    // (Always in the scene, dark by day: a light coming and going would recompile every shader.)
+    b.intensity += (want * 240 * this.beamNear - b.intensity) * 0.2;
+    if (b.intensity < 0.5) b.intensity = 0;
   }
+
+  /** How much the headlights are dimmed for something right in front (1: nothing near). */
+  private beamNear = 1;
 
   /** A car swap is waiting for its model: ignore further swaps until it is done. */
   private swapping = false;
@@ -685,7 +703,7 @@ export class Game {
     const { gs, map, hud, rig, audio, debug, resolution } = this.d;
     const frameDt = Math.min(Math.max((now - this.last) / 1000, 0), 0.1);
     this.last = now;
-    resolution.sample(frameDt);
+    resolution.sample(frameDt, this.frameStats.total / 1000);
 
     const start = performance.now();
     this.tick = start;

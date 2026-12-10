@@ -70,6 +70,15 @@ async function boot(): Promise<void> {
   const photosReady = Promise.all([preloadPhotos(BUILDING_PHOTOS), preloadModels(['street_lamp_01'])]);
   const gs = createScene(canvas);
   const resolution = new AdaptiveResolution(gs.renderer);
+  // The lighter effects, before the picture is made blurrier: no ambient occlusion, a coarser
+  // shadow map (made anew at its size).
+  resolution.onLite = (on) => {
+    gs.post.ao.enabled = !on;
+    const sh = gs.sun.shadow;
+    sh.mapSize.setScalar(on ? 2048 : 4096);
+    sh.map?.dispose();
+    sh.map = null;
+  };
   physics.surfaceAt = surfaceLookup(null);
   mark('scene');
   status('Building the world…');
