@@ -13,6 +13,7 @@ import { loadCarTemplates } from './render/car/glb';
 import { AdaptiveResolution } from './render/quality';
 import { createScene } from './render/scene';
 import { Environment } from './world/environment';
+import { preloadModels } from './render/models';
 import { BUILDING_PHOTOS, preloadPhotos } from './render/photo';
 import { warmUp } from './render/warmup';
 import { Garage, PLANE_ID } from './ui/garage';
@@ -66,7 +67,7 @@ async function boot(): Promise<void> {
   mark('physics+cars');
 
   // The photos the buildings' canvases are drawn from (decoded while the world is generated).
-  const photosReady = preloadPhotos(BUILDING_PHOTOS);
+  const photosReady = Promise.all([preloadPhotos(BUILDING_PHOTOS), preloadModels(['street_lamp_01'])]);
   const gs = createScene(canvas);
   const resolution = new AdaptiveResolution(gs.renderer);
   physics.surfaceAt = surfaceLookup(null);

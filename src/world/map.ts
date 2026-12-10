@@ -149,9 +149,10 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   lap('roads+places');
 
   // No tree in a building or a car park laid out after the trees were scattered.
-  const allTrees = new Float32Array(data.trees.length + town.olives.length);
+  const allTrees = new Float32Array(data.trees.length + town.olives.length + city.streetTrees.length);
   allTrees.set(data.trees);
   allTrees.set(town.olives, data.trees.length);
+  allTrees.set(city.streetTrees, data.trees.length + town.olives.length);
   const vegetation = createVegetation(physics, clearOf(allTrees, [...city.landmarks, ...places.footprints, ...town.footprints, ...sites.footprints], 2), (x, z) => hm.heightAt(x, z));
   group.add(vegetation.group);
   // Rocks and plants (none in town, nor on the castle's knoll).

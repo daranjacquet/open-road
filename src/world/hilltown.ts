@@ -114,7 +114,7 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
   const ashlar = std({ map: photo('castle_wall_varriation', 'diff'), normalMap: photo('castle_wall_varriation', 'nor'), color: 0xf0e2c8 });
   const masonry = std({ color: 0xc2ae8e });
   const darkWood = std({ color: 0x4a3322 });
-  const cypress = std({ color: 0x23402a, flatShading: true });
+  const cypress = std({ color: 0x2e4a28, roughness: 0.95, normalMap: photo('forest_leaves_02', 'nor', 4), normalScale: new THREE.Vector2(1.1, 1.1) });
   const water = std({ color: 0x3d6f80, roughness: 0.1, metalness: 0.2 });
   const flags = std({
     map: canvasTexture(64, 64, (g) => {
@@ -349,7 +349,7 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
       const y = ground(x, z);
       const h = 9 + r() * 5;
       b.add(new THREE.CylinderGeometry(0.15, 0.22, 1.6, 5), darkWood, x, y + 0.8, z, 0, 0, 0, false);
-      b.add(new THREE.ConeGeometry(1.15, h, 7), cypress, x, y + 1.2 + h / 2, z, r() * 6);
+      b.add(cypressGeometry(h, 0.95 + r() * 0.35, r), cypress, x, y + 1.0, z, r() * 6);
       world.createCollider(RAPIER.ColliderDesc.cylinder(1, 0.35).setTranslation(x, y + 1, z), b.body);
       footprints.push(corners({ x, z, hx: 1.2, hz: 1.2, c: 1, s: 0 }));
     }
@@ -527,4 +527,37 @@ export function buildCastle(physics: Physics, hm: Heightmap, roads: RoadLine[]):
   const end = lane ? lane.n - 1 - Math.round(15 / lane.ds) : 0;
   const spots = lane ? [{ name: 'Ruined castle', x: lane.x[end]!, y: lane.y[end]!, z: lane.z[end]!, yaw: Math.atan2(hill.x - lane.x[end]!, hill.z - lane.z[end]!) }] : [];
   return { group, footprints, paved: [], olives: new Float32Array(0), spots };
+}
+
+/**
+ * An Italian cypress `h` m tall and about `w` m round at its widest: a spindle of foliage swelling
+ * low and tapering to a point, its surface lumpy with clumps (larger at the bottom).
+ */
+function cypressGeometry(h: number, w: number, r: () => number): THREE.BufferGeometry {
+  const RINGS = 14;
+  const SEGS = 10;
+  const profile: THREE.Vector2[] = [];
+  for (let k = 0; k <= RINGS; k++) {
+    const t = k / RINGS;
+    // Widest a quarter of the way up, a rounded foot, a long point.
+    const rad = k === RINGS ? 0 : w * Math.pow(Math.sin(Math.PI * (t * 0.92 + 0.08)), 0.75) * (1 - 0.45 * t * t);
+    profile.push(new THREE.Vector2(Math.max(0.02, rad), t * h));
+  }
+  const g = new THREE.LatheGeometry(profile, SEGS);
+  const pos = g.getAttribute('position');
+  // Clumps: each vertex pushed out or in a little (the seam's two copies the same way).
+  const bump: number[] = [];
+  for (let k = 0; k <= RINGS; k++) for (let j = 0; j < SEGS; j++) bump.push(r());
+  for (let i = 0; i < pos.count; i++) {
+    const k = i % (RINGS + 1);
+    const j = Math.floor(i / (RINGS + 1)) % SEGS;
+    const b = bump[k * SEGS + j]!;
+    const t = k / RINGS;
+    const f = 1 + (b - 0.5) * 0.45 * (1 - t * 0.6);
+    pos.setX(i, pos.getX(i) * f);
+    pos.setZ(i, pos.getZ(i) * f);
+    pos.setY(i, pos.getY(i) + (b - 0.5) * 0.25);
+  }
+  g.computeVertexNormals();
+  return g;
 }

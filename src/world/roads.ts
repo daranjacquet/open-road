@@ -11,6 +11,7 @@ import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { buildBarriers, rangesWhere, type BarrierRun } from './barriers';
 import { isCityStreet, WALK } from './cityplan';
 import { Furniture, local } from './furniture';
+import { modelParts } from '../render/models';
 import { buildSuspension, suspensionMaterials, suspensionOf, type SuspensionMaterials } from './suspension';
 
 /** Gravel verge on each side of the asphalt (m). */
@@ -571,6 +572,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
   const barriers: BarrierRun[] = [];
   const lamps: Lamp[] = [];
+  const lanterns: Lantern[] = [];
   const pillars: THREE.Matrix4[] = [];
   const decks: THREE.BufferGeometry[] = [];
   const walls: number[] = [];
@@ -675,6 +677,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     }
     if (highway) barriers.push({ road, surface: surfaceY, ranges: rangesWhere(road, (i) => clearOf(i, gap)), off: 0, kind: 'concrete' });
     if (road.def.lamps) lamps.push(...placeLamps(road, hm, (i) => clearOf(i, 24), [road, ...others]));
+    if (road.def.setts) lanterns.push(...placeLanterns(road, hm, others));
     retainingWalls(road, surfaceY, hm, others, walls);
 
     // Bridges: a concrete deck under the road and pillars down to the ground (a suspension
@@ -773,8 +776,9 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     group.add(pm);
   }
   const furniture = new Furniture();
-  if (lamps.length) {
-    lampPosts(furniture, lamps, mats);
+  if (lamps.length || lanterns.length) {
+    if (lamps.length) lampPosts(furniture, lamps, mats);
+    if (lanterns.length) lanternPosts(furniture, lanterns);
     furniture.finish(physics);
     group.add(furniture.group);
   }
@@ -1246,6 +1250,77 @@ export interface Lamp {
 
 const LAMP_HEIGHT = 7;
 
+/**
+ * A street lamp's head: a low domed housing (in `housing`'s material) and the diffuser under it
+ * that lights up at night. The arm meets it at the back (z = 0); it reaches `len` m forward.
+ */
+export function lampHead(len = 0.72): { housing: THREE.BufferGeometry; lens: THREE.BufferGeometry } {
+  const housing = new THREE.SphereGeometry(0.5, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.4, 0.16, len).translate(0, -0.02, len / 2 - 0.04);
+  const lens = new THREE.CircleGeometry(0.5, 14).rotateX(Math.PI / 2).scale(0.3, 1, len * 0.8).translate(0, -0.025, len / 2 - 0.02);
+  return { housing, lens };
+}
+
+/** A lantern on a post (old towns' streets): its foot, and the ground there. */
+interface Lantern {
+  x: number;
+  y: number;
+  z: number;
+  ground: number;
+  yaw: number;
+}
+
+/**
+ * Lanterns along an old town's paved street, every ~24 m from one side to the other, just inside
+ * the street's edge (those that stand in a wall go when the world settles), none at a junction.
+ */
+function placeLanterns(road: RoadLine, hm: Heightmap, others: RoadLine[]): Lantern[] {
+  const out: Lantern[] = [];
+  const hw = road.def.width / 2;
+  if (hw < 2.8) return out;
+  const step = Math.max(1, Math.round(24 / road.ds));
+  let side = 1;
+  for (let i = Math.round(8 / road.ds); i < road.n - Math.round(8 / road.ds); i += step) {
+    side = -side;
+    const off = (hw - 0.35) * side;
+    const x = road.x[i]! + road.leftX(i) * off;
+    const z = road.z[i]! + road.leftZ(i) * off;
+    if (others.some((o) => o.nearest(x, z).dist < o.def.width / 2 + 2)) continue;
+    out.push({ x, y: cellTop(hm, x, z) + 0.04, ground: hm.heightAt(x, z), z, yaw: Math.atan2(-road.leftX(i) * side, -road.leftZ(i) * side) });
+  }
+  return out;
+}
+
+/** Lantern posts (the street_lamp_01 model), knocked over like the lamp posts; none if it is not loaded. */
+function lanternPosts(fur: Furniture, lanterns: Lantern[]): void {
+  const parts = modelParts('street_lamp_01');
+  if (!parts) return;
+  const names = parts.map((p, k) => {
+    let mat: THREE.Material = p.mat;
+    if (/glass/.test(p.mat.name)) {
+      const glass = p.mat.clone();
+      glass.emissive.setHex(0xffc070);
+      glass.transparent = false;
+      glass.opacity = 1;
+      mat = glowAtNight(glass, 0.2, 20);
+    }
+    fur.defineMesh(`lantern${k}`, p.geo, mat, !/glass/.test(p.mat.name));
+    return `lantern${k}`;
+  });
+  for (const l of lanterns) {
+    const sink = Math.max(0, l.y - l.ground);
+    fur.place({
+      x: l.x,
+      y: l.y,
+      z: l.z,
+      yaw: l.yaw,
+      halfHeight: 1.9,
+      radius: 0.14,
+      mass: 90,
+      parts: names.map((mesh) => ({ mesh, local: local(0, -sink, 0) })),
+    });
+  }
+}
+
 /** The highest corner of the heightmap cell around (x, z), and of its neighbours' edges. */
 export function cellTop(hm: Heightmap, x: number, z: number): number {
   let top = -Infinity;
@@ -1318,7 +1393,9 @@ function placeLamps(road: RoadLine, hm: Heightmap, ok: (i: number) => boolean, n
 export function lampPosts(fur: Furniture, lamps: Lamp[], mats: Pick<RoadMaterials, 'post' | 'lamp'>): void {
   fur.defineMesh('pole', new THREE.CylinderGeometry(0.07, 0.11, 1, 8).translate(0, 0.5, 0), mats.post);
   fur.defineMesh('arm', new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), mats.post);
-  fur.defineMesh('head', new THREE.BoxGeometry(0.34, 0.12, 0.62), mats.lamp, false);
+  const head = lampHead();
+  fur.defineMesh('head', head.housing, mats.post);
+  fur.defineMesh('lens', head.lens, mats.lamp, false);
   for (const l of lamps) {
     const h = l.hy + 0.15 - l.y;
     const reach = Math.hypot(l.hx - l.x, l.hz - l.z);
@@ -1334,7 +1411,8 @@ export function lampPosts(fur: Furniture, lamps: Lamp[], mats: Pick<RoadMaterial
       parts: [
         { mesh: 'pole', local: local(0, -sink, 0, 0, 1, h + sink, 1) },
         { mesh: 'arm', local: local(0, h, 0, 0, 1, 1, reach + 0.1) },
-        { mesh: 'head', local: local(0, h - 0.15, reach) },
+        { mesh: 'head', local: local(0, h, reach - 0.1) },
+        { mesh: 'lens', local: local(0, h, reach - 0.1) },
       ],
     });
   }

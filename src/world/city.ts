@@ -8,7 +8,7 @@ import { Furniture, local } from './furniture';
 import { buildMetro } from './metro';
 import type { Heightmap } from './heightmap';
 import type { RoadLine } from './roadline';
-import { cellTop } from './roads';
+import { cellTop, lampHead } from './roads';
 import { rect, Skyscrapers, twinTower, type Band, type Poly, type TowerSpec } from './skyscrapers';
 import { ASPHALT, type SurfaceMap } from './surface';
 
@@ -257,6 +257,8 @@ export interface City {
   bounds: [number, number, number, number];
   /** Footprints (corners) of the landmarks and the car park, for the map. */
   landmarks: [number, number][][];
+  /** The street trees, packed like the island's (TREE_STRIDE floats each), for the vegetation. */
+  streetTrees: Float32Array;
   update(t: number): void;
 }
 
@@ -485,24 +487,18 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     const [x, z] = trees[k]!;
     if (piers.some(([px, pz]) => (px - x) ** 2 + (pz - z) ** 2 < 4.5 * 4.5)) trees.splice(k, 1);
   }
-  const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.3, 3, 8), new THREE.MeshStandardMaterial({ color: 0x5a4030, roughness: 1 }), trees.length);
-  const crownMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.4, 1), new THREE.MeshStandardMaterial({ color: 0x3f6e33, roughness: 1, flatShading: true }), trees.length);
-  trees.forEach(([x, z, y, s], k) => {
-    trunkMesh.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(x, y + 1.5 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s, s)));
-    crownMesh.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(x, y + 4.2 * s, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), x), new THREE.Vector3(s, s * 1.1, s)));
-    world.createCollider(RAPIER.ColliderDesc.cylinder(1.5 * s, 0.3 * s).setTranslation(x, y + 1.5 * s, z).setCollisionGroups(groups(GROUP.WORLD, 0xffff)), staticBody);
-  });
-  for (const m of [trunkMesh, crownMesh]) {
-    m.castShadow = true;
-    m.computeBoundingSphere();
-    details.add(m);
-  }
+  // The street trees join the island's trees (scanned broadleaves near, impostors far, colliders
+  // from the tree pool).
+  const streetTrees = new Float32Array(trees.length * 6);
+  trees.forEach(([x, z, y, s], k) => streetTrees.set([x, y, z, s * 0.8, x * 7.3, 1], k * 6));
   // ---- street furniture: lamps along the pavements, traffic lights at the junctions ----
   const fur = new Furniture();
   const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6 });
   fur.defineMesh('pole', new THREE.CylinderGeometry(0.08, 0.11, 1, 8).translate(0, 0.5, 0), metal);
   fur.defineMesh('arm', new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), metal);
-  fur.defineMesh('lamp', new THREE.BoxGeometry(0.35, 0.12, 0.7), glowAtNight(new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), 0.5, 24), false);
+  const head = lampHead(0.8);
+  fur.defineMesh('lamp', head.housing, metal);
+  fur.defineMesh('lens', head.lens, glowAtNight(new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), 0.5, 24), false);
   fur.defineMesh('tlbox', new THREE.BoxGeometry(0.34, 1.0, 0.28), new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.6 }));
   const lampColors = { red: 0xff2a1a, amber: 0xffa21a, green: 0x2aff6a } as const;
   const lampMats: Record<string, THREE.MeshBasicMaterial> = {};
@@ -536,7 +532,8 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
       parts: [
         { mesh: 'pole', local: local(0, -sink, 0, 0, 1, h + 0.1 + sink, 1) },
         { mesh: 'arm', local: local(0, h, 0, 0, 1, 1, 2.9) },
-        { mesh: 'lamp', local: local(0, h - 0.08, 2.85) },
+        { mesh: 'lamp', local: local(0, h, 2.6) },
+        { mesh: 'lens', local: local(0, h, 2.6) },
       ],
     });
   };
@@ -631,5 +628,5 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     const [x0, z0, x1, z1] = plan.carPark;
     landmarks.push([[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
   }
-  return { group, details, furniture: fur, bounds: plan.bounds, landmarks, update, skyscrapers };
+  return { group, details, furniture: fur, bounds: plan.bounds, landmarks, update, skyscrapers, streetTrees };
 }
