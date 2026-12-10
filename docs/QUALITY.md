@@ -70,6 +70,19 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
     it bloomed into a white blot); less mie haze.
   - Headlights: decay 0.6 (the road just ahead of the bumper was burnt white), and a ray ahead dims
     the beam when it meets something within 12 m.
+- Third look (10 December 2026), "realistic models for everything, the port's ground is buggy":
+  - Paved ground (squares, forecourts, car parks, the port) is painted by the terrain shader
+    (`Pavement` in `terrain.ts`: slabs, asphalt, concrete in 6 m slabs with joints), not laid as
+    decals 3 cm over it; the quays are photo concrete just under the pad.
+  - Port (`containers.ts`, `cranes.ts`, `ships.ts`): ISO containers modelled (ribbed walls, frame,
+    corner castings, doors with locking bars, grime, rust, invented lines' names), instanced, plain
+    normal-mapped boxes beyond 150 m; ship-to-shore cranes (bogies, twin-girder boom, A-frame and
+    stays, machinery house, trolley, cab, spreader, stair tower); a lofted container ship.
+  - City (`facades.ts`): facades at 32 px/m with windows set back (normal map: reveals, sills,
+    lintels, frames, mullions), reflective glass (roughness/metalness map), blinds and curtains;
+    cornices and parapets, string courses over the shops, stone plinths in geometry.
+  - Still plain: the shopfronts' canvas, the suburbs' houses, the warehouses, the villages, the
+    airport's buildings, the stunt park.
 - Performance (pane at pixel ratio 2, 951 x 1081): about 5.5 ms per frame without effects, 8 to 12 ms
   with them; about 5.5 million triangles in view, mostly tree impostors.
 

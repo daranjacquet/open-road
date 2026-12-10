@@ -11,6 +11,7 @@ import type { RoadLine } from './roadline';
 import { cellTop, lampHead } from './roads';
 import { rect, Skyscrapers, twinTower, type Band, type Poly, type TowerSpec } from './skyscrapers';
 import { ASPHALT, type SurfaceMap } from './surface';
+import { facadeMaps } from './facades';
 
 /** Deterministic random numbers (the city is the same on every load). */
 function rng(seed: number): () => number {
@@ -204,6 +205,38 @@ class Mesher {
     }
   }
 
+  /** The same four walls facing inwards (the inner face of a parapet). */
+  wallsIn(f: Foot, y0: number, y1: number, tw: number, th: number, inset: number): void {
+    const start = this.pos.length / 3;
+    this.walls(f, y0, y1, tw, th, 0, inset);
+    for (let i = start * 3; i < this.nor.length; i++) this.nor[i] = -this.nor[i]!;
+    for (let i = this.idx.length - 24; i < this.idx.length; i += 3) {
+      const t = this.idx[i + 1]!;
+      this.idx[i + 1] = this.idx[i + 2]!;
+      this.idx[i + 2] = t;
+    }
+  }
+
+  /** A flat ring at `y` between two insets (outer may be negative: overhanging), facing up or down. */
+  ring(f: Foot, y: number, outer: number, inner: number, down = false): void {
+    const vx = -f.uz;
+    const vz = f.ux;
+    const c = (a: number, b: number, inset: number): number[] => [f.x + f.ux * a * (f.hx - inset) + vx * b * (f.hz - inset), y, f.z + f.uz * a * (f.hx - inset) + vz * b * (f.hz - inset)];
+    const k = [
+      [-1, 1],
+      [1, 1],
+      [1, -1],
+      [-1, -1],
+    ] as const;
+    for (let i = 0; i < 4; i++) {
+      const [a0, b0] = k[i]!;
+      const [a1, b1] = k[(i + 1) % 4]!;
+      const q = [c(a0, b0, outer), c(a1, b1, outer), c(a1, b1, inner), c(a0, b0, inner)];
+      if (down) q.reverse();
+      this.quad(q, [0, down ? -1 : 1, 0], [0, 0, 1, 0, 1, 0.1, 0, 0.1]);
+    }
+  }
+
   /** A flat roof at `y`. */
   top(f: Foot, y: number, tile: number, inset = 0): void {
     const vx = -f.uz;
@@ -286,12 +319,11 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   const kinds: Facade[] = ['glass', 'office', 'brick', 'concrete'];
   const facadeMats = kinds.map((kind, k) => {
     const glass = kind === 'glass';
-    const m = new THREE.MeshStandardMaterial({ map: facadeTexture(kind, seed++), roughness: glass ? 0.25 : 0.85, metalness: glass ? 0.5 : 0 });
+    // Colour, relief (windows set back, sills, frames) and glass that reflects the sky.
+    const f = facadeMaps(kind, seed++);
+    const m = new THREE.MeshStandardMaterial({ map: f.map, normalMap: f.normalMap, normalScale: new THREE.Vector2(1.2, 1.2), roughnessMap: f.roughnessMap, metalnessMap: f.roughnessMap, roughness: 1, metalness: 1 });
     // At night, a share of the windows lit (the same window layout as the texture).
-    const ww = kind === 'office' ? 48 : 32;
-    const rects: [number, number, number, number][] = [];
-    for (let fy = 0; fy < 4; fy++) for (let wx = 0; wx < 4; wx++) rects.push(glass ? [wx * 64 + 2, fy * 56 + 6, 60, 48] : [wx * 64 + (64 - ww) / 2, fy * 56 + 12, ww, 34]);
-    m.emissiveMap = windowGlow(256, 224, rects, 3, glass ? 0.3 : 0.38, 500 + k);
+    m.emissiveMap = windowGlow(256, 224, f.windows, 3, glass ? 0.3 : 0.38, 500 + k);
     m.emissive.set(0xffffff);
     return glowAtNight(m, 0, 1.1);
   });
@@ -314,6 +346,28 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     new THREE.MeshStandardMaterial({ map: photo('clay_roof_tiles_02', 'diff'), normalMap: photo('clay_roof_tiles_02', 'nor'), color: 0xc8a898, roughness: 0.85, side: THREE.DoubleSide }),
   ];
   const shedMat = new THREE.MeshStandardMaterial({ map: facadeTexture('concrete', 91), color: 0xc8c4ba, roughness: 0.9 });
+  // Cornices, string courses and parapet caps in pale stone; the plinths in a darker one.
+  const trimMat = new THREE.MeshStandardMaterial({ map: photo('white_plaster_rough_01', 'diff'), normalMap: photo('white_plaster_rough_01', 'nor'), color: 0xd9d4c8, roughness: 0.8 });
+  const plinthMat = new THREE.MeshStandardMaterial({ map: photo('rustic_stone_wall', 'diff'), normalMap: photo('rustic_stone_wall', 'nor'), color: 0xb0aaa0, roughness: 0.9 });
+  /**
+   * A building's crown at `y`: a cornice standing out 0.3 m (its soffit, face and cap), the
+   * parapet's inner face above the roof; `inset` for a setback storey.
+   */
+  const crown = (l: Foot, y: number, inset = 0, glass = false): void => {
+    const t = mesher(l.x, l.z, trimMat);
+    const out = glass ? -0.12 : -0.3;
+    t.walls(l, y - (glass ? 0.2 : 0.5), y + 1, 4, 1.5, 0, inset + out);
+    t.ring(l, y - (glass ? 0.2 : 0.5), inset + out, inset, true);
+    t.ring(l, y + 1, inset + out, inset + 0.3);
+    t.wallsIn(l, y, y + 1, 4, 1.5, inset + 0.3);
+  };
+  /** A string course: a band standing out at `y`. */
+  const course = (l: Foot, y: number, h: number, out: number): void => {
+    const t = mesher(l.x, l.z, trimMat);
+    t.walls(l, y, y + h, 4, 1.5, 0, -out);
+    t.ring(l, y + h, -out, 0);
+    t.ring(l, y, -out, 0, true);
+  };
 
   // Buildings are merged per 300 m square and per material: each square is culled on its own, in
   // the view and in the shadow map.
@@ -396,16 +450,23 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     // Low and mid-rise buildings get shops on the ground floor (from the highest ground up; the
     // plinth below it on a slope is plain wall).
     const shopH = l.facade !== 0 && l.h <= 45 && l.district !== 'suburb' ? SHOP_H : 0;
-    if (l.ground - l.base > 0.2) mesher(l.x, l.z, mat).walls(l, l.base, l.ground, TILE_W, TILE_H, 0);
-    if (shopH) mesher(l.x, l.z, shopMat).walls(l, l.ground, l.ground + shopH, 8, SHOP_H);
-    mesher(l.x, l.z, mat).walls(l, l.ground + shopH, top, TILE_W, TILE_H, shopH / TILE_H);
+    // A stone plinth from the lowest ground (none under shopfronts, which come down to the street).
+    if (l.ground - l.base > 0.2 || !shopH) mesher(l.x, l.z, plinthMat).walls(l, l.base, l.ground + (shopH ? 0 : 0.9), 3, 3, 0, -0.06);
+    if (shopH) {
+      mesher(l.x, l.z, shopMat).walls(l, l.ground, l.ground + shopH, 8, SHOP_H);
+      course(l, l.ground + shopH - 0.1, 0.45, 0.22);
+    }
+    const from = l.ground + (shopH || 0.9);
+    mesher(l.x, l.z, mat).walls(l, from, top, TILE_W, TILE_H, (from - l.ground) / TILE_H);
     mesher(l.x, l.z, roofMat).top(l, top, 8);
+    crown(l, top, 0, l.facade === 0);
     clutterAt(l, top, l.h > 60);
     solid(l, l.base, top);
     if (l.setback) {
       const st = top + l.setback.h;
       mesher(l.x, l.z, mat).walls(l, top, st, TILE_W, TILE_H, l.h / TILE_H, l.setback.inset);
       mesher(l.x, l.z, roofMat).top(l, st, 8, l.setback.inset);
+      crown(l, st, l.setback.inset, l.facade === 0);
       clutterAt({ ...l, hx: l.hx - l.setback.inset, hz: l.hz - l.setback.inset }, st, true);
     }
   }
