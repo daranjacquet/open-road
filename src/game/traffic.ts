@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { glowAtNight } from '../render/glow';
@@ -20,11 +22,14 @@ const LAT = 2.6;
 const BRAKE = 5;
 
 interface Shape {
-  body: THREE.InstancedMesh;
-  dark: THREE.InstancedMesh;
-  lights: THREE.InstancedMesh;
+  /** Every part drawn per car; `paint` is the one repainted car by car (instance colours). */
+  parts: THREE.InstancedMesh[];
+  paint: THREE.InstancedMesh;
   half: [number, number, number];
 }
+
+/** The player's cars, simplified for traffic (scripts/build-traffic.mjs): saloon, 4x4, supercar. */
+const MODELS = ['sedan', 'offroad', 'supercar'];
 
 interface Car {
   road: RoadLine;
@@ -55,9 +60,19 @@ function carShape(l: number, w: number, h: number, cabin: number, cabinH: number
   const roof = new THREE.BoxGeometry(w * 0.86, 0.06, cabin * 0.9).translate(0, 0.35 + h + cabinH, -back);
   const glass = new THREE.BoxGeometry(w * 0.88, cabinH, cabin).translate(0, 0.35 + h + cabinH / 2, -back);
   const wheels = [-1, 1].flatMap((sx) => [-1, 1].map((sz) => new THREE.CylinderGeometry(0.33, 0.33, 0.24, 10).rotateZ(Math.PI / 2).translate(sx * (w / 2 - 0.1), 0.33, sz * (l / 2 - 0.75))));
-  const lamps = [-1, 1].flatMap((sx) => [new THREE.BoxGeometry(0.34, 0.14, 0.05).translate(sx * (w / 2 - 0.28), 0.35 + h * 0.72, l / 2 + 0.01), new THREE.BoxGeometry(0.3, 0.12, 0.05).translate(sx * (w / 2 - 0.25), 0.35 + h * 0.75, -l / 2 - 0.01)]);
-  const flat = (g: THREE.BufferGeometry[]): THREE.BufferGeometry => mergeGeometries(g.map((x) => (x.index ? x.toNonIndexed() : x)))!;
-  return { body: flat([body, roof]), dark: flat([glass, ...wheels]), lights: flat(lamps) };
+  return { body: flat([body, roof]), dark: flat([glass, ...wheels]), lights: lamps(w, 0.35 + h * 0.73, l / 2, -l / 2) };
+}
+
+const flat = (g: THREE.BufferGeometry[]): THREE.BufferGeometry => mergeGeometries(g.map((x) => (x.index ? x.toNonIndexed() : x)))!;
+
+/** Head lamps (white-yellow) at `front`, tail lamps (red) at `back`, `y` up, on a car `w` wide. */
+function lamps(w: number, y: number, front: number, back: number): THREE.BufferGeometry {
+  const g = flat([-1, 1].flatMap((sx) => [new THREE.BoxGeometry(0.34, 0.14, 0.05).translate(sx * (w / 2 - 0.3), y, front + 0.01), new THREE.BoxGeometry(0.3, 0.12, 0.05).translate(sx * (w / 2 - 0.27), y + 0.03, back - 0.01)]));
+  const pos = g.getAttribute('position');
+  const c = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) c.set(pos.getZ(i) > 0 ? [1, 0.92, 0.75] : [0.9, 0.05, 0.03], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
 }
 
 /**
@@ -68,10 +83,13 @@ function carShape(l: number, w: number, h: number, cabin: number, cabinH: number
  */
 export class Traffic {
   private readonly cars: Car[] = [];
-  private readonly shapes: Shape[];
+  private readonly shapes: Shape[] = [];
+  /** The shape each kind of car (saloon, 4x4, van or supercar) is drawn with: boxes until its model is in. */
+  private readonly kind: number[] = [0, 1, 0, 2];
   private readonly roads: RoadLine[];
   private readonly highway: RoadLine;
-  private readonly free: number[][];
+  private readonly free: number[][] = [];
+  private readonly lights: THREE.MeshStandardMaterial;
   private readonly group = new THREE.Group();
   private density = 0.5;
   private readonly m = new THREE.Matrix4();
@@ -102,30 +120,126 @@ export class Traffic {
     );
     const body = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.4 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.3, metalness: 0.3 });
-    const lights = glowAtNight(new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffffff, vertexColors: true, roughness: 0.4 }), 0.05, 16);
-    const defs = [carShape(4.4, 1.8, 0.72, 2.3, 0.55, 0.25), carShape(4.1, 1.75, 0.8, 1.9, 0.62, 0.4), carShape(4.9, 1.95, 1.25, 2.6, 0.7, 0.6)];
-    this.shapes = defs.map((d, k) => {
-      // Head lamps white-yellow, tail lamps red (vertex colours on the emissive lamp mesh).
-      const pos = d.lights.getAttribute('position');
-      const c = new Float32Array(pos.count * 3);
-      for (let i = 0; i < pos.count; i++) c.set(pos.getZ(i) > 0 ? [1, 0.92, 0.75] : [0.9, 0.05, 0.03], i * 3);
-      d.lights.setAttribute('color', new THREE.BufferAttribute(c, 3));
-      const im = (g: THREE.BufferGeometry, mat: THREE.Material): THREE.InstancedMesh => {
-        const mesh = new THREE.InstancedMesh(g, mat, MAX);
-        mesh.count = MAX;
-        mesh.frustumCulled = false;
-        mesh.castShadow = mat !== lights;
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        for (let i = 0; i < MAX; i++) mesh.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
-        this.group.add(mesh);
-        return mesh;
-      };
-      const shape: Shape = { body: im(d.body, body), dark: im(d.dark, dark), lights: im(d.lights, lights), half: [[0.9, 0.62, 2.2], [0.88, 0.7, 2.05], [0.98, 0.95, 2.45]][k] as [number, number, number] };
-      for (let i = 0; i < MAX; i++) shape.body.setColorAt(i, this.col.setHex(0xffffff));
-      return shape;
+    this.lights = glowAtNight(new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffffff, vertexColors: true, roughness: 0.4 }), 0.05, 16);
+    const halves: [number, number, number][] = [[0.9, 0.62, 2.2], [0.88, 0.7, 2.05], [0.98, 0.95, 2.45]];
+    [carShape(4.4, 1.8, 0.72, 2.3, 0.55, 0.25), carShape(4.1, 1.75, 0.8, 1.9, 0.62, 0.4), carShape(4.9, 1.95, 1.25, 2.6, 0.7, 0.6)].forEach((d, k) => {
+      const paint = this.instanced(d.body, body);
+      this.addShape({ parts: [paint, this.instanced(d.dark, dark), this.instanced(d.lights, this.lights)], paint, half: halves[k]! });
     });
-    this.free = this.shapes.map(() => Array.from({ length: MAX }, (_, i) => MAX - 1 - i));
+    this.loadModels();
     scene.add(this.group);
+  }
+
+  private instanced(g: THREE.BufferGeometry, mat: THREE.Material): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(g, mat, MAX);
+    mesh.count = MAX;
+    mesh.frustumCulled = false;
+    mesh.castShadow = mat !== this.lights && !(mat as THREE.MeshStandardMaterial).transparent;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.m.makeScale(0, 0, 0);
+    for (let i = 0; i < MAX; i++) mesh.setMatrixAt(i, this.m);
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  private addShape(shape: Shape): number {
+    for (let i = 0; i < MAX; i++) shape.paint.setColorAt(i, this.col.setHex(0xffffff));
+    this.shapes.push(shape);
+    this.free.push(Array.from({ length: MAX }, (_, i) => MAX - 1 - i));
+    return this.shapes.length - 1;
+  }
+
+  /**
+   * The player's car models, in the background: each replaces its box stand-in for the cars that
+   * appear from then on (a model kind for kind: saloon, 4x4, supercar; the van stays a box until
+   * the 4x4 is in, then takes it too).
+   */
+  private loadModels(): void {
+    if (typeof window === 'undefined') return;
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    MODELS.forEach((id, k) => {
+      loader.load(`${import.meta.env.BASE_URL}assets/models/traffic-${id}.glb`, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        // Parts joined by material (and attribute layout, so they merge).
+        const byMat = new Map<string, { mat: THREE.MeshStandardMaterial; geos: THREE.BufferGeometry[] }>();
+        const box = new THREE.Box3();
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          // Back to floats (the file is quantised: moved as they are, the parts would clamp to ±1).
+          const g = new THREE.BufferGeometry();
+          for (const name of ['position', 'normal', 'uv']) {
+            const a = mesh.geometry.getAttribute(name);
+            if (!a) continue;
+            const f = new Float32Array(a.count * a.itemSize);
+            const get = [a.getX, a.getY, a.getZ].slice(0, a.itemSize);
+            for (let i = 0; i < a.count; i++) for (let j = 0; j < a.itemSize; j++) f[i * a.itemSize + j] = get[j]!.call(a, i);
+            g.setAttribute(name, new THREE.BufferAttribute(f, a.itemSize));
+          }
+          if (mesh.geometry.index) g.setIndex(Array.from(mesh.geometry.index.array));
+          g.applyMatrix4(mesh.matrixWorld);
+          g.computeBoundingBox();
+          box.union(g.boundingBox!);
+          const mat = mesh.material as THREE.MeshStandardMaterial;
+          const key = `${mat.name}|${Object.keys(g.attributes).sort().join()}|${g.index ? 1 : 0}`;
+          if (!byMat.has(key)) byMat.set(key, { mat, geos: [] });
+          byMat.get(key)!.geos.push(g);
+        });
+        // Wheels on the road, centred.
+        const cx = (box.min.x + box.max.x) / 2;
+        const cz = (box.min.z + box.max.z) / 2;
+        const size = box.getSize(new THREE.Vector3());
+        const parts: THREE.InstancedMesh[] = [];
+        let paint: THREE.InstancedMesh | undefined;
+        for (const { mat, geos } of byMat.values()) {
+          const g = (geos.length > 1 ? mergeGeometries(geos) : geos[0])!.translate(-cx, -box.min.y, -cz);
+          if (mat.name === 'paint') {
+            // Repainted car by car: the instance colour on white (on the texture's lightness, where
+            // the paint is painted into it: the supercar's is green).
+            mat.color.setHex(0xffffff);
+            mat.roughness = 0.35;
+            mat.metalness = 0.3;
+            if (mat.map) {
+              // Painted into the textures (the supercar: a dark base, the green in its specular
+              // colour map): the paint is where that map is bright, repainted; the rest stays dark.
+              mat.onBeforeCompile = (shader) => {
+                shader.fragmentShader = shader.fragmentShader
+                  .replace(
+                    '#include <map_fragment>',
+                    `#include <map_fragment>
+                    #ifdef USE_SPECULAR_COLORMAP
+                      float paintMask = smoothstep(0.04, 0.15, dot(texture2D(specularColorMap, vSpecularColorMapUv).rgb, vec3(0.3333)));
+                      diffuseColor.rgb = mix(diffuseColor.rgb * 2.0, vec3(0.85), paintMask);
+                    #else
+                      diffuseColor.rgb = vec3(min(1.0, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)) * 2.2));
+                    #endif`,
+                  )
+                  .replace(
+                    '#include <lights_physical_fragment>',
+                    THREE.ShaderChunk.lights_physical_fragment.replace(
+                      'specularColorFactor *= texture2D( specularColorMap, vSpecularColorMapUv ).rgb;',
+                      'specularColorFactor *= vec3(dot(texture2D( specularColorMap, vSpecularColorMapUv ).rgb, vec3(0.3333)));',
+                    ),
+                  );
+              };
+              mat.customProgramCacheKey = () => 'traffic-paint';
+            }
+          } else if (mat.name === 'lights') {
+            // The lamps' own texture lights up at night (white heads, red tails).
+            mat.emissive.setHex(0xffffff);
+            mat.emissiveMap = mat.map;
+            glowAtNight(mat, 0, 16);
+          }
+          const im = this.instanced(g, mat);
+          if (mat.name === 'paint' && !paint) paint = im;
+          parts.push(im);
+        }
+        if (!paint) return;
+        const shape = this.addShape({ parts, paint, half: [size.x / 2, Math.max(0.4, (size.y - 0.3) / 2), size.z / 2] });
+        this.kind[k] = shape;
+        if (id === 'offroad') this.kind[3] = shape;
+      });
+    });
   }
 
   set level(v: number) {
@@ -156,12 +270,14 @@ export class Traffic {
       const lane = onHighway && Math.random() < 0.45 ? 1 : 0;
       const off = this.laneOff(road, dir, lane);
       if (this.cars.some((c) => c.road === road && c.dir === dir && Math.abs(c.off - off) < 1 && Math.abs(c.s - s) < 50)) continue;
-      const shape = Math.random() < 0.15 ? 2 : Math.random() < 0.5 ? 1 : 0;
+      // Saloons mostly, then 4x4s, vans and the odd supercar.
+      const r = Math.random();
+      const shape = this.kind[r < 0.05 ? 2 : r < 0.15 ? 3 : r < 0.5 ? 1 : 0] ?? 2;
       const slot = this.free[shape]!.pop();
       if (slot === undefined) return;
       const cruise = road === this.highway ? (lane === 1 ? 33 : 27) + Math.random() * 3 : 14 + Math.random() * 5;
-      this.shapes[shape]!.body.setColorAt(slot, this.col.setHex(PAINTS[Math.floor(Math.random() * PAINTS.length)]!));
-      this.shapes[shape]!.body.instanceColor!.needsUpdate = true;
+      this.shapes[shape]!.paint.setColorAt(slot, this.col.setHex(PAINTS[Math.floor(Math.random() * PAINTS.length)]!));
+      this.shapes[shape]!.paint.instanceColor!.needsUpdate = true;
       const pos = new THREE.Vector3();
       this.at(road, s, off, pos);
       this.cars.push({ road, s, dir, off, v: cruise * 0.8, cruise, shape, slot, pos, quat: new THREE.Quaternion(), body: null, wreck: false, wreckAge: 0 });
@@ -188,7 +304,7 @@ export class Traffic {
     if (c.body) this.physics.world.removeRigidBody(c.body);
     const sh = this.shapes[c.shape]!;
     this.m.makeScale(0, 0, 0);
-    for (const im of [sh.body, sh.dark, sh.lights]) im.setMatrixAt(c.slot, this.m);
+    for (const im of sh.parts) im.setMatrixAt(c.slot, this.m);
     this.free[c.shape]!.push(c.slot);
     this.cars.splice(this.cars.indexOf(c), 1);
   }
@@ -300,9 +416,9 @@ export class Traffic {
     for (const c of this.cars) {
       this.m.compose(c.pos, c.quat, this.one);
       const sh = this.shapes[c.shape]!;
-      for (const im of [sh.body, sh.dark, sh.lights]) im.setMatrixAt(c.slot, this.m);
+      for (const im of sh.parts) im.setMatrixAt(c.slot, this.m);
     }
-    for (const sh of this.shapes) for (const im of [sh.body, sh.dark, sh.lights]) im.instanceMatrix.needsUpdate = true;
+    for (const sh of this.shapes) for (const im of sh.parts) im.instanceMatrix.needsUpdate = true;
   }
 
   get count(): number {
