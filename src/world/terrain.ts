@@ -3,7 +3,7 @@ import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
 import { photoArray } from '../render/photo';
 
 /** The ground's photo layers, in the order the terrain shader reads them. */
-const GROUND_LAYERS = ['acg_grass001', 'acg_grass004', 'forest_leaves_02', 'brown_mud_02', 'coast_sand_01', 'rock_face_03', 'farm_soil', 'stone_tiles_02'];
+const GROUND_LAYERS = ['acg_grass001', 'acg_grass004', 'forest_leaves_02', 'brown_mud_02', 'coast_sand_01', 'rock_face_03', 'farm_soil', 'stone_tiles_02', 'asphalt_02', 'concrete_wall_003'];
 import { GROUP, groups, type Physics } from '../core/physics';
 import type { Heightmap } from './heightmap';
 import type { Hole } from './tunnel';
@@ -30,14 +30,35 @@ export interface TerrainView {
   macroNoise: THREE.DataTexture;
   /** Pick each chunk's level of detail and cull it against the camera. */
   update(camera: THREE.Camera): void;
+  /** The paved areas to paint (replaces the previous ones; up to 24). */
+  pave(list: Pavement[]): void;
   dispose(): void;
 }
 
 /** Tunnel mouths the terrain shader can cut (two per tunnel). */
 const MAX_HOLES = 4;
-/** Paved squares the terrain draws as slabs (x0, z0, x1, z1). */
-const MAX_PAVED = 4;
-export type Paved = [number, number, number, number];
+/**
+ * Paved ground the terrain paints itself (squares, forecourts, car parks, the port): a rectangle
+ * centred on x, z, `hw` x `hd` half sizes, turned by `yaw` (as the places' boxes are), of a kind.
+ * Painted, not laid over: a separate mesh just above the ground fought with it (patches of grass
+ * coming through where the terrain's triangles bulged above the mesh's, worse up close).
+ */
+export interface Pavement {
+  x: number;
+  z: number;
+  hw: number;
+  hd: number;
+  yaw?: number;
+  kind: PaveKind;
+}
+/** Stone slabs (squares), asphalt (car parks), concrete slabs with joints (the port). */
+export const PAVE = { slabs: 0, asphalt: 1, concrete: 2 } as const;
+export type PaveKind = (typeof PAVE)[keyof typeof PAVE];
+const MAX_PAVE = 24;
+/** An axis-aligned rectangle (x0, z0, x1, z1) as a pavement. */
+export function paveRect([x0, z0, x1, z1]: [number, number, number, number], kind: PaveKind): Pavement {
+  return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2, kind };
+}
 
 /** The heightfield collider: the open ground everywhere (its grip comes from the surface map). */
 export function createTerrainCollider(physics: Physics, hm: Heightmap): void {
@@ -166,7 +187,7 @@ function noiseTexture(size: number, seed: number, smooth: boolean, k: number): T
  * flat chunk grids from the height texture, and whose colour mixes grass, forest floor, fields,
  * dirt, sand, rock on steep slopes and stony meadows on the summits.
  */
-function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[], paved: Paved[]): THREE.MeshStandardMaterial {
+function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[]): THREE.MeshStandardMaterial {
   const ground = groundDetail();
   const heightTex = new THREE.DataTexture(hm.heights, hm.verts, hm.verts, THREE.RedFormat, THREE.FloatType);
   heightTex.magFilter = heightTex.minFilter = THREE.NearestFilter;
@@ -190,8 +211,10 @@ function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[],
     uHoleC: { value: Array.from({ length: MAX_HOLES }, (_, k) => new THREE.Vector3(holes[k]?.x ?? 0, holes[k]?.y ?? -1e5, holes[k]?.z ?? 0)) },
     uHoleD: { value: Array.from({ length: MAX_HOLES }, (_, k) => new THREE.Vector2(holes[k]?.dx ?? 1, holes[k]?.dz ?? 0)) },
     uHoleS: { value: Array.from({ length: MAX_HOLES }, (_, k) => new THREE.Vector3(holes[k]?.ha ?? 0, holes[k]?.hl ?? 0, holes[k]?.hh ?? 0)) },
-    // Paved squares (x0, z0, x1, z1): slabs instead of grass (the city's downtown floor).
-    uPaved: { value: Array.from({ length: MAX_PAVED }, (_, k) => new THREE.Vector4(...(paved[k] ?? [0, 0, -1, -1]))) },
+    // Paved areas: centre and half sizes; cos, sin of the heading and the kind (see Pavement).
+    uPaveA: { value: Array.from({ length: MAX_PAVE }, () => new THREE.Vector4(0, 0, -1, -1)) },
+    uPaveB: { value: Array.from({ length: MAX_PAVE }, () => new THREE.Vector4(1, 0, 0, 0)) },
+    uPaveN: { value: 0 },
   };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   mat.name = 'terrain';
@@ -254,7 +277,9 @@ uniform float uVerts;
 uniform vec3 uHoleC[${MAX_HOLES}];
 uniform vec2 uHoleD[${MAX_HOLES}];
 uniform vec3 uHoleS[${MAX_HOLES}];
-uniform vec4 uPaved[${MAX_PAVED}];
+uniform vec4 uPaveA[${MAX_PAVE}];
+uniform vec4 uPaveB[${MAX_PAVE}];
+uniform int uPaveN;
 varying vec3 vTWorld;
 varying vec3 vTNormal;`,
       )
@@ -328,13 +353,50 @@ for (int k = 0; k < ${MAX_HOLES}; k++) {
   tc = mix(tc, dirt, sp.r);
   tc = mix(tc, sand, sp.g);
   tc = mix(tc, rock, rockW);
-  // Paved squares: stone slabs.
+  // Paved areas (the strongest one here): slabs, asphalt or concrete.
   float paved = 0.0;
-  for (int k = 0; k < ${MAX_PAVED}; k++) {
-    vec2 pd = max(uPaved[k].xy - tW, tW - uPaved[k].zw);
-    paved = max(paved, 1.0 - smoothstep(-0.4, 0.4, max(pd.x, pd.y)));
+  float pKind = 0.0;
+  vec2 pL = vec2(0.0);
+  for (int k = 0; k < ${MAX_PAVE}; k++) {
+    if (k >= uPaveN) break;
+    vec2 pd = tW - uPaveA[k].xy;
+    vec2 l = vec2(pd.x * uPaveB[k].x - pd.y * uPaveB[k].y, pd.x * uPaveB[k].y + pd.y * uPaveB[k].x);
+    vec2 e = abs(l) - uPaveA[k].zw;
+    float w = 1.0 - smoothstep(-0.25, 0.25, max(e.x, e.y));
+    if (w > paved) {
+      paved = w;
+      pKind = uPaveB[k].z;
+      pL = l;
+    }
   }
-  if (paved > 0.0) tc = mix(tc, LAYER(7, 2.5).rgb, paved);
+  vec2 nPave = vec2(0.0);
+  if (paved > 0.0) {
+    vec3 pc;
+    if (pKind < 0.5) {
+      pc = LAYER(7, 2.5).rgb;
+      nPave = tLayerN(7.0, tW / 2.5, tMix);
+    } else if (pKind < 1.5) {
+      pc = LAYER(8, 5.0).rgb * (0.92 + 0.16 * macro2);
+      nPave = tLayerN(8.0, tW / 5.0, tMix);
+    } else {
+      // Cast concrete in 6 m slabs: each its own shade, dark joints (fading out below a pixel).
+      vec2 cell = floor(pL / 6.0);
+      float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+      // (The photo is a stained wall: greyed, its stains halved, at a larger scale.)
+      float pl = dot(LAYER(9, 7.0).rgb, vec3(0.3, 0.55, 0.15));
+      pl = mix(0.26, pl * 0.62, 0.45);
+      pc = vec3(pl) * vec3(1.0, 0.975, 0.93) * (0.88 + 0.14 * h) * (0.94 + 0.12 * macro2);
+      vec2 jd = abs(fract(pL / 6.0 + 0.5) - 0.5) * 6.0;
+      vec2 jw = fwidth(pL);
+      float joint = 1.0 - smoothstep(0.03, 0.03 + jw.x * 1.5, jd.x) * smoothstep(0.03, 0.03 + jw.y * 1.5, jd.y);
+      joint *= 1.0 - smoothstep(0.08, 0.3, max(jw.x, jw.y));
+      pc *= 1.0 - 0.45 * joint;
+      // Weathering: darker tyre-worn and oil-stained patches.
+      pc *= 1.0 - 0.18 * smoothstep(0.55, 0.85, texture2D(uNoise, pL / 40.0).r);
+      nPave = tLayerN(9.0, tW / 7.0, tMix) * 0.5;
+    }
+    tc = mix(tc, pc, paved);
+  }
   // High meadows: drier, stonier grass towards the summits (no snow on the island).
   float alpine = smoothstep(330.0, 450.0, vTWorld.y + macro * 40.0);
   tc = mix(tc, mix(cDry.rgb, rock, 0.45), alpine * 0.75);
@@ -344,6 +406,7 @@ for (int k = 0; k < ${MAX_HOLES}; k++) {
   vec2 nGround = tLayerN(sp.a > sp.r ? 2.0 : 3.0, tW / 3.2, tMix);
   vec2 nRock = tLayerN(5.0, (abs(tN.x) > abs(tN.z) ? vTWorld.zy : vTWorld.xy) / 6.0, tMix);
   vec2 tn = mix(mix(nGrass, nGround, clamp(wForest + sp.r + sp.g, 0.0, 1.0)), nRock, rockW);
+  tn = mix(tn, nPave * 0.6, paved);
   float snow = 0.0;
   diffuseColor.rgb *= tc;
   // (Strong near, fading with distance where mipmaps flatten them anyway.)
@@ -357,7 +420,8 @@ for (int k = 0; k < ${MAX_HOLES}; k++) {
 normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
       );
   };
-  mat.customProgramCacheKey = () => 'terrain-v7';
+  mat.customProgramCacheKey = () => 'terrain-v8';
+  mat.userData.uniforms = uniforms;
   mat.userData.textures = [heightTex, splat, uniforms.uDetail.value, uniforms.uNoise.value, ground.shade, ground.slope, ground.patch];
   return mat;
 }
@@ -373,10 +437,10 @@ export function splatTexture(hm: Heightmap, data: Uint8Array): THREE.DataTexture
 }
 
 /** The visible terrain: 8 x 8 chunks, each drawn at the level of detail its distance calls for. */
-export function createTerrainView(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[] = [], paved: Paved[] = []): TerrainView {
+export function createTerrainView(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[] = []): TerrainView {
   const group = new THREE.Group();
   group.name = 'terrain';
-  const material = terrainMaterial(hm, splat, holes, paved);
+  const material = terrainMaterial(hm, splat, holes);
   const geos = LODS.map((_, l) => chunkGeometry(l, hm.cell));
   const per = hm.n / CHUNK;
   const span = CHUNK * hm.cell;
@@ -428,6 +492,18 @@ export function createTerrainView(hm: Heightmap, splat: THREE.DataTexture, holes
     heightTexture: heightTexture!,
     macroNoise: macroNoise!,
     update,
+    pave(list) {
+      const u = material.userData.uniforms as { uPaveA: { value: THREE.Vector4[] }; uPaveB: { value: THREE.Vector4[] }; uPaveN: { value: number } };
+      if (list.length > MAX_PAVE) console.warn(`[terrain] ${list.length} paved areas, ${MAX_PAVE} drawn`);
+      const n = Math.min(list.length, MAX_PAVE);
+      for (let k = 0; k < n; k++) {
+        const p = list[k]!;
+        const yaw = p.yaw ?? 0;
+        u.uPaveA.value[k]!.set(p.x, p.z, p.hw, p.hd);
+        u.uPaveB.value[k]!.set(Math.cos(yaw), Math.sin(yaw), p.kind, 0);
+      }
+      u.uPaveN.value = n;
+    },
     dispose() {
       for (const g of geos) g.dispose();
       material.dispose();

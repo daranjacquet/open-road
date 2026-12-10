@@ -66,10 +66,15 @@ export class PostChain {
     this.composer.addPass(new OutputPass());
   }
 
-  /** The scene's target: multisampled, half float, with its depth readable (the AO reads it). */
+  /**
+   * The scene's target: multisampled, half float, with its depth readable (the AO reads it). The
+   * depth is a float: the renderer's reversed depth is only precise with one (in 24-bit integers it
+   * fell to centimetres at 300 m and decimetres at a kilometre, and the roads, the paved areas and
+   * the markings laid just above the ground flickered through it as the camera moved).
+   */
   private static target(w: number, h: number): { target: THREE.WebGLRenderTarget; depth: THREE.DepthTexture } {
     const depth = new THREE.DepthTexture(w, h);
-    depth.type = THREE.UnsignedIntType;
+    depth.type = THREE.FloatType;
     const target = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4, depthTexture: depth });
     return { target, depth };
   }

@@ -7,12 +7,17 @@
 import * as THREE from 'three';
 import { canvasTexture, gableRoof, rng, StaticBatch, tiledBox } from './batch';
 import { chords } from './chords';
+import { createContainerYard } from './containers';
+import { craneMaterials, stsCrane } from './cranes';
+import { containerShip, shipMaterials } from './ships';
 import type { Heightmap } from './heightmap';
 import { inRunwayApproach, PADS, padDistance, PLACES, RESERVOIR, reservoirDistance, WATER_LEVEL, type Pad } from './layout';
-import { groundDecal, house, type PlaceMaterials } from './places';
+import { house, type PlaceMaterials } from './places';
 import type { RoadLine } from './roadline';
 import { ASPHALT, type SurfaceMap } from './surface';
 import type { Physics } from '../core/physics';
+import { photo } from '../render/photo';
+import { PAVE, type Pavement } from './terrain';
 
 type Spot = { name: string; x: number; y: number; z: number; yaw: number };
 type Corners = [number, number][];
@@ -25,10 +30,14 @@ export interface Sites {
   footprints: Corners[];
   /** Paved areas for the map: x0, z0, x1, z1. */
   paved: [number, number, number, number][];
+  /** Paved ground the terrain paints. */
+  pavements: Pavement[];
   /** Where the secrets are hidden (on the ground, or on what stands there). */
   secrets: { name: string; x: number; y: number; z: number }[];
   /** Per frame: turbine rotors, the lighthouse's beam, the radar. */
   update(seconds: number): void;
+  /** Per frame, with the camera position: the containers' level of detail. */
+  view(camera: THREE.Vector3): void;
 }
 
 function siteMaterials() {
@@ -74,6 +83,7 @@ function siteMaterials() {
     olive: std({ color: 0x5a6340, roughness: 0.9 }),
     arch: std({ color: 0x7d8288, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }),
     turbine: std({ color: 0xeef0f0, roughness: 0.45 }),
+    quay: std({ map: photo('concrete_wall_003', 'diff'), normalMap: photo('concrete_wall_003', 'nor'), color: 0xd2d0ca, roughness: 0.92 }),
     ramp: std({ color: 0x5d636b, roughness: 0.9 }),
     spill: std({ color: 0xcfe6f0, transparent: true, opacity: 0.75, roughness: 0.2 }),
     towel: std({ color: 0x2a7fbf }),
@@ -96,6 +106,8 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
   const spots: Spot[] = [];
   const footprints: Corners[] = [];
   const paved: Sites['paved'] = [];
+  const pavements: Pavement[] = [];
+  const yard = createContainerYard();
   const secrets: Sites['secrets'] = [];
   const movers: ((t: number) => void)[] = [];
   const ground = (x: number, z: number): number => hm.heightAt(x, z);
@@ -159,7 +171,10 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       const yaw = Math.atan2(bx - ax, bz - az);
       const cx = (ax + bx) / 2 + ox * (w / 2 - 2);
       const cz = (az + bz) / 2 + oz * (w / 2 - 2);
-      b.box(cx, (y + bottom) / 2, cz, w, y - bottom, len, m.concrete, yaw, 4);
+      // (Its top a few centimetres under the pad's: where the ground is level with it, the terrain's
+      // painted concrete shows, and the two never fight over the same plane.)
+      const top = y - 0.04;
+      b.box(cx, (top + bottom) / 2, cz, w, top - bottom, len, s.quay, yaw, 4);
       footprints.push(rectAt(cx, cz, w, len, yaw));
       // A yellow line along the edge, bollards on it.
       const ex = (ax + bx) / 2 + ox * (w - 3);
@@ -173,43 +188,28 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
     };
     quay(x0, z1, x1, z1, 0, 1, 16);
     quay(x1, z0 + 30, x1, z1, 1, 0, 16);
-    // Gantry cranes on the south quay: legs either side of the edge, the boom out over the water.
+    // Ship-to-shore cranes on the south quay, on their rails, the booms out over the ship.
+    const cm = craneMaterials();
+    for (const zr of [z1 - 5, z1 + 11]) b.box((x0 + x1) / 2, y + 0.03, zr, x1 - x0 - 4, 0.1, 0.22, cm.dark, 0, 0, false);
     for (const cx of [x0 + 230, x0 + 300, x0 + 370]) {
-      const zi = z1 - 4;
-      const zo = z1 + 10;
-      for (const lx of [-8, 8]) {
-        for (const lz of [zi, zo]) b.box(cx + lx, y + 12, lz, 1.4, 24, 1.4, s.yellow, 0, 0, true);
-        b.box(cx + lx, y + 1, (zi + zo) / 2, 1.6, 1.2, zo - zi + 3, s.yellow, 0, 0, false);
-      }
-      b.box(cx, y + 25, (zi + zo) / 2, 19, 2.4, 16, s.yellow, 0, 0, false);
-      b.box(cx, y + 26.5, z1 + 22, 4, 2, 56, s.yellow, 0, 0, false);
-      b.box(cx, y + 23, z1 + 12, 4, 2.6, 4, m.glass, 0, 0, false);
-      b.box(cx, y + 28.5, zi - 6, 6, 3, 8, m.concrete, 0, 0, false);
-      foot(cx, (zi + zo) / 2, 18, 16);
+      for (const [lx, lz] of stsCrane(b, cm, cx, y, z1 + 3, 0)) b.collideBox(lx, y + 18, lz, 0.8, 18, 0.8);
+      foot(cx, z1 + 3, 20, 18);
     }
     // A container ship along the south quay.
     {
       const sz = z1 + 16 + 12;
       const sx = x0 + 300;
       const L = 170;
-      b.box(sx, -2, sz, L, 12, 22, s.hull, 0, 0, true);
-      b.box(sx, -1.2, sz, L + 0.1, 1.2, 22.1, s.hullRed, 0, 0, false);
-      // Bow: a wedge of the hull's height.
-      b.add(new THREE.BoxGeometry(15.6, 12, 15.6), s.hull, sx + L / 2, -2, sz, Math.PI / 4);
-      b.add(new THREE.BoxGeometry(15.7, 1.2, 15.7), s.hullRed, sx + L / 2, -1.2, sz, Math.PI / 4);
-      // Superstructure at the stern, the funnel behind it.
-      b.box(sx - L / 2 + 14, 11, sz, 16, 14, 20, m.white, 0, 0, true);
-      b.box(sx - L / 2 + 14, 18.6, sz, 6, 1.2, 26, m.white, 0, 0, false);
-      b.box(sx - L / 2 + 14, 17, sz, 16.2, 1.6, 20.2, m.glass, 0, 0, false);
-      b.box(sx - L / 2 + 5, 16, sz, 5, 8, 6, s.hullRed, 0, 0, false);
-      // Containers on deck, two or three high.
-      for (let bx = sx - L / 2 + 30; bx < sx + L / 2 - 14; bx += 13) {
+      // The hull, its hatches and accommodation; containers on every bay, two to four high.
+      const bays = containerShip(b, shipMaterials(), sx, sz, L, 22, 4, WATER_LEVEL);
+      for (const bx of bays) {
         for (let row = -3.5; row <= 3.5; row++) {
-          const tiers = 1 + Math.floor(rand() * 3);
-          for (let k = 0; k < tiers; k++) b.add(new THREE.BoxGeometry(12.2, 2.6, 2.44), s.containers[Math.floor(rand() * s.containers.length)]!, bx, 5.3 + k * 2.6, sz + row * 2.5);
+          const tiers = 2 + Math.floor(rand() * 3);
+          for (let k = 0; k < tiers; k++) yard.add(bx, 4 + 0.8 + 1.3 + k * 2.6, sz + row * 2.5, rand() < 0.5 ? 0 : Math.PI, Math.floor(rand() * 1e6));
         }
       }
-      b.collideBox(sx + 8, 8, sz, (L - 44) / 2, 4, 10);
+      b.collideBox(sx, -1, sz, L / 2 - 6, 5, 10);
+      b.collideBox(sx + 8, 8.6, sz, (L - 44) / 2, 3.8, 10);
       foot(sx, sz, L, 22);
     }
     // Container yard: blocks of stacks (lengthwise along x), lanes between them.
@@ -226,7 +226,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
             if (rand() < 0.12) continue;
             const tiers = 1 + Math.floor(rand() * 4);
             const cx = bx + col * 12.6;
-            for (let k = 0; k < tiers; k++) b.add(new THREE.BoxGeometry(12.2, 2.6, 2.44), s.containers[Math.floor(rand() * s.containers.length)]!, cx, y + 1.3 + k * 2.6, cz);
+            for (let k = 0; k < tiers; k++) yard.add(cx, y + 1.3 + k * 2.6, cz, rand() < 0.5 ? 0 : Math.PI, Math.floor(rand() * 1e6));
             tallest = Math.max(tallest, tiers);
             c0 = Math.min(c0, cx - 6.1);
             c1 = Math.max(c1, cx + 6.1);
@@ -245,7 +245,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       for (const dx of [-18, 0, 18]) b.add(new THREE.BoxGeometry(9, 7, 0.2), s.yellow, wx + dx, y + 3.5, wz + 17.05);
       foot(wx, wz, 60, 34);
     }
-    groundDecal(b, hm, m.asphalt, (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0 - 4, z1 - z0 - 4, 0, 0.03);
+    pavements.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2 + 7, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2 + 7, kind: PAVE.concrete });
     surface.fillRect(x0, z0, x1, z1 + 14, ASPHALT);
     paved.push([x0, z0, x1, z1 + 14]);
     b.build(group);
@@ -395,7 +395,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
     b.box(x1 + 3, y + 0.9, z1 - 10, 1, 1.8, 0.7, s.hullRed);
     // Parking bays along the north side.
     for (let k = x0 + 40; k < x1 - 20; k += 3) b.box(k, y + 0.012, z0 + 8, 0.15, 0.01, 5, m.paint, 0, 0, false);
-    groundDecal(b, hm, m.asphalt, (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0 - 2, z1 - z0 - 2, 0, 0.03);
+    pavements.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, hw: (x1 - x0) / 2 - 1, hd: (z1 - z0) / 2 - 1, kind: PAVE.asphalt });
     surface.fillRect(x0, z0, x1 + 8, z1 + 8, ASPHALT);
     paved.push([x0, z0, x1 + 8, z1 + 8]);
     b.build(group);
@@ -422,7 +422,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
     house(b, m, cx - 4, gy - 0.2, cz + 18, 11, 8, 5.6, Math.PI, m.white, m.roof);
     foot(cx - 4, cz + 18, 11, 8);
     foot(tx, tz, 8.4, 8.4);
-    groundDecal(b, hm, m.asphalt, cx - 22, cz + 2, 24, 18, 0, 0.03);
+    pavements.push({ x: cx - 22, z: cz + 2, hw: 12, hd: 9, kind: PAVE.asphalt });
     b.build(group);
     // The beam: two long faint cones from the lantern, turning.
     const beam = new THREE.Group();
@@ -704,7 +704,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
     if (r) {
       const ex = r.x[r.n - 1]!;
       const ez = r.z[r.n - 1]!;
-      groundDecal(b, hm, m.asphalt, ex, ez - 30, 70, 90, 0, 0.03);
+      pavements.push({ x: ex, z: ez - 30, hw: 35, hd: 45, kind: PAVE.asphalt });
       surface.fillRect(ex - 35, ez - 75, ex + 35, ez + 15, ASPHALT);
       paved.push([ex - 35, ez - 75, ex + 35, ez + 15]);
     }
@@ -960,14 +960,19 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
     secrets.push({ name: 'the runway', x: a.x1 + 25, y: a.y + 1, z: a.z });
   }
 
+  yard.build(group);
   return {
     group,
     spots,
     footprints,
     paved,
+    pavements,
     secrets,
     update(seconds) {
       for (const mv of movers) mv(seconds);
+    },
+    view(camera) {
+      yard.update(camera);
     },
   };
 }

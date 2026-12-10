@@ -16,7 +16,7 @@ import { buildRoads, HIGHWAY, roadMaterials } from './roads';
 import { buildSigns } from './signs';
 import { buildStages, type Stage } from './stages';
 import { SurfaceMap } from './surface';
-import { createTerrainCollider, createTerrainView, splatTexture } from './terrain';
+import { createTerrainCollider, createTerrainView, PAVE, paveRect, type Pavement, splatTexture } from './terrain';
 import { createGrass } from './grass';
 import type { Heightmap } from './heightmap';
 import { buildTunnels, TUNNEL_ROOF, tunnelMaterials, tunnelsOf } from './tunnel';
@@ -101,7 +101,6 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     hm,
     splatTexture(hm, data.splat),
     tunnels.flatMap((t) => t.holes),
-    [data.city.floor.rect, squareBounds()],
   );
   group.add(terrain.group);
   lap('terrain');
@@ -164,8 +163,22 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
     return (x > c.x0 - 30 && x < c.x1 + 30 && z > c.z0 - 30 && z < c.z1 + 30) || townReach(x, z) < 1.12 || plateauReach(CASTLE, x, z) < 1.1 || bare(x, z, 3);
   });
   group.add(nature.group);
-  // Grass in relief, none in a building or car park laid out after it was painted.
-  const grass = createGrass(hm, clearGrass(hm, data.grass, [...city.landmarks, ...places.footprints, ...town.footprints, ...town.paved, ...sites.footprints], 3), terrain.heightTexture, terrain.macroNoise);
+  // The paved ground, painted by the terrain: the downtown floor and Montalto's square in slabs,
+  // the forecourts, car parks and the port.
+  const pavements: Pavement[] = [paveRect(data.city.floor.rect, PAVE.slabs), paveRect(squareBounds(), PAVE.slabs), ...places.pavements, ...sites.pavements];
+  terrain.pave(pavements);
+  // Grass in relief, none in a building or on paved ground laid out after it was painted.
+  const paveCorners = pavements.map((p): [number, number][] => {
+    const c = Math.cos(p.yaw ?? 0);
+    const sn = Math.sin(p.yaw ?? 0);
+    return ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([a, b]) => [p.x + a * p.hw * c + b * p.hd * sn, p.z - a * p.hw * sn + b * p.hd * c]);
+  });
+  const grass = createGrass(
+    hm,
+    clearGrass(hm, data.grass, [...city.landmarks, ...places.footprints, ...town.footprints, ...town.paved, ...sites.footprints, ...paveCorners], 3),
+    terrain.heightTexture,
+    terrain.macroNoise,
+  );
   group.add(grass.group);
   const water = createWater({ heights: terrain.heightTexture, cell: hm.cell, half: hm.half, verts: hm.verts });
   group.add(water.mesh);
@@ -279,6 +292,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
       }
       terrain.update(camera);
       places.update(camPos);
+      sites.view(camPos);
       sites.update(seconds);
       secrets.update(seconds);
       vegetation.update(camPos, player, seconds);

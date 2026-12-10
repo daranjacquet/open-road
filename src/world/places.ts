@@ -6,6 +6,7 @@ import { PLACES, WATER_LEVEL } from './layout';
 import type { RoadLine } from './roadline';
 import { ASPHALT, DIRT, type SurfaceMap } from './surface';
 import type { Physics } from '../core/physics';
+import { PAVE, type Pavement } from './terrain';
 import { drawPhoto, photo } from '../render/photo';
 
 export interface PlaceMaterials {
@@ -122,6 +123,8 @@ export interface Places {
   group: THREE.Group;
   /** Teleport targets: name, position on the ground, heading. */
   spots: { name: string; x: number; y: number; z: number; yaw: number }[];
+  /** Forecourts and car parks the terrain paints. */
+  pavements: Pavement[];
   /** Airfield parking stands for parked aircraft. */
   stands: Airfield['stands'];
   /** The villages' houses and barns (corners), for the map. */
@@ -135,6 +138,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
   const group = new THREE.Group();
   group.name = 'places';
   const spots: Places['spots'] = [];
+  const pavements: Pavement[] = [];
   const footprints: Places['footprints'] = [];
   const road = (id: string): RoadLine => roads.find((r) => r.def.id === id)!;
   const ground = (x: number, z: number): number => hm.heightAt(x, z);
@@ -212,7 +216,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
       const ux = (lake.x[k.i]! - church.x) / (k.dist || 1);
       const uz = (lake.z[k.i]! - church.z) / (k.dist || 1);
       const len = Math.min(30, k.dist - (lake.def.width / 2 + 1.6) - 7);
-      if (len > 6) groundDecal(b, hm, m.asphalt, church.x + ux * (7 + len / 2), church.z + uz * (7 + len / 2), 24, len, Math.atan2(ux, uz));
+      if (len > 6) pavements.push({ x: church.x + ux * (7 + len / 2), z: church.z + uz * (7 + len / 2), hw: 12, hd: len / 2, yaw: Math.atan2(ux, uz), kind: PAVE.slabs });
     }
     spots.push({ name: 'Mountain village', x: lake.x[lake.nearest(v.x, v.z).i]!, y: cy, z: lake.z[lake.nearest(v.x, v.z).i]!, yaw: Math.PI });
     b.build(group);
@@ -256,7 +260,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
       const sn = Math.sin(along);
       const c = Math.cos(along);
       // A paved forecourt between the church and the street.
-      groundDecal(b, hm, m.asphalt, church.x, church.z, 18, 32, along, 0.04);
+      pavements.push({ x: church.x, z: church.z, hw: 9, hd: 16, yaw: along, kind: PAVE.slabs });
       b.add(tiledBox(11, 9, 22, 4, 3), m.stone, church.x, cy + 4.5, church.z, along);
       b.collideBox(church.x, cy + 4.5, church.z, 5.5, 4.5, 11, along);
       b.add(gableRoof(11, 22, 4.5), m.slate, church.x, cy + 9, church.z, along);
@@ -369,7 +373,7 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
     const k = east.nearest(p.x, p.z).i;
     const edge = east.z[k]! - (east.def.width / 2 + 1.6);
     const back = p.z - 17;
-    groundDecal(b, hm, m.asphalt, p.x, (back + edge) / 2, 66, edge - back);
+    pavements.push({ x: p.x, z: (back + edge) / 2, hw: 33, hd: (edge - back) / 2, kind: PAVE.asphalt });
     surface.fillRect(p.x - 33, back, p.x + 33, edge, ASPHALT);
     // Canopy on four pillars, two pump islands.
     b.add(new THREE.BoxGeometry(22, 0.7, 12), m.white, p.x, y + 5.6, p.z);
@@ -548,5 +552,5 @@ export function buildPlaces(physics: Physics, hm: Heightmap, roads: RoadLine[], 
     b.build(group);
   }
 
-  return { group, spots, stands: airfield.stands, footprints, update: airfield.update };
+  return { group, spots, pavements, stands: airfield.stands, footprints, update: airfield.update };
 }
