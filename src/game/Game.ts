@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GameAudio } from '../audio/audio';
+import type { GameAudio, Heard, Listening } from '../audio/audio';
 import { FixedStepper, type StepResult } from '../core/loop';
 import type { FlightInput, Input } from '../core/input';
 import { FIXED_DT, GROUP, groups, type Physics } from '../core/physics';
@@ -135,6 +135,8 @@ export class Game {
   /** Stowed full cars for the traffic's wrecks, by model, and how many were built. */
   private readonly wreckPool = new Map<string, GameCar[]>();
   private readonly wrecksBuilt = new Map<string, number>();
+  /** The traffic cars the audio hears this frame (reused). */
+  private readonly heard: Heard[] = [];
 
   /** The player's headlights: on at night, in the rain and in fog. */
   private readonly beam = new THREE.SpotLight(0xfff0d8, 0, 140, 0.55, 0.45, 1.1);
@@ -187,6 +189,17 @@ export class Game {
 
   private hookPlayer(): void {
     this.player.damage.addImpactListener((i) => this.d.audio.impact(i));
+    const parts = this.player.parts;
+    const glass = parts.onGlassBreak;
+    parts.onGlassBreak = (p) => {
+      glass?.(p);
+      this.d.audio.glass();
+    };
+    const detach = parts.onDetach;
+    parts.onDetach = (name, p) => {
+      detach?.(name, p);
+      this.d.audio.detach(name);
+    };
     this.hookTowers(this.player);
   }
 
@@ -758,12 +771,12 @@ export class Game {
     }
     if (flying && plane) {
       hud.updateFlight(plane, this.flightCmd.brake, now);
-      audio.updateAircraft(plane.aircraft, now, hud.flight.stallWarning);
+      audio.updateAircraft(plane.aircraft, now, hud.flight.stallWarning, this.hearing());
     } else {
       hud.update(player, now);
       if (this.canBoard()) hud.hint('Enter', 'Fly the F-16');
       else hud.hint(null);
-      audio.update(player.vehicle, now);
+      audio.update(player, this.hearing(), now);
     }
     this.lap('hud');
     this.frameStats.total += (performance.now() - start - this.frameStats.total) * 0.1;
@@ -868,6 +881,18 @@ export class Game {
     this.wreckPool.get(car.def.id)!.push(car);
   }
 
+  /** What the audio hears this frame: the camera (in the cabin or not), a tunnel round it, the traffic near it. */
+  private hearing(): Listening {
+    const cam = this.d.gs.camera;
+    const p = cam.position;
+    return {
+      camera: cam,
+      inside: this.mode === 'plane' ? 'chase' : this.d.rig.mode,
+      shelter: this.shelter,
+      traffic: this.d.env.settings.traffic > 0 ? this.traffic.audible(p.x, p.y, p.z, this.heard, 3) : (this.heard.length = 0, this.heard),
+    };
+  }
+
   /** `window.game`: the handle the automated browser checks drive the game with. */
   debugApi(): Record<string, unknown> {
     const d = this.d;
@@ -880,6 +905,7 @@ export class Game {
       env: d.env,
       post: d.gs.post,
       traffic: this.traffic,
+      audio: d.audio,
       resolution: d.resolution,
       renderer: d.gs.renderer,
       frameStats: this.frameStats,

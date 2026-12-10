@@ -8,6 +8,8 @@ import { glowAtNight } from '../render/glow';
 import { straightenWheel } from '../render/car/glb';
 import { HIGHWAY } from '../world/roads';
 import { surfaceOf, type RoadLine } from '../world/roadline';
+import type { Heard } from '../audio/audio';
+import { carById } from './catalog';
 import type { GameCar } from './GameCar';
 
 /** Most cars on the roads at once (at full traffic). */
@@ -638,6 +640,26 @@ export class Traffic {
         im.instanceMatrix.needsUpdate = true;
       }
     });
+  }
+
+  /**
+   * The nearest cars still on the road within `range` m of (x, y, z), nearest first, at most
+   * `max` (for their engines and tyres to be heard). Fills and returns `out`.
+   */
+  audible(x: number, y: number, z: number, out: Heard[], max: number, range = 150): Heard[] {
+    out.length = 0;
+    const near: { c: Car; d: number }[] = [];
+    for (const c of this.cars) {
+      if (c.wreck) continue;
+      const d = Math.hypot(c.pos.x - x, c.pos.y - y, c.pos.z - z);
+      if (d < range) near.push({ c, d });
+    }
+    near.sort((a, b) => a.d - b.d);
+    for (const { c } of near.slice(0, max)) {
+      const model = this.shapes[c.shape]!.id ?? 'sedan';
+      out.push({ key: c, model, cfg: carById(model).cfg, x: c.pos.x, y: c.pos.y, z: c.pos.z, vx: c.fx * c.v, vz: c.fz * c.v, v: c.v });
+    }
+    return out;
   }
 
   get count(): number {

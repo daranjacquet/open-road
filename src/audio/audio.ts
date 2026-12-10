@@ -1,30 +1,130 @@
+import * as THREE from 'three';
 import { clamp } from '../core/math';
 import type { ImpactInfo } from '../damage/DamageModel';
+import type { VehicleConfig } from '../vehicle/types';
 import type { Vehicle } from '../vehicle/Vehicle';
 import type { Aircraft } from '../vehicle/aircraft/Aircraft';
+import { ENGINES, type EngineInput } from './engineSynth';
+import engineWorklet from './engine.worklet.ts?worker&url';
+
+/** The car the player drives, as the audio hears it. */
+export interface CarSound {
+  def: { id: string };
+  vehicle: Vehicle;
+  damage: { engine: number };
+  crush: { scrapes: readonly { speed: number }[] };
+}
+
+/** A traffic car near the listener. */
+export interface Heard {
+  /** Stable identity (the same car from frame to frame). */
+  key: object;
+  /** Engine model (a key of `ENGINES`) and its car's config (gearbox, wheels, revs). */
+  model: string;
+  cfg: VehicleConfig;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  /** Road speed (m/s). */
+  v: number;
+}
+
+/** Where the listener is: the camera, its mode (inside the car or not), and how far under a vault. */
+export interface Listening {
+  camera: THREE.Camera;
+  /** 'hood': in the cabin; 'bumper': out front; 'chase': behind the car. */
+  inside: 'chase' | 'hood' | 'bumper';
+  /** 0..1: in a tunnel (the sound rings). */
+  shelter: number;
+  traffic: readonly Heard[];
+}
+
+const SOUND = 343;
+/** Traffic engines heard at once (the nearest). */
+const VOICES = 3;
+
+/** One engine on the audio thread, its level, and (for traffic) where it is. */
+interface Voice {
+  node: AudioWorkletNode;
+  model: string;
+  gain: GainNode;
+}
+
+interface TrafficVoice {
+  voice: Voice | null;
+  key: object | null;
+  road: BiquadFilterNode;
+  roadGain: GainNode;
+  panner: PannerNode;
+  out: GainNode;
+  gear: number;
+  prevV: number;
+  accel: number;
+  /** Fading out: its car went (out of earshot or wrecked). */
+  fade: number;
+}
 
 /**
- * Procedural audio (Web Audio): engine tied to rpm and throttle, tyre squeal from slip,
- * wind from speed, crash sounds from absorbed energy. No audio files. M toggles mute.
+ * Procedural audio (Web Audio). Each engine is synthesised cylinder by cylinder on the audio thread
+ * (`engineSynth.ts`): a turbo flat-four, a cross-plane V8, a V12. Over it: tyres by surface
+ * (asphalt roar, gravel crunch, grass swish), squeal from slip, wind, metal scraping, layered crash
+ * sounds (thump, crumpling metal, debris, glass), landings and the suspension bottoming out, gear
+ * changes, the nearest traffic in 3D with the Doppler shift, and the echo under a tunnel. No audio
+ * files. M toggles mute.
  */
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
-  private engineGain!: GainNode;
-  private engineFilter!: BiquadFilterNode;
-  private osc1!: OscillatorNode;
-  private osc2!: OscillatorNode;
-  private noiseGain!: GainNode;
-  private squealGain!: GainNode;
-  private squealFilter!: BiquadFilterNode;
-  private windGain!: GainNode;
-  private windFilter!: BiquadFilterNode;
-  private hornGain!: GainNode;
+  /** The player's car (engine, tyres, wind, scraping) and the traffic, each into the echo too. */
+  private carBus!: GainNode;
+  private trafficBus!: GainNode;
+  private echoSend!: GainNode;
   private noiseBuf!: AudioBuffer;
+  private gravelBuf!: AudioBuffer;
+  private debrisBuf!: AudioBuffer;
+  private glassBuf!: AudioBuffer;
   muted = false;
   private pendingImpact = 0;
   private lastImpact = 0;
   private started = false;
+  private workletReady = false;
+
+  // The player's engine: its voice through the cabin filter (muffled from inside).
+  private engine: Voice | null = null;
+  private engineLp!: BiquadFilterNode;
+  private engineOut!: GainNode;
+  // Tyres and the air.
+  private roadLp!: BiquadFilterNode;
+  private roadGain!: GainNode;
+  private gravelSrc!: AudioBufferSourceNode;
+  private gravelGain!: GainNode;
+  private grassGain!: GainNode;
+  private squealBp!: BiquadFilterNode;
+  private squealBp2!: BiquadFilterNode;
+  private squealGain!: GainNode;
+  private windLp!: BiquadFilterNode;
+  private windGain!: GainNode;
+  private scrapeGain!: GainNode;
+  private readonly traffic: TrafficVoice[] = [];
+  // Car state from the last frame (landings, gear changes).
+  private airborne = 0;
+  private lastVy = 0;
+  private lastGear: number | null = null;
+  private lastThump = 0;
+  private lastCarId = '';
+  private readonly lastCam = new THREE.Vector3();
+  private readonly camVel = new THREE.Vector3();
+  private lastFrame = 0;
+
+  // Aircraft (and the fallback car engine if the audio thread is unavailable).
+  private legacyGain!: GainNode;
+  private legacyFilter!: BiquadFilterNode;
+  private osc1!: OscillatorNode;
+  private osc2!: OscillatorNode;
+  private legacyNoise!: GainNode;
+  private hornGain!: GainNode;
 
   constructor() {
     const start = (): void => {
@@ -42,88 +142,316 @@ export class GameAudio {
   private init(): void {
     try {
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = (this.ctx = new Ctor());
+      const ctx = (this.ctx = new Ctor({ latencyHint: 'interactive' }));
+      // Master: a gentle limiter so a big crash over a screaming engine never clips.
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -9;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 8;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.2;
       this.master = ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.5;
-      this.master.connect(ctx.destination);
+      this.master.gain.value = this.muted ? 0 : 0.6;
+      this.master.connect(limiter).connect(ctx.destination);
 
-      // One second of white noise, looped by several sources.
-      this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-      const d = this.noiseBuf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this.noiseBuf = this.makeNoise(2);
+      this.gravelBuf = this.makeGrains(2, 0.0045, 1500, 6000, 30, 160, 0.25, 0);
+      this.debrisBuf = this.makeGrains(1.3, 0.0016, 700, 5200, 200, 1800, 0, 2.6);
+      this.glassBuf = this.makeGlass();
 
-      // Engine: two detuned saws + intake noise through a rpm-tracking low-pass.
-      this.engineFilter = ctx.createBiquadFilter();
-      this.engineFilter.type = 'lowpass';
-      this.engineFilter.Q.value = 2;
-      this.engineGain = ctx.createGain();
-      this.engineGain.gain.value = 0;
-      this.osc1 = ctx.createOscillator();
-      this.osc1.type = 'sawtooth';
-      this.osc2 = ctx.createOscillator();
-      this.osc2.type = 'square';
-      const g1 = ctx.createGain();
-      g1.gain.value = 0.55;
-      const g2 = ctx.createGain();
-      g2.gain.value = 0.25;
-      this.osc1.connect(g1).connect(this.engineFilter);
-      this.osc2.connect(g2).connect(this.engineFilter);
-      const intake = ctx.createBufferSource();
-      intake.buffer = this.noiseBuf;
-      intake.loop = true;
-      this.noiseGain = ctx.createGain();
-      this.noiseGain.gain.value = 0;
-      intake.connect(this.noiseGain).connect(this.engineFilter);
-      this.engineFilter.connect(this.engineGain).connect(this.master);
-      this.osc1.start();
-      this.osc2.start();
-      intake.start();
+      // The echo under a tunnel's vault.
+      const echo = ctx.createConvolver();
+      echo.buffer = this.makeEcho(2.6);
+      this.echoSend = ctx.createGain();
+      this.echoSend.gain.value = 0;
+      this.echoSend.connect(echo).connect(this.master);
+      this.carBus = ctx.createGain();
+      this.carBus.connect(this.master);
+      this.carBus.connect(this.echoSend);
+      this.trafficBus = ctx.createGain();
+      this.trafficBus.connect(this.master);
+      this.trafficBus.connect(this.echoSend);
 
-      // Tyre squeal.
-      const sq = ctx.createBufferSource();
-      sq.buffer = this.noiseBuf;
-      sq.loop = true;
-      this.squealFilter = ctx.createBiquadFilter();
-      this.squealFilter.type = 'bandpass';
-      this.squealFilter.frequency.value = 1500;
-      this.squealFilter.Q.value = 9;
+      this.engineLp = ctx.createBiquadFilter();
+      this.engineLp.type = 'lowpass';
+      this.engineLp.frequency.value = 14000;
+      this.engineLp.Q.value = 0.5;
+      this.engineOut = ctx.createGain();
+      this.engineLp.connect(this.engineOut).connect(this.carBus);
+
+      // Road roar: rumble rising with speed.
+      this.roadLp = ctx.createBiquadFilter();
+      this.roadLp.type = 'lowpass';
+      this.roadLp.Q.value = 0.8;
+      this.roadGain = ctx.createGain();
+      this.roadGain.gain.value = 0;
+      this.loop(this.noiseBuf).connect(this.roadLp).connect(this.roadGain).connect(this.carBus);
+      // Gravel: grains of stone popping under the tread, faster with speed.
+      const gravelLp = ctx.createBiquadFilter();
+      gravelLp.type = 'lowpass';
+      gravelLp.frequency.value = 5000;
+      this.gravelGain = ctx.createGain();
+      this.gravelGain.gain.value = 0;
+      this.gravelSrc = this.loop(this.gravelBuf);
+      this.gravelSrc.connect(gravelLp).connect(this.gravelGain).connect(this.carBus);
+      // Grass: a soft swish.
+      const grassBp = ctx.createBiquadFilter();
+      grassBp.type = 'bandpass';
+      grassBp.frequency.value = 700;
+      grassBp.Q.value = 0.6;
+      this.grassGain = ctx.createGain();
+      this.grassGain.gain.value = 0;
+      this.loop(this.noiseBuf).connect(grassBp).connect(this.grassGain).connect(this.carBus);
+      // Squeal: two narrow bands of the rubber's stick-slip, their pitch wavering.
+      this.squealBp = ctx.createBiquadFilter();
+      this.squealBp.type = 'bandpass';
+      this.squealBp.Q.value = 28;
+      this.squealBp2 = ctx.createBiquadFilter();
+      this.squealBp2.type = 'bandpass';
+      this.squealBp2.Q.value = 22;
       this.squealGain = ctx.createGain();
       this.squealGain.gain.value = 0;
-      sq.connect(this.squealFilter).connect(this.squealGain).connect(this.master);
-      sq.start();
-
-      // Wind / road rumble.
-      const w = ctx.createBufferSource();
-      w.buffer = this.noiseBuf;
-      w.loop = true;
-      const wf = (this.windFilter = ctx.createBiquadFilter());
-      wf.type = 'lowpass';
-      wf.frequency.value = 500;
+      const sq = this.loop(this.noiseBuf);
+      sq.connect(this.squealBp).connect(this.squealGain);
+      sq.connect(this.squealBp2).connect(this.squealGain);
+      this.squealGain.connect(this.carBus);
+      for (const [rate, depth] of [
+        [6.3, 38],
+        [2.1, 55],
+      ] as const) {
+        const lfo = ctx.createOscillator();
+        lfo.frequency.value = rate;
+        const d = ctx.createGain();
+        d.gain.value = depth;
+        lfo.connect(d);
+        d.connect(this.squealBp.frequency);
+        d.connect(this.squealBp2.frequency);
+        lfo.start();
+      }
+      // Wind, gusting.
+      this.windLp = ctx.createBiquadFilter();
+      this.windLp.type = 'lowpass';
+      this.windLp.Q.value = 1.4;
       this.windGain = ctx.createGain();
       this.windGain.gain.value = 0;
-      w.connect(wf).connect(this.windGain).connect(this.master);
-      w.start();
+      const gust = ctx.createOscillator();
+      gust.frequency.value = 0.23;
+      const gustDepth = ctx.createGain();
+      gustDepth.gain.value = 120;
+      gust.connect(gustDepth).connect(this.windLp.frequency);
+      gust.start();
+      this.loop(this.noiseBuf).connect(this.windLp).connect(this.windGain).connect(this.carBus);
+      // Metal scraping over the ground: a few inharmonic plate modes and a grind.
+      this.scrapeGain = ctx.createGain();
+      this.scrapeGain.gain.value = 0;
+      const scrape = this.loop(this.noiseBuf);
+      for (const [f, q, g] of [
+        [1850, 16, 0.9],
+        [3150, 18, 0.7],
+        [5200, 14, 0.5],
+        [420, 1.2, 0.5],
+      ] as const) {
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = f;
+        bp.Q.value = q;
+        const pg = ctx.createGain();
+        pg.gain.value = g;
+        scrape.connect(bp).connect(pg).connect(this.scrapeGain);
+      }
+      this.scrapeGain.connect(this.carBus);
 
-      // Stall warning horn (aircraft): a steady reedy tone, silent until the wing nears the stall.
-      const horn = ctx.createOscillator();
-      horn.type = 'square';
-      horn.frequency.value = 2300;
-      const hf = ctx.createBiquadFilter();
-      hf.type = 'bandpass';
-      hf.frequency.value = 2300;
-      hf.Q.value = 3;
-      this.hornGain = ctx.createGain();
-      this.hornGain.gain.value = 0;
-      horn.connect(hf).connect(this.hornGain).connect(this.master);
-      horn.start();
+      // The traffic: an engine (when the audio thread is up) and its tyres, placed in 3D.
+      for (let i = 0; i < VOICES; i++) {
+        const panner = new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 6, rolloffFactor: 1.1, maxDistance: 400 });
+        const out = ctx.createGain();
+        out.gain.value = 0;
+        out.connect(panner).connect(this.trafficBus);
+        const road = ctx.createBiquadFilter();
+        road.type = 'lowpass';
+        road.Q.value = 0.7;
+        const roadGain = ctx.createGain();
+        roadGain.gain.value = 0;
+        this.loop(this.noiseBuf, Math.random() * 2).connect(road).connect(roadGain).connect(out);
+        this.traffic.push({ voice: null, key: null, road, roadGain, panner, out, gear: 0, prevV: 0, accel: 0, fade: 0 });
+      }
+
+      this.initLegacy(ctx);
+      void ctx.audioWorklet
+        ?.addModule(engineWorklet)
+        .then(() => {
+          this.workletReady = true;
+        })
+        .catch(() => {
+          /* no audio thread: the simple engine plays instead */
+        });
     } catch {
       this.ctx = null; // no audio available: the game runs silently
     }
   }
 
+  /** Aircraft engines (piston drone, jet roar), the stall horn; the car's engine if no worklet. */
+  private initLegacy(ctx: AudioContext): void {
+    this.legacyFilter = ctx.createBiquadFilter();
+    this.legacyFilter.type = 'lowpass';
+    this.legacyFilter.Q.value = 2;
+    this.legacyGain = ctx.createGain();
+    this.legacyGain.gain.value = 0;
+    this.osc1 = ctx.createOscillator();
+    this.osc1.type = 'sawtooth';
+    this.osc2 = ctx.createOscillator();
+    this.osc2.type = 'square';
+    const g1 = ctx.createGain();
+    g1.gain.value = 0.55;
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.25;
+    this.osc1.connect(g1).connect(this.legacyFilter);
+    this.osc2.connect(g2).connect(this.legacyFilter);
+    this.legacyNoise = ctx.createGain();
+    this.legacyNoise.gain.value = 0;
+    this.loop(this.noiseBuf).connect(this.legacyNoise).connect(this.legacyFilter);
+    this.legacyFilter.connect(this.legacyGain).connect(this.master);
+    this.osc1.start();
+    this.osc2.start();
+    // Stall warning horn: a steady reedy tone, silent until the wing nears the stall.
+    const horn = ctx.createOscillator();
+    horn.type = 'square';
+    horn.frequency.value = 2300;
+    const hf = ctx.createBiquadFilter();
+    hf.type = 'bandpass';
+    hf.frequency.value = 2300;
+    hf.Q.value = 3;
+    this.hornGain = ctx.createGain();
+    this.hornGain.gain.value = 0;
+    horn.connect(hf).connect(this.hornGain).connect(this.master);
+    horn.start();
+  }
+
+  // ---- Sound material, made once -------------------------------------------------------------
+
+  private loop(buf: AudioBuffer, offset = Math.random()): AudioBufferSourceNode {
+    const src = this.ctx!.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.start(0, offset % buf.duration);
+    return src;
+  }
+
+  private makeNoise(seconds: number): AudioBuffer {
+    const ctx = this.ctx!;
+    const b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
+    const d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return b;
+  }
+
+  /**
+   * Grains: tiny ringing clicks (stones, bits of metal) at `density` per sample, each ringing at
+   * `fLo`..`fHi` Hz for `dLo`..`dHi` samples, over a `rumble` of brown noise; `fall` thins them out
+   * over the buffer (debris settling).
+   */
+  private makeGrains(seconds: number, density: number, fLo: number, fHi: number, dLo: number, dHi: number, rumble: number, fall: number): AudioBuffer {
+    const ctx = this.ctx!;
+    const sr = ctx.sampleRate;
+    const b = ctx.createBuffer(1, Math.floor(sr * seconds), sr);
+    const d = b.getChannelData(0);
+    let brown = 0;
+    for (let i = 0; i < d.length; i++) {
+      brown = brown * 0.985 + (Math.random() * 2 - 1) * 0.06;
+      d[i] = brown * rumble;
+    }
+    for (let i = 0; i < d.length; i++) {
+      const t = i / d.length;
+      if (Math.random() > density * Math.exp(-t * fall)) continue;
+      const f = fLo * Math.pow(fHi / fLo, Math.random());
+      const len = dLo + Math.random() * (dHi - dLo);
+      const a = Math.pow(Math.random(), 1.6) * (Math.random() < 0.5 ? -1 : 1);
+      const w = (2 * Math.PI * f) / sr;
+      for (let k = 0; k < len * 4 && i + k < d.length; k++) d[i + k]! += a * Math.exp(-k / len) * Math.sin(w * k);
+    }
+    this.normalise(d, 0.9);
+    return b;
+  }
+
+  /** Glass breaking: a crack, then shards tinkling down. */
+  private makeGlass(): AudioBuffer {
+    const ctx = this.ctx!;
+    const sr = ctx.sampleRate;
+    const b = ctx.createBuffer(1, Math.floor(sr * 1.1), sr);
+    const d = b.getChannelData(0);
+    let prev = 0;
+    for (let i = 0; i < sr * 0.04; i++) {
+      const n = Math.random() * 2 - 1;
+      d[i] = (n - prev) * Math.exp(-i / (sr * 0.012));
+      prev = n;
+    }
+    for (let s = 0; s < 160; s++) {
+      const at = Math.floor(Math.pow(Math.random(), 2.2) * sr * 0.9);
+      const f = 2500 + Math.random() * 7000;
+      const len = sr * (0.01 + Math.random() * 0.07);
+      const a = 0.15 + Math.random() * 0.5;
+      const w = (2 * Math.PI * f) / sr;
+      for (let k = 0; k < len * 4 && at + k < d.length; k++) d[at + k]! += a * Math.exp(-k / len) * Math.sin(w * k);
+    }
+    this.normalise(d, 0.9);
+    return b;
+  }
+
+  /** A tunnel's echo: early reflections off the walls, then a long, darkening tail (stereo). */
+  private makeEcho(seconds: number): AudioBuffer {
+    const ctx = this.ctx!;
+    const sr = ctx.sampleRate;
+    const b = ctx.createBuffer(2, Math.floor(sr * seconds), sr);
+    for (let c = 0; c < 2; c++) {
+      const d = b.getChannelData(c);
+      let lp = 0;
+      for (let i = 0; i < d.length; i++) {
+        const t = i / sr;
+        // Highs die first: the smoothing grows with time.
+        lp += (Math.random() * 2 - 1 - lp) * Math.max(0.04, 0.9 * Math.exp(-t * 2.2));
+        d[i] = lp * Math.exp(-t / 0.55) * Math.min(1, t / 0.02);
+      }
+      for (let r = 0; r < 7; r++) {
+        const at = Math.floor(sr * (0.011 + r * 0.013 + Math.random() * 0.01));
+        d[at] = d[at]! + (Math.random() < 0.5 ? -1 : 1) * (0.7 - r * 0.07);
+      }
+      this.normalise(d, 0.5);
+    }
+    return b;
+  }
+
+  private normalise(d: Float32Array, to: number): void {
+    let peak = 0;
+    for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]!));
+    if (peak > 0) for (let i = 0; i < d.length; i++) d[i]! *= to / peak;
+  }
+
+  // ---- Engines ---------------------------------------------------------------------------------
+
+  private voice(model: string, out: AudioNode): Voice | null {
+    if (!this.workletReady || !this.ctx) return null;
+    const profile = ENGINES[model] ?? ENGINES['sedan']!;
+    const node = new AudioWorkletNode(this.ctx, 'engine-synth', {
+      numberOfInputs: 0,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      processorOptions: { profile, seed: 1 + Math.floor(Math.random() * 1e6) },
+    });
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+    node.connect(gain).connect(out);
+    return { node, model, gain };
+  }
+
+  private drop(v: Voice): void {
+    v.node.port.postMessage('stop');
+    v.node.disconnect();
+    v.gain.disconnect();
+  }
+
   toggleMute(): void {
     this.muted = !this.muted;
-    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.5, this.ctx.currentTime, 0.05);
+    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6, this.ctx.currentTime, 0.05);
   }
 
   /** Queue an impact; played (merged) from `update` so a 100 ms crash is one big sound, not 100 clicks. */
@@ -131,37 +459,146 @@ export class GameAudio {
     this.pendingImpact += i.energy;
   }
 
-  update(car: Vehicle, now: number): void {
+  /** Queue an impact by its energy (J): an aircraft part hitting something. */
+  impactEnergy(energy: number): void {
+    this.pendingImpact += energy;
+  }
+
+  /** Per frame, driving: the player's car, the traffic round the camera, the echo. */
+  update(car: CarSound, view: Listening, now: number): void {
     const ctx = this.ctx;
     if (!ctx) return;
+    const v = car.vehicle;
     // A non-finite value would make setTargetAtTime throw every frame: skip the frame instead.
-    if (!Number.isFinite(car.rpm) || !Number.isFinite(car.speed) || !Number.isFinite(car.throttleCmd)) return;
+    if (!Number.isFinite(v.rpm) || !Number.isFinite(v.speed) || !Number.isFinite(v.throttleCmd)) return;
     if (ctx.state === 'suspended') void ctx.resume();
     const t = ctx.currentTime;
-    const e = car.cfg.engine;
-    const rpmN = clamp((car.rpm - e.idleRpm) / (e.redlineRpm - e.idleRpm), 0, 1);
-    const throttle = car.throttleCmd;
-    // Firing frequency of a 6-cylinder four-stroke: rpm/60 * 3.
-    const f = (car.rpm / 60) * 3;
+    const dt = this.frameDt(now);
+    this.listen(view, dt);
+    this.legacyGain.gain.setTargetAtTime(0, t, 0.05);
+    this.hornGain.gain.setTargetAtTime(0, t, 0.03);
+
+    // The engine (a new car: a new engine).
+    if (car.def.id !== this.lastCarId || (!this.engine && this.workletReady)) {
+      if (this.engine) this.drop(this.engine);
+      this.engine = this.voice(car.def.id, this.engineLp);
+      this.lastCarId = car.def.id;
+      this.lastGear = null;
+    }
+    const e = v.cfg.engine;
+    const shifting = v.gearState.shiftTimer > 0;
+    const gear = v.gear;
+    const shaft = gear === 0 ? 0 : (Math.abs(v.vLong) / v.cfg.wheel.radius) * (60 / (2 * Math.PI)) * v.cfg.gearbox.finalDrive;
+    const input: EngineInput = {
+      rpm: v.rpm,
+      throttle: shifting ? 0.03 : v.throttleCmd,
+      idleRpm: e.idleRpm,
+      redlineRpm: e.redlineRpm,
+      limiter: v.limiter,
+      damage: car.damage.engine,
+      shaft,
+      whine: gear < 0 ? 1.4 : gear === 0 ? 0 : 1 / Math.pow(gear, 0.6),
+    };
+    if (this.engine) {
+      this.engine.node.port.postMessage(input);
+      this.engine.gain.gain.setTargetAtTime(1, t, 0.05);
+    } else {
+      this.legacyEngine(v, t);
+    }
+    // From the cabin the exhaust is muffled; out front you hear the intake.
+    const inside = view.inside;
+    this.engineLp.frequency.setTargetAtTime(inside === 'hood' ? 2400 : inside === 'bumper' ? 7000 : 14000, t, 0.1);
+    this.engineOut.gain.setTargetAtTime(inside === 'hood' ? 0.85 : 1, t, 0.1);
+
+    this.tyres(car, view, t);
+    this.bumps(car, now);
+    if (this.lastGear !== null && gear !== this.lastGear && v.speed > 0.5) this.clunk(car.def.id === 'sedan' ? 0.9 : 0.5);
+    this.lastGear = gear;
+    this.flushImpacts(now);
+    this.trafficSounds(view, dt, t);
+  }
+
+  /** The fallback engine: two oscillators at the firing rate through a revs-tracking low-pass. */
+  private legacyEngine(v: Vehicle, t: number): void {
+    const e = v.cfg.engine;
+    const rpmN = clamp((v.rpm - e.idleRpm) / (e.redlineRpm - e.idleRpm), 0, 1);
+    const f = (v.rpm / 60) * 3;
     this.osc1.frequency.setTargetAtTime(f, t, 0.03);
     this.osc2.frequency.setTargetAtTime(f * 2.01, t, 0.03);
-    this.engineFilter.frequency.setTargetAtTime(260 + rpmN * 1800 + throttle * 900, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.1 + 0.18 * throttle + 0.08 * rpmN, t, 0.05);
-    this.noiseGain.gain.setTargetAtTime(0.05 + 0.12 * throttle, t, 0.08);
+    this.legacyFilter.frequency.setTargetAtTime(260 + rpmN * 1800 + v.throttleCmd * 900, t, 0.05);
+    this.legacyGain.gain.setTargetAtTime(0.1 + 0.18 * v.throttleCmd + 0.08 * rpmN, t, 0.05);
+    this.legacyNoise.gain.setTargetAtTime(0.05 + 0.12 * v.throttleCmd, t, 0.08);
+  }
 
-    // Tyre squeal from the worst combined slip on asphalt.
+  /** Tyres on each surface, squeal, wind, scraping metal. */
+  private tyres(car: CarSound, view: Listening, t: number): void {
+    const v = car.vehicle;
+    const s = v.speed;
+    let asphalt = 0;
+    let dirt = 0;
+    let grass = 0;
+    let touching = 0;
     let slip = 0;
-    for (const w of car.wheels) {
-      if (!w.hit) continue;
-      slip = Math.max(slip, Math.hypot(w.slipRatio, Math.tan(w.slipAngle) * 1.2));
+    let slide = 0;
+    for (const w of v.wheels) {
+      if (!w.hit || w.detached) continue;
+      touching++;
+      if (w.surface === 'asphalt') {
+        asphalt++;
+        slip = Math.max(slip, Math.hypot(w.slipRatio, Math.tan(w.slipAngle) * 1.2));
+      } else if (w.surface === 'dirt') dirt++;
+      else grass++;
+      slide = Math.max(slide, w.slideSpeed);
     }
-    const sq = car.speed > 3 ? clamp((slip - 0.3) * 1.3, 0, 1) : 0;
-    this.squealGain.gain.setTargetAtTime(sq * 0.14, t, 0.04);
-    this.squealFilter.frequency.setTargetAtTime(1100 + car.speed * 14 + slip * 300, t, 0.05);
+    const n = Math.max(1, touching);
+    const roll = clamp(s / 30, 0, 1.7);
+    const inside = view.inside === 'hood';
+    this.roadGain.gain.setTargetAtTime((asphalt / n) * (0.015 + 0.11 * Math.pow(roll, 1.3)) * (inside ? 1.2 : 1), t, 0.08);
+    this.roadLp.frequency.setTargetAtTime(160 + s * 11, t, 0.1);
+    // Gravel: louder still when the wheels slide or spin in it (the spray).
+    const spray = clamp(slide / 8, 0, 1);
+    this.gravelGain.gain.setTargetAtTime((dirt / n) * (Math.min(1, s / 22) * 0.32 + spray * 0.25), t, 0.06);
+    this.gravelSrc.playbackRate.setTargetAtTime(0.55 + Math.min(1.8, s / 20) + spray * 0.4, t, 0.1);
+    this.grassGain.gain.setTargetAtTime((grass / n) * (Math.min(1, s / 25) * 0.16 + spray * 0.1), t, 0.08);
+    // Squeal (asphalt only): knobbly off-road tyres moan lower and softer.
+    const knobbly = car.def.id === 'offroad';
+    const sq = s > 2 ? clamp((slip - 0.18) * 1.5, 0, 1) : 0;
+    const base = (knobbly ? 620 : 900) + Math.min(s, 40) * 6 + slip * 220;
+    this.squealBp.frequency.setTargetAtTime(base, t, 0.06);
+    this.squealBp2.frequency.setTargetAtTime(base * 1.47, t, 0.06);
+    this.squealGain.gain.setTargetAtTime(sq * sq * (knobbly ? 0.5 : 0.85) * (asphalt / n), t, 0.04);
+    // Wind: quieter from the cabin.
+    this.windGain.gain.setTargetAtTime(clamp((s / 55) ** 2, 0, 1.4) * 0.28 * (inside ? 0.55 : 1), t, 0.12);
+    this.windLp.frequency.setTargetAtTime(380 + s * 22, t, 0.2);
+    // Metal on the ground.
+    let scrape = 0;
+    for (const c of car.crush.scrapes) scrape = Math.max(scrape, c.speed);
+    this.scrapeGain.gain.setTargetAtTime(clamp(scrape / 12, 0, 1) * 0.35, t, scrape > 0 ? 0.02 : 0.08);
+  }
 
-    this.windGain.gain.setTargetAtTime(clamp((car.speed / 60) ** 2, 0, 1) * 0.35, t, 0.1);
+  /** Landings and the suspension bottoming out. */
+  private bumps(car: CarSound, now: number): void {
+    const v = car.vehicle;
+    let touching = 0;
+    let bottom = 0;
+    for (const w of v.wheels) {
+      if (w.hit && !w.detached) touching++;
+      bottom = Math.max(bottom, w.bottomSpeed);
+    }
+    const vy = v.body.linvel().y;
+    if (touching === 0) this.airborne += 1;
+    else {
+      if (this.airborne > 12 && this.lastVy < -2) this.thump(clamp(-this.lastVy / 9, 0.2, 1));
+      this.airborne = 0;
+    }
+    if (bottom > 1.2 && now - this.lastThump > 180) {
+      this.lastThump = now;
+      this.thump(clamp(bottom / 6, 0.15, 1));
+    }
+    this.lastVy = vy;
+  }
 
-    // Crash sound: merge impacts that arrive within one frame burst.
+  private flushImpacts(now: number): void {
     if (this.pendingImpact > 0 && now - this.lastImpact > 60) {
       this.crash(this.pendingImpact);
       this.pendingImpact = 0;
@@ -169,18 +606,133 @@ export class GameAudio {
     }
   }
 
+  private frameDt(now: number): number {
+    const dt = this.lastFrame > 0 ? clamp((now - this.lastFrame) / 1000, 1e-3, 0.1) : 1 / 60;
+    this.lastFrame = now;
+    return dt;
+  }
+
+  /** The listener at the camera; the echo under a vault. */
+  private listen(view: Listening, dt: number): void {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const cam = view.camera;
+    const p = cam.getWorldPosition(_p);
+    this.camVel.lerp(_v.copy(p).sub(this.lastCam).divideScalar(dt), 0.3);
+    if (this.lastCam.distanceToSquared(p) > 400) this.camVel.set(0, 0, 0);
+    this.lastCam.copy(p);
+    const fwd = cam.getWorldDirection(_f);
+    const up = _u.set(0, 1, 0).applyQuaternion(cam.getWorldQuaternion(_q));
+    const l = ctx.listener;
+    if (l.positionX) {
+      l.positionX.setTargetAtTime(p.x, t, 0.02);
+      l.positionY.setTargetAtTime(p.y, t, 0.02);
+      l.positionZ.setTargetAtTime(p.z, t, 0.02);
+      l.forwardX.setTargetAtTime(fwd.x, t, 0.02);
+      l.forwardY.setTargetAtTime(fwd.y, t, 0.02);
+      l.forwardZ.setTargetAtTime(fwd.z, t, 0.02);
+      l.upX.setTargetAtTime(up.x, t, 0.02);
+      l.upY.setTargetAtTime(up.y, t, 0.02);
+      l.upZ.setTargetAtTime(up.z, t, 0.02);
+    } else {
+      l.setPosition(p.x, p.y, p.z);
+      l.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+    }
+    this.echoSend.gain.setTargetAtTime(view.shelter * 0.5, t, 0.15);
+  }
+
+  /** The nearest traffic: engines on a made-up automatic gearbox, tyres, in 3D, Doppler-shifted. */
+  private trafficSounds(view: Listening, dt: number, t: number): void {
+    const heard = view.traffic;
+    // Keep each voice on its car; hand free voices to the cars not heard yet.
+    for (const tv of this.traffic) {
+      if (tv.key && !heard.some((h) => h.key === tv.key)) {
+        tv.key = null;
+        tv.fade = 1;
+      }
+    }
+    for (const h of heard) {
+      if (this.traffic.some((tv) => tv.key === h.key)) continue;
+      const tv = this.traffic.find((x) => !x.key);
+      if (!tv) break;
+      tv.key = h.key;
+      tv.fade = 0;
+      tv.prevV = h.v;
+      tv.accel = 0;
+      tv.gear = 0;
+      if (!tv.voice || tv.voice.model !== h.model) {
+        if (tv.voice) this.drop(tv.voice);
+        tv.voice = this.voice(h.model, tv.out);
+      }
+    }
+    const lp = this.lastCam;
+    for (const tv of this.traffic) {
+      const h = tv.key ? heard.find((x) => x.key === tv.key) : undefined;
+      if (!h) {
+        tv.out.gain.setTargetAtTime(0, t, 0.15);
+        if (tv.fade > 0) {
+          tv.fade -= dt * 2;
+          if (tv.fade <= 0 && tv.voice) tv.voice.node.port.postMessage('off');
+        }
+        continue;
+      }
+      // Doppler: the source's and the listener's speeds along the line between them.
+      const dx = h.x - lp.x;
+      const dy = h.y - lp.y;
+      const dz = h.z - lp.z;
+      const dist = Math.max(0.5, Math.hypot(dx, dy, dz));
+      const away = (h.vx * dx + h.vz * dz) / dist;
+      const toward = (this.camVel.x * dx + this.camVel.y * dy + this.camVel.z * dz) / dist;
+      const doppler = clamp((SOUND + toward) / (SOUND + away), 0.7, 1.4);
+      tv.panner.positionX.setTargetAtTime(h.x, t, 0.03);
+      tv.panner.positionY.setTargetAtTime(h.y + 0.5, t, 0.03);
+      tv.panner.positionZ.setTargetAtTime(h.z, t, 0.03);
+      tv.out.gain.setTargetAtTime(0.9, t, 0.3);
+      // Its engine: an automatic gearbox, shifting up early when cruising, later when pulling.
+      tv.accel += ((h.v - tv.prevV) / dt - tv.accel) * Math.min(1, dt * 3);
+      tv.prevV = h.v;
+      const thr = h.v < 0.5 ? 0 : tv.accel > 0.15 ? clamp(0.3 + tv.accel * 0.35, 0, 1) : tv.accel < -0.6 ? 0 : 0.22;
+      const g = h.cfg.gearbox;
+      const e = h.cfg.engine;
+      const wheelRpm = (h.v / h.cfg.wheel.radius) * (60 / (2 * Math.PI));
+      const rpmIn = (k: number): number => wheelRpm * g.ratios[k]! * g.finalDrive;
+      if (rpmIn(tv.gear) > (thr > 0.5 ? 4300 : 2600) && tv.gear < g.ratios.length - 1) tv.gear++;
+      else if (tv.gear > 0 && rpmIn(tv.gear) < 1300) tv.gear--;
+      const rpm = Math.max(e.idleRpm, rpmIn(tv.gear));
+      if (tv.voice) {
+        tv.voice.gain.gain.setTargetAtTime(0.8, t, 0.1);
+        tv.voice.node.port.postMessage({
+          rpm: rpm * doppler,
+          throttle: thr,
+          idleRpm: e.idleRpm,
+          redlineRpm: e.redlineRpm,
+          limiter: false,
+          damage: 0,
+          shaft: wheelRpm * g.finalDrive * doppler,
+          whine: 0.3,
+        } satisfies EngineInput);
+      }
+      tv.road.frequency.setTargetAtTime((180 + h.v * 12) * doppler, t, 0.05);
+      tv.roadGain.gain.setTargetAtTime(0.02 + clamp(h.v / 30, 0, 1.5) ** 1.3 * 0.22, t, 0.1);
+    }
+  }
+
   /**
    * Aircraft: a six-cylinder engine through the propeller (its blades pass at the firing rate, so
-   * the two blend into one drone) or a jet's rumble, whine and roar; wind over the airframe from the airspeed, the stall horn, and
-   * the crash sounds of parts hitting things.
+   * the two blend into one drone) or a jet's rumble, whine and roar; wind over the airframe from the
+   * airspeed, the stall horn, and the crash sounds of parts hitting things.
    */
-  updateAircraft(ac: Aircraft, now: number, stallWarning: boolean): void {
+  updateAircraft(ac: Aircraft, now: number, stallWarning: boolean, view?: Listening): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const st = ac.state;
     if (!Number.isFinite(st.rpm) || !Number.isFinite(st.airspeed)) return;
     if (ctx.state === 'suspended') void ctx.resume();
     const t = ctx.currentTime;
+    const dt = this.frameDt(now);
+    // The car is parked: its engine, tyres and scraping fall silent.
+    this.engine?.gain.gain.setTargetAtTime(0, t, 0.1);
+    for (const g of [this.roadGain, this.gravelGain, this.grassGain, this.squealGain, this.scrapeGain]) g.gain.setTargetAtTime(0, t, 0.05);
     const e = ac.cfg.engine;
     const running = !ac.propBroken && ac.engineHealth > 0;
     const rpmN = clamp((st.rpm - e.idleRpm) / (e.maxRpm - e.idleRpm), 0, 1);
@@ -191,27 +743,26 @@ export class GameAudio {
       const spool = running ? rpmN : 0;
       this.osc1.frequency.setTargetAtTime(42 + spool * 30, t, 0.2);
       this.osc2.frequency.setTargetAtTime(1400 + spool * 2600, t, 0.3);
-      this.engineFilter.frequency.setTargetAtTime(900 + spool * 3200, t, 0.2);
-      this.engineGain.gain.setTargetAtTime(running ? 0.05 + 0.07 * spool : 0, t, 0.2);
-      this.noiseGain.gain.setTargetAtTime(running ? 0.1 + 0.25 * spool + (st.afterburner ? 0.3 : 0) : 0, t, 0.25);
+      this.legacyFilter.frequency.setTargetAtTime(900 + spool * 3200, t, 0.2);
+      this.legacyGain.gain.setTargetAtTime(running ? 0.05 + 0.07 * spool : 0, t, 0.2);
+      this.legacyNoise.gain.setTargetAtTime(running ? 0.1 + 0.25 * spool + (st.afterburner ? 0.3 : 0) : 0, t, 0.25);
     } else {
       const f = Math.max(8, (st.rpm / 60) * 3);
       this.osc1.frequency.setTargetAtTime(f, t, 0.05);
       this.osc2.frequency.setTargetAtTime(f * 2.0, t, 0.05);
-      this.engineFilter.frequency.setTargetAtTime(220 + rpmN * 900 + throttle * 700, t, 0.08);
-      this.engineGain.gain.setTargetAtTime(running ? 0.12 + 0.2 * throttle + 0.08 * rpmN : 0, t, 0.08);
+      this.legacyFilter.frequency.setTargetAtTime(220 + rpmN * 900 + throttle * 700, t, 0.08);
+      this.legacyGain.gain.setTargetAtTime(running ? 0.12 + 0.2 * throttle + 0.08 * rpmN : 0, t, 0.08);
       // Propeller wash: broadband noise that grows with power.
-      this.noiseGain.gain.setTargetAtTime(running ? 0.08 + 0.22 * throttle * rpmN : 0.02 * rpmN, t, 0.1);
+      this.legacyNoise.gain.setTargetAtTime(running ? 0.08 + 0.22 * throttle * rpmN : 0.02 * rpmN, t, 0.1);
     }
-    this.squealGain.gain.setTargetAtTime(0, t, 0.05);
     const v = st.airspeed;
-    this.windFilter.frequency.setTargetAtTime(300 + v * 9, t, 0.2);
+    this.windLp.frequency.setTargetAtTime(300 + v * 9, t, 0.2);
     this.windGain.gain.setTargetAtTime(clamp((v / 70) ** 2, 0, 1.2) * 0.3, t, 0.15);
     this.hornGain.gain.setTargetAtTime(stallWarning && !this.muted ? 0.05 : 0, t, 0.03);
-    if (this.pendingImpact > 0 && now - this.lastImpact > 60) {
-      this.crash(this.pendingImpact);
-      this.pendingImpact = 0;
-      this.lastImpact = now;
+    this.flushImpacts(now);
+    if (view) {
+      this.listen(view, dt);
+      this.trafficSounds(view, dt, t);
     }
   }
 
@@ -219,60 +770,151 @@ export class GameAudio {
   leaveAircraft(): void {
     if (!this.ctx) return;
     this.hornGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
-    this.windFilter.frequency.setTargetAtTime(500, this.ctx.currentTime, 0.1);
+    this.legacyGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
   }
+
+  // ---- One-shots -------------------------------------------------------------------------------
 
   /** A short tyre chirp (a wheel touching the runway at speed), 0..1. */
   chirp(strength: number): void {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const t = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.value = 1300;
     bp.Q.value = 6;
+    this.burst(this.noiseBuf, bp, clamp(strength, 0.05, 1) * 0.35, 0.25, t, this.master);
+  }
+
+  /** Glass shattering (a window giving way). */
+  glass(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.glassBuf;
+    src.playbackRate.value = 0.85 + Math.random() * 0.3;
     const g = ctx.createGain();
-    const a = clamp(strength, 0.05, 1) * 0.35;
-    g.gain.setValueAtTime(a, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-    src.connect(bp).connect(g).connect(this.master);
-    src.start(t, Math.random() * 0.5);
-    src.stop(t + 0.3);
+    g.gain.value = 0.45;
+    src.connect(g).connect(this.carBus);
+    src.start();
   }
 
-  /** Queue an impact by its energy (J): an aircraft part hitting something. */
-  impactEnergy(energy: number): void {
-    this.pendingImpact += energy;
+  /** A part torn off: a clank and bits falling. */
+  detach(name: string): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    this.clunk(name === 'wheel' ? 1 : 0.7);
+    this.debris(name === 'wheel' ? 0.5 : 0.3, ctx.currentTime + 0.04);
   }
 
+  /** A noise (or any buffer) burst through `filter`, decaying over `decay` s. */
+  private burst(buf: AudioBuffer, filter: AudioNode, level: number, decay: number, t: number, out: AudioNode, rate = 1): void {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(level, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + decay);
+    src.connect(filter).connect(g).connect(out);
+    src.start(t, Math.random() * (buf.duration - decay - 0.05 > 0 ? buf.duration - decay - 0.05 : 0));
+    src.stop(t + decay + 0.05);
+  }
+
+  /** A falling-pitch sine (a body's thud). */
+  private thud(f0: number, f1: number, level: number, decay: number, t: number): void {
+    const ctx = this.ctx!;
+    const o = ctx.createOscillator();
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + decay);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(level, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + decay);
+    o.connect(g).connect(this.carBus);
+    o.start(t);
+    o.stop(t + decay + 0.02);
+  }
+
+  /** Landing or bottoming out: the body's thud and the suspension's knock. */
+  private thump(strength: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    const t = ctx.currentTime;
+    this.thud(70, 34, 0.55 * strength, 0.28, t);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+    this.burst(this.noiseBuf, lp, 0.5 * strength, 0.2, t, this.carBus);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 820;
+    bp.Q.value = 4;
+    this.burst(this.noiseBuf, bp, 0.25 * strength, 0.06, t, this.carBus);
+  }
+
+  /** A gear going in (or a part coming loose): a short mechanical clunk. */
+  private clunk(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    const t = ctx.currentTime;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1500;
+    bp.Q.value = 3;
+    this.burst(this.noiseBuf, bp, 0.12 * level, 0.045, t, this.carBus);
+    this.thud(190, 120, 0.1 * level, 0.06, t);
+  }
+
+  private debris(level: number, t: number): void {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.debrisBuf;
+    src.playbackRate.value = 0.8 + Math.random() * 0.4;
+    const g = ctx.createGain();
+    g.gain.value = level;
+    src.connect(g).connect(this.carBus);
+    src.start(t);
+  }
+
+  /**
+   * A crash, by the energy the crumple zones took (J): the body's thump, sheet metal crumpling
+   * (a few plate modes, struck at random pitches so no two crashes ring alike, over a crack of
+   * noise), and for a big one, debris raining down.
+   */
   private crash(energy: number): void {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const t = ctx.currentTime;
-    const loud = clamp(Math.sqrt(energy) / 450, 0.08, 1);
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+    const loud = clamp(Math.sqrt(energy) / 450, 0.06, 1);
+    this.thud(55 + loud * 45, 28, 0.8 * loud, 0.3 + loud * 0.15, t);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 600 + loud * 4500;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(loud, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18 + loud * 0.5);
-    src.connect(lp).connect(g).connect(this.master);
-    src.start(t);
-    src.stop(t + 0.8);
-    // Metallic ring + low thump.
-    const o = ctx.createOscillator();
-    o.type = 'triangle';
-    o.frequency.setValueAtTime(70 + loud * 40, t);
-    o.frequency.exponentialRampToValueAtTime(32, t + 0.25);
-    const og = ctx.createGain();
-    og.gain.setValueAtTime(0.7 * loud, t);
-    og.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
-    o.connect(og).connect(this.master);
-    o.start(t);
-    o.stop(t + 0.35);
+    lp.frequency.value = 500 + loud * 1500;
+    this.burst(this.noiseBuf, lp, 0.7 * loud, 0.15 + loud * 0.3, t, this.carBus);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2500;
+    this.burst(this.noiseBuf, hp, 0.35 * loud, 0.06 + loud * 0.05, t, this.carBus);
+    const f0 = 260 + Math.random() * 420;
+    for (const [ratio, q, decay] of [
+      [1, 9, 0.55],
+      [2.76, 12, 0.4],
+      [5.4, 15, 0.28],
+      [8.93, 18, 0.18],
+    ] as const) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f0 * ratio * (0.95 + Math.random() * 0.1);
+      bp.Q.value = q;
+      this.burst(this.noiseBuf, bp, 1.6 * loud, decay * (0.4 + loud * 0.8), t + Math.random() * 0.015, this.carBus);
+    }
+    if (loud > 0.3) this.debris(0.6 * loud, t + 0.05 + Math.random() * 0.05);
   }
 }
+
+const _p = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _f = new THREE.Vector3();
+const _u = new THREE.Vector3();
+const _q = new THREE.Quaternion();
