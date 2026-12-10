@@ -18,7 +18,8 @@ function hash(a: number, b: number, s: number): number {
  * on the ground, plus the odd lone tree in open country. Pure and deterministic.
  */
 export function scatterTrees(hm: Heightmap, cover: GroundCover, roadEdge: Float32Array): Float32Array {
-  const c = 10;
+  // (One candidate per 8 m square: woods as thick as the scanned trees' slender crowns need.)
+  const c = 8;
   const n = Math.floor(hm.size / c);
   const out: number[] = [];
   for (let i = 0; i < n; i++) {

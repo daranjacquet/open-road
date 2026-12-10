@@ -10,7 +10,7 @@ import { buildPlaces, placeMaterials } from './places';
 import { createSecrets, type Secrets } from './secrets';
 import { buildSites } from './sites';
 import { buildCastle, buildHillTown } from './hilltown';
-import { squareBounds } from './hilltown-plan';
+import { CASTLE, plateauReach, squareBounds, townReach } from './hilltown-plan';
 import type { RoadLine } from './roadline';
 import { buildRoads, HIGHWAY, roadMaterials } from './roads';
 import { buildSigns } from './signs';
@@ -22,6 +22,8 @@ import type { Heightmap } from './heightmap';
 import { buildTunnels, TUNNEL_ROOF, tunnelMaterials, tunnelsOf } from './tunnel';
 import { buildTrack, trackMaterials, type BuiltTrack } from './track';
 import { createVegetation } from './vegetation';
+import { createNature } from './nature';
+import { CITY_AREA } from './cityplan';
 import { createWater } from './water';
 import { worldFromData, type WorldData } from './worlddata';
 
@@ -147,8 +149,17 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   lap('roads+places');
 
   // No tree in a building or a car park laid out after the trees were scattered.
-  const vegetation = createVegetation(physics, clearOf(data.trees, [...city.landmarks, ...places.footprints, ...town.footprints, ...sites.footprints], 2));
+  const allTrees = new Float32Array(data.trees.length + town.olives.length);
+  allTrees.set(data.trees);
+  allTrees.set(town.olives, data.trees.length);
+  const vegetation = createVegetation(physics, clearOf(allTrees, [...city.landmarks, ...places.footprints, ...town.footprints, ...sites.footprints], 2), (x, z) => hm.heightAt(x, z));
   group.add(vegetation.group);
+  // Rocks and plants (none in town, nor on the castle's knoll).
+  const nature = createNature(physics, hm, data.splat, world.roads, (x, z) => {
+    const c = CITY_AREA;
+    return (x > c.x0 - 30 && x < c.x1 + 30 && z > c.z0 - 30 && z < c.z1 + 30) || townReach(x, z) < 1.12 || plateauReach(CASTLE, x, z) < 1.1;
+  });
+  group.add(nature.group);
   // Grass in relief, none in a building or car park laid out after it was painted.
   const grass = createGrass(hm, clearGrass(hm, data.grass, [...city.landmarks, ...places.footprints, ...town.footprints, ...town.paved, ...sites.footprints], 3), terrain.heightTexture, terrain.macroNoise);
   group.add(grass.group);
@@ -267,6 +278,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
       sites.update(seconds);
       secrets.update(seconds);
       vegetation.update(camPos, player, seconds);
+      nature.update(camPos, player);
       grass.update(seconds, camera, player);
       water.update(seconds);
       city.update(seconds);

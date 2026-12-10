@@ -13,6 +13,7 @@ import { loadCarTemplates } from './render/car/glb';
 import { AdaptiveResolution } from './render/quality';
 import { createScene } from './render/scene';
 import { Environment } from './world/environment';
+import { BUILDING_PHOTOS, preloadPhotos } from './render/photo';
 import { warmUp } from './render/warmup';
 import { Garage, PLANE_ID } from './ui/garage';
 import { Hud } from './ui/hud';
@@ -64,6 +65,8 @@ async function boot(): Promise<void> {
   ]);
   mark('physics+cars');
 
+  // The photos the buildings' canvases are drawn from (decoded while the world is generated).
+  const photosReady = preloadPhotos(BUILDING_PHOTOS);
   const gs = createScene(canvas);
   const resolution = new AdaptiveResolution(gs.renderer);
   physics.surfaceAt = surfaceLookup(null);
@@ -71,6 +74,7 @@ async function boot(): Promise<void> {
   status('Building the world…');
   const data = await worldData;
   mark('world-wait');
+  await photosReady;
   const map = createMap(physics, data);
   gs.scene.add(map.group);
   mark('map');
@@ -112,6 +116,7 @@ async function boot(): Promise<void> {
     .add(gfxState, 'resolution', ['auto', '0.6', '0.8', '1', '1.25', '1.5', '2'])
     .name('Resolution scale')
     .onChange((v: string) => (resolution.fixed = v === 'auto' ? null : Number(v)));
+  gfx.add(gs.post, 'enabled').name('Effects (AO, bloom, grade)');
   gfx.close();
   // Time of day, weather and traffic (saved).
   const world = garage.gui.addFolder('World');

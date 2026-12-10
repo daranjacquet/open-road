@@ -1,0 +1,272 @@
+[
+ {
+  "file": "fir_sapling__fir_sapling_a.webp",
+  "id": "fir_sapling",
+  "variant": "fir_sapling_a",
+  "frames": 8,
+  "frameW": 0.9121425063908101,
+  "frameH": 1.326752736568451,
+  "treeH": 1.300737977027893,
+  "treeW": 0.8611465394496918
+ },
+ {
+  "file": "fir_sapling__fir_sapling_b.webp",
+  "id": "fir_sapling",
+  "variant": "fir_sapling_b",
+  "frames": 8,
+  "frameW": 0.8492972108884714,
+  "frameH": 0.9706253838725388,
+  "treeH": 0.9515935136005282,
+  "treeW": 0.8175603151321411
+ },
+ {
+  "file": "fir_sapling__fir_sapling_c.webp",
+  "id": "fir_sapling",
+  "variant": "fir_sapling_c",
+  "frames": 8,
+  "frameW": 0.6566122517315671,
+  "frameH": 0.7504140019789338,
+  "treeH": 0.7357000019401312,
+  "treeW": 0.634005218744278
+ },
+ {
+  "file": "fir_tree_01__fir_tree_01_a.webp",
+  "id": "fir_tree_01",
+  "variant": "fir_tree_01_a",
+  "frames": 8,
+  "frameW": 7.238854300417007,
+  "frameH": 19.303611467778683,
+  "treeH": 18.925109282135963,
+  "treeW": 6.5337793827056885
+ },
+ {
+  "file": "fir_tree_01__fir_tree_01_b.webp",
+  "id": "fir_tree_01",
+  "variant": "fir_tree_01_b",
+  "frames": 8,
+  "frameW": 6.272135478369892,
+  "frameH": 14.336309664845468,
+  "treeH": 14.055205553770065,
+  "treeW": 6.056670665740967
+ },
+ {
+  "file": "fir_tree_01__fir_tree_01_c.webp",
+  "id": "fir_tree_01",
+  "variant": "fir_tree_01_c",
+  "frames": 8,
+  "frameW": 6.479809537036345,
+  "frameH": 14.810993227511645,
+  "treeH": 14.520581595599651,
+  "treeW": 6.305938720703125
+ },
+ {
+  "file": "island_tree_01__island_tree_01.webp",
+  "id": "island_tree_01",
+  "variant": "island_tree_01",
+  "frames": 8,
+  "frameW": 4.8074958127224825,
+  "frameH": 5.1279955335706475,
+  "treeH": 5.02744660153985,
+  "treeW": 4.8176796436309814
+ },
+ {
+  "file": "island_tree_02__island_tree_02.webp",
+  "id": "island_tree_02",
+  "variant": "island_tree_02",
+  "frames": 8,
+  "frameW": 4.3434223910328,
+  "frameH": 3.47473791282624,
+  "treeH": 3.4066057968884706,
+  "treeW": 4.207745313644409
+ },
+ {
+  "file": "island_tree_03__island_tree_03.webp",
+  "id": "island_tree_03",
+  "variant": "island_tree_03",
+  "frames": 8,
+  "frameW": 3.000780414605979,
+  "frameH": 2.667360368538648,
+  "treeH": 2.6150591848418117,
+  "treeW": 2.9720709323883057
+ },
+ {
+  "file": "jacaranda_tree__jacaranda_tree.webp",
+  "id": "jacaranda_tree",
+  "variant": "jacaranda_tree",
+  "frames": 8,
+  "frameW": 24.82281567044556,
+  "frameH": 19.85825253635645,
+  "treeH": 19.468875035643578,
+  "treeW": 24.417049407958984
+ },
+ {
+  "file": "pine_sapling_small__pine_sapling_small_a.webp",
+  "id": "pine_sapling_small",
+  "variant": "pine_sapling_small_a",
+  "frames": 8,
+  "frameW": 0.8280853478587233,
+  "frameH": 1.3249365565739573,
+  "treeH": 1.2989574084058404,
+  "treeW": 0.7876736223697662
+ },
+ {
+  "file": "pine_sapling_small__pine_sapling_small_b.webp",
+  "id": "pine_sapling_small",
+  "variant": "pine_sapling_small_b",
+  "frames": 8,
+  "frameW": 0.7332328277751368,
+  "frameH": 1.0665204767638352,
+  "treeH": 1.0456083105527796,
+  "treeW": 0.7303465306758881
+ },
+ {
+  "file": "pine_sapling_small__pine_sapling_small_c.webp",
+  "id": "pine_sapling_small",
+  "variant": "pine_sapling_small_c",
+  "frames": 8,
+  "frameW": 0.6128450565585809,
+  "frameH": 0.9805520904937294,
+  "treeH": 0.9613255789154209,
+  "treeW": 0.5799655318260193
+ },
+ {
+  "file": "pine_tree_01__pine_tree_01_a.webp",
+  "id": "pine_tree_01",
+  "variant": "pine_tree_01_a",
+  "frames": 8,
+  "frameW": 9.09225071484223,
+  "frameH": 20.78228734821081,
+  "treeH": 20.374791517853737,
+  "treeW": 8.31444787979126
+ },
+ {
+  "file": "pine_tree_01__pine_tree_01_b.webp",
+  "id": "pine_tree_01",
+  "variant": "pine_tree_01_b",
+  "frames": 8,
+  "frameW": 7.589442664682865,
+  "frameH": 15.17888532936573,
+  "treeH": 14.881260126829147,
+  "treeW": 7.5970258712768555
+ },
+ {
+  "file": "pine_tree_01__pine_tree_01_c.webp",
+  "id": "pine_tree_01",
+  "variant": "pine_tree_01_c",
+  "frames": 8,
+  "frameW": 7.829011286599561,
+  "frameH": 17.894882940798997,
+  "treeH": 17.544002883136272,
+  "treeW": 7.855485916137695
+ },
+ {
+  "file": "searsia_burchellii__searsia_burchellii_large.webp",
+  "id": "searsia_burchellii",
+  "variant": "searsia_burchellii_large",
+  "frames": 8,
+  "frameW": 5.162221107864752,
+  "frameH": 3.3038215090334417,
+  "treeH": 3.239040695130825,
+  "treeW": 5.048532009124756
+ },
+ {
+  "file": "searsia_burchellii__searsia_burchellii_medium.webp",
+  "id": "searsia_burchellii",
+  "variant": "searsia_burchellii_medium",
+  "frames": 8,
+  "frameW": 3.6288757740240545,
+  "frameH": 2.6391823811084034,
+  "treeH": 2.5874337069690228,
+  "treeW": 3.5754038095474243
+ },
+ {
+  "file": "searsia_burchellii__searsia_burchellii_small.webp",
+  "id": "searsia_burchellii",
+  "variant": "searsia_burchellii_small",
+  "frames": 8,
+  "frameW": 2.344674692437984,
+  "frameH": 1.9744628988951445,
+  "treeH": 1.9357479400932789,
+  "treeW": 2.2731242179870605
+ },
+ {
+  "file": "searsia_lucida__searsia_lucida_a.webp",
+  "id": "searsia_lucida",
+  "variant": "searsia_lucida_a",
+  "frames": 8,
+  "frameW": 1.9383796065417118,
+  "frameH": 2.3856979772821068,
+  "treeH": 2.338919585570693,
+  "treeW": 1.965654492378235
+ },
+ {
+  "file": "searsia_lucida__searsia_lucida_b.webp",
+  "id": "searsia_lucida",
+  "variant": "searsia_lucida_b",
+  "frames": 8,
+  "frameW": 1.5254956015292556,
+  "frameH": 2.0339941353723408,
+  "treeH": 1.9941118974238634,
+  "treeW": 1.5237465500831604
+ },
+ {
+  "file": "searsia_lucida__searsia_lucida_c.webp",
+  "id": "searsia_lucida",
+  "variant": "searsia_lucida_c",
+  "frames": 8,
+  "frameW": 1.4992574546579271,
+  "frameH": 1.713437091037631,
+  "treeH": 1.6798402853310108,
+  "treeW": 1.5089197158813477
+ },
+ {
+  "file": "searsia_lucida__searsia_lucida_d.webp",
+  "id": "searsia_lucida",
+  "variant": "searsia_lucida_d",
+  "frames": 8,
+  "frameW": 1.0890524876955896,
+  "frameH": 1.4520699835941195,
+  "treeH": 1.4235980231314898,
+  "treeW": 1.0953070521354675
+ },
+ {
+  "file": "searsia_lucida__searsia_lucida_e.webp",
+  "id": "searsia_lucida",
+  "variant": "searsia_lucida_e",
+  "frames": 8,
+  "frameW": 1.0454980206862092,
+  "frameH": 1.0454980206862092,
+  "treeH": 1.0249980594962835,
+  "treeW": 1.0339481830596924
+ },
+ {
+  "file": "searsia_lucida__searsia_lucida_f.webp",
+  "id": "searsia_lucida",
+  "variant": "searsia_lucida_f",
+  "frames": 8,
+  "frameW": 0.6592047684837599,
+  "frameH": 0.7533768782671542,
+  "treeH": 0.738604782614857,
+  "treeW": 0.6576457321643829
+ },
+ {
+  "file": "searsia_lucida__searsia_lucida_g.webp",
+  "id": "searsia_lucida",
+  "variant": "searsia_lucida_g",
+  "frames": 8,
+  "frameW": 0.40128683814313265,
+  "frameH": 0.8025736762862653,
+  "treeH": 0.7868369375355542,
+  "treeW": 0.381716251373291
+ },
+ {
+  "file": "tree_small_02__tree_small_02.webp",
+  "id": "tree_small_02",
+  "variant": "tree_small_02",
+  "frames": 8,
+  "frameW": 4.3573835484450685,
+  "frameH": 4.647875785008073,
+  "treeH": 4.556740965694189,
+  "treeW": 4.292477130889893
+ }
+]

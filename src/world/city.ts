@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { glowAtNight, windowGlow } from '../render/glow';
+import { drawPhoto, photo } from '../render/photo';
 import { GROUP, groups, type Physics } from '../core/physics';
 import { isCityStreet, type CityPlan, type Lot } from './cityplan';
 import { buildCarPark, buildPlaza } from './cityextras';
@@ -43,9 +44,14 @@ const TILE_H = 14;
 function facadeTexture(kind: Facade, seed: number): THREE.CanvasTexture {
   const r = rng(seed);
   return canvasTex(256, 224, (g) => {
-    const wall = { glass: '#5b6c7d', office: '#cfc6b4', brick: '#8a4a36', concrete: '#a9a9a3' }[kind];
-    g.fillStyle = wall;
-    g.fillRect(0, 0, 256, 224);
+    // The wall: a photo (16 m by 14 m of it), plaster for offices, brick, bare concrete; glass towers
+    // keep their spandrels.
+    if (kind === 'glass') {
+      g.fillStyle = '#5b6c7d';
+      g.fillRect(0, 0, 256, 224);
+    } else if (kind === 'office') drawPhoto(g, 'white_plaster_rough_01', 0, 0, 256, 224, '#e2d8c4', 4, 4);
+    else if (kind === 'brick') drawPhoto(g, 'brick_wall_02', 0, 0, 256, 224, '#ffffff', 6, 5);
+    else drawPhoto(g, 'concrete_wall_003', 0, 0, 256, 224, '#d0ccc4', 4, 4);
     for (let fy = 0; fy < 4; fy++) {
       for (let wx = 0; wx < 4; wx++) {
         const x = wx * 64;
@@ -136,8 +142,7 @@ function shopTexture(): THREE.CanvasTexture {
 /** A house's wall: plaster, two windows a storey per 8 m (one tile = 8 m x 3 m). */
 function houseTexture(wall: string): THREE.CanvasTexture {
   return canvasTex(128, 48, (g) => {
-    g.fillStyle = wall;
-    g.fillRect(0, 0, 128, 48);
+    drawPhoto(g, 'white_plaster_rough_01', 0, 0, 128, 48, wall, 2, 1);
     for (let k = 0; k < 2; k++) {
       const x = 18 + k * 64;
       g.fillStyle = '#f4f1ea';
@@ -299,7 +304,13 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     g.fillStyle = 'rgba(0,0,0,0.25)';
     for (let k = 0; k < 64; k += 16) g.fillRect(0, k, 64, 3);
   });
-  const tileRoofs = [0x9a4a32, 0x5b4a44, 0x7a3a2c].map((c) => new THREE.MeshStandardMaterial({ map: tileTex, color: c, roughness: 0.85, side: THREE.DoubleSide }));
+  // Roofs: clay tiles and slates (photos), a few shades.
+  void tileTex;
+  const tileRoofs = [
+    new THREE.MeshStandardMaterial({ map: photo('clay_roof_tiles_02', 'diff'), normalMap: photo('clay_roof_tiles_02', 'nor'), roughness: 0.85, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ map: photo('roof_slates_02', 'diff'), normalMap: photo('roof_slates_02', 'nor'), roughness: 0.8, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ map: photo('clay_roof_tiles_02', 'diff'), normalMap: photo('clay_roof_tiles_02', 'nor'), color: 0xc8a898, roughness: 0.85, side: THREE.DoubleSide }),
+  ];
   const shedMat = new THREE.MeshStandardMaterial({ map: facadeTexture('concrete', 91), color: 0xc8c4ba, roughness: 0.9 });
 
   // Buildings are merged per 300 m square and per material: each square is culled on its own, in
@@ -491,7 +502,7 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6 });
   fur.defineMesh('pole', new THREE.CylinderGeometry(0.08, 0.11, 1, 8).translate(0, 0.5, 0), metal);
   fur.defineMesh('arm', new THREE.BoxGeometry(0.08, 0.08, 1).translate(0, 0, 0.5), metal);
-  fur.defineMesh('lamp', new THREE.BoxGeometry(0.35, 0.12, 0.7), glowAtNight(new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), 0.5, 5), false);
+  fur.defineMesh('lamp', new THREE.BoxGeometry(0.35, 0.12, 0.7), glowAtNight(new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xffe0a0, emissiveIntensity: 0.6 }), 0.5, 24), false);
   fur.defineMesh('tlbox', new THREE.BoxGeometry(0.34, 1.0, 0.28), new THREE.MeshStandardMaterial({ color: 0x1c1f22, roughness: 0.6 }));
   const lampColors = { red: 0xff2a1a, amber: 0xffa21a, green: 0x2aff6a } as const;
   const lampMats: Record<string, THREE.MeshBasicMaterial> = {};

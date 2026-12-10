@@ -726,7 +726,7 @@ export class Game {
     this.lights(flying);
     plane?.detail(gs.camera.position);
     this.lap('camera');
-    gs.renderer.render(gs.scene, gs.camera);
+    gs.render();
     this.lap('render');
 
     if (plane) {
@@ -795,7 +795,7 @@ export class Game {
       this.d.map.update(this.simTime, gs.camera, this.player.view.pos);
     }
     plane?.detail(gs.camera.position);
-    gs.renderer.render(gs.scene, gs.camera);
+    gs.render();
   }
 
   /** Render once from a world-space camera position. */
@@ -808,7 +808,8 @@ export class Game {
     gs.camera.lookAt(...target);
     this.plane?.detail(gs.camera.position);
     this.d.map.update(this.simTime, gs.camera, this.player.view.pos);
-    gs.renderer.render(gs.scene, gs.camera);
+    gs.followSun(gs.camera.position);
+    gs.render();
   }
 
   /** `window.game`: the handle the automated browser checks drive the game with. */
@@ -821,6 +822,7 @@ export class Game {
       rig: d.rig,
       map: d.map,
       env: d.env,
+      post: d.gs.post,
       traffic: this.traffic,
       resolution: d.resolution,
       renderer: d.gs.renderer,

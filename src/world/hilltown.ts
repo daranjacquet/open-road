@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasTexture, gableRoof, rng, StaticBatch, tiledBox } from './batch';
 import { glowAtNight, windowGlow } from '../render/glow';
+import { drawPhoto, photo } from '../render/photo';
 import type { Heightmap } from './heightmap';
 import { groundDecal, type PlaceMaterials } from './places';
 import type { RoadLine } from './roadline';
@@ -15,14 +15,15 @@ export interface HillTown {
   footprints: [number, number][][];
   /** The square's paving (corners): no grass or tree there. */
   paved: [number, number][][];
+  /** Olive trees on the slopes, packed like the scattered trees (TREE_STRIDE, kind 2). */
+  olives: Float32Array;
   spots: { name: string; x: number; y: number; z: number; yaw: number }[];
 }
 
 /** A plastered floor (4 m x 3.2 m): a tall window between shutters, a sill, a string course. */
 function facade(base: string, shutter: string): THREE.CanvasTexture {
   return canvasTexture(128, 102, (g) => {
-    g.fillStyle = base;
-    g.fillRect(0, 0, 128, 102);
+    drawPhoto(g, 'white_plaster_rough_01', 0, 0, 128, 102, base, 2, 2);
     // Weathered plaster: blotches and grime.
     for (let i = 0; i < 40; i++) {
       g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,240,220' : '60,40,20'},${Math.random() * 0.07})`;
@@ -99,6 +100,7 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
   const b = new StaticBatch(physics);
   const r = rng(4242);
   const footprints: [number, number][][] = [];
+  const oliveTrees: number[] = [];
   const ground = (x: number, z: number): number => hm.heightAt(x, z);
   const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ roughness: 0.9, ...o });
   const walls = WALLS.map(([base, shutter], k) => {
@@ -108,20 +110,8 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
     m.emissive.set(0xffffff);
     return glowAtNight(m, 0, 0.9);
   });
-  // Warm limestone in courses of blocks (walls, towers, the church).
-  const ashlar = std({
-    map: canvasTexture(128, 128, (g) => {
-      g.fillStyle = '#8f7d63';
-      g.fillRect(0, 0, 128, 128);
-      for (let y = 0; y < 128; y += 16) {
-        for (let x = (y / 16) % 2 ? -16 : 0; x < 128; x += 32) {
-          const k = Math.random() * 26;
-          g.fillStyle = `rgb(${178 + k},${160 + k},${128 + k})`;
-          g.fillRect(x + 1, y + 1, 30, 14);
-        }
-      }
-    }),
-  });
+  // Limestone walls, towers and the church (photo).
+  const ashlar = std({ map: photo('castle_wall_varriation', 'diff'), normalMap: photo('castle_wall_varriation', 'nor'), color: 0xf0e2c8 });
   const masonry = std({ color: 0xc2ae8e });
   const darkWood = std({ color: 0x4a3322 });
   const cypress = std({ color: 0x23402a, flatShading: true });
@@ -410,19 +400,15 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
     const vine = new THREE.BoxGeometry(0.9, 1.3, 1.7).translate(0, 0.75, 0);
     const vineMesh = new THREE.InstancedMesh(vine, std({ color: 0x4f6e2c, flatShading: true }), vines.length);
     vines.forEach((v, k) => vineMesh.setMatrixAt(k, v));
-    // An olive: a short twisted trunk and a silvery, lumpy crown.
-    const olive = mergeGeometries([
-      new THREE.CylinderGeometry(0.22, 0.35, 1.8, 5).translate(0.1, 0.9, 0).toNonIndexed(),
-      new THREE.IcosahedronGeometry(2.1, 0).scale(1.2, 0.75, 1.1).translate(0, 2.7, 0),
-    ])!;
-    const oliveMesh = new THREE.InstancedMesh(olive, std({ color: 0x7c8a5e, flatShading: true }), olives.length);
-    olives.forEach((v, k) => oliveMesh.setMatrixAt(k, v));
-    const { RAPIER, world } = physics;
+    // The olives join the island's trees (scanned gnarled trees, colliders from the tree pool).
     for (const o of olives) {
-      const p = new THREE.Vector3().setFromMatrixPosition(o);
-      world.createCollider(RAPIER.ColliderDesc.cylinder(0.9, 0.3).setTranslation(p.x, p.y + 0.9, p.z), b.body);
+      const p = new THREE.Vector3();
+      const qq = new THREE.Quaternion();
+      const sc = new THREE.Vector3();
+      o.decompose(p, qq, sc);
+      oliveTrees.push(p.x, p.y, p.z, sc.x * 0.62, new THREE.Euler().setFromQuaternion(qq).y, 2);
     }
-    for (const im of [vineMesh, oliveMesh]) {
+    for (const im of [vineMesh]) {
       im.castShadow = true;
       im.receiveShadow = true;
       im.computeBoundingSphere();
@@ -436,6 +422,7 @@ export function buildHillTown(physics: Physics, hm: Heightmap, roads: RoadLine[]
     group,
     footprints,
     paved,
+    olives: Float32Array.from(oliveTrees),
     spots: [{ name: 'Montalto', x: sx, y: top, z: sz, yaw: Math.atan2(cx - sx, cz - sz) }],
   };
 }
@@ -458,25 +445,7 @@ export function buildCastle(physics: Physics, hm: Heightmap, roads: RoadLine[]):
   const c = Math.cos(hill.angle);
   const sn = Math.sin(hill.angle);
   const at = (u: number, w: number): [number, number] => [hill.x + c * u - sn * w, hill.z + sn * u + c * w];
-  const stone = new THREE.MeshStandardMaterial({
-    roughness: 0.95,
-    map: canvasTexture(128, 128, (g) => {
-      g.fillStyle = '#6f6a60';
-      g.fillRect(0, 0, 128, 128);
-      for (let y = 0; y < 128; y += 12) {
-        for (let x = (y / 12) % 2 ? -10 : 0; x < 128; x += 20 + Math.random() * 8) {
-          const k = Math.random() * 30;
-          g.fillStyle = `rgb(${120 + k},${114 + k},${100 + k})`;
-          g.fillRect(x + 1, y + 1, 18 + Math.random() * 6, 10);
-        }
-      }
-      // Moss and streaks.
-      for (let i = 0; i < 30; i++) {
-        g.fillStyle = `rgba(${Math.random() < 0.5 ? '60,80,40' : '40,36,30'},${0.1 + Math.random() * 0.15})`;
-        g.fillRect(Math.random() * 128, Math.random() * 128, 4 + Math.random() * 10, 10 + Math.random() * 30);
-      }
-    }),
-  });
+  const stone = new THREE.MeshStandardMaterial({ roughness: 0.95, map: photo('rustic_stone_wall', 'diff'), normalMap: photo('rustic_stone_wall', 'nor'), color: 0xb8b4aa });
   const near = roads.filter((rd) => {
     for (let i = 0; i < rd.n; i += 4) if (plateauReach(CASTLE, rd.x[i]!, rd.z[i]!) < 1.4) return true;
     return false;
@@ -557,5 +526,5 @@ export function buildCastle(physics: Physics, hm: Heightmap, roads: RoadLine[]):
   const lane = roads.find((rd) => rd.def.id === 'castle-lane');
   const end = lane ? lane.n - 1 - Math.round(15 / lane.ds) : 0;
   const spots = lane ? [{ name: 'Ruined castle', x: lane.x[end]!, y: lane.y[end]!, z: lane.z[end]!, yaw: Math.atan2(hill.x - lane.x[end]!, hill.z - lane.z[end]!) }] : [];
-  return { group, footprints, paved: [], spots };
+  return { group, footprints, paved: [], olives: new Float32Array(0), spots };
 }

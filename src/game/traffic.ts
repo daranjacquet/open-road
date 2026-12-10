@@ -102,7 +102,7 @@ export class Traffic {
     );
     const body = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.4 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.3, metalness: 0.3 });
-    const lights = glowAtNight(new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffffff, vertexColors: true, roughness: 0.4 }), 0.05, 3);
+    const lights = glowAtNight(new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffffff, vertexColors: true, roughness: 0.4 }), 0.05, 16);
     const defs = [carShape(4.4, 1.8, 0.72, 2.3, 0.55, 0.25), carShape(4.1, 1.75, 0.8, 1.9, 0.62, 0.4), carShape(4.9, 1.95, 1.25, 2.6, 0.7, 0.6)];
     this.shapes = defs.map((d, k) => {
       // Head lamps white-yellow, tail lamps red (vertex colours on the emissive lamp mesh).

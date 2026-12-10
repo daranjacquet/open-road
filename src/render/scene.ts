@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { PostChain } from './post';
 
 export interface GameScene {
   renderer: THREE.WebGLRenderer;
@@ -21,6 +22,9 @@ export interface GameScene {
    */
   shelter(k: number): void;
   resize(): void;
+  /** Render a frame through the post-processing (or straight to the screen with effects off). */
+  render(): void;
+  post: PostChain;
 }
 
 
@@ -82,15 +86,16 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
 
   const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(4096, 4096);
   const sc = sun.shadow.camera;
-  const S = 45;
+  // Shadows out to about 110 m round the car (5 cm a texel).
+  const S = 110;
   sc.left = -S;
   sc.right = S;
   sc.top = S;
   sc.bottom = -S;
   sc.near = 1;
-  sc.far = 220;
+  sc.far = 500;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.04;
   scene.add(sun);
@@ -101,10 +106,10 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
   let wide = false;
   let reach = S;
   const followSun = (target: THREE.Vector3): void => {
-    const snap = (2 * reach) / 2048; // texel size: snap the light to avoid shadow shimmer
+    const snap = (2 * reach) / 4096; // texel size: snap the light to avoid shadow shimmer
     const x = Math.round(target.x / snap) * snap;
     const z = Math.round(target.z / snap) * snap;
-    const back = wide ? 400 : 120;
+    const back = wide ? 400 : 250;
     sun.target.position.set(x, target.y, z);
     sun.position.set(x + sunDir.x * back, target.y + sunDir.y * back, z + sunDir.z * back);
     sun.target.updateMatrixWorld();
@@ -134,11 +139,12 @@ export function createScene(canvas: HTMLCanvasElement): GameScene {
     sc.right = reach;
     sc.top = reach;
     sc.bottom = -reach;
-    sc.far = w ? 900 : 220;
+    sc.far = w ? 900 : 500;
     sc.updateProjectionMatrix();
   };
 
-  return { renderer, scene, camera, sun, sky, hemi, sunDir, skyLight, followSun, shelter, resize };
+  const post = new PostChain(renderer, scene, camera);
+  return { renderer, scene, camera, sun, sky, hemi, sunDir, skyLight, followSun, shelter, resize, post, render: () => post.render(scene, camera) };
 }
 
 /** The sky shader pins itself to the far plane (z = w); with a reversed depth buffer that is z = 0. */

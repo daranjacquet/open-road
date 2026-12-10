@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { glowAtNight } from '../render/glow';
+import { photo } from '../render/photo';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
@@ -255,8 +256,11 @@ normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
 /** How wet the roads are (0..1): darker, and glossy where water lies. Set by the weather. */
 export const ROAD_WET = { value: 0 };
 
-function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = false, setts = false): THREE.MeshStandardMaterial {
+function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = false, setts = false, surfaceId = 'asphalt_02', scale = 3.2): THREE.MeshStandardMaterial {
   const ground = groundDetail();
+  // The surface's photo (Poly Haven, CC0) in world space: its grain and stones, and their relief.
+  const surfacePhoto = photo(surfaceId, 'diff');
+  const surfaceNormal = photo(surfaceId, 'nor');
   mat.name = key;
   if (urban) mat.defines = { URBAN: '' };
   if (setts) mat.defines = { SETTS: '' };
@@ -265,6 +269,9 @@ function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = fal
     shader.uniforms['uGroundSlope'] = { value: ground.slope };
     shader.uniforms['uGroundPatch'] = { value: ground.patch };
     shader.uniforms['uWet'] = ROAD_WET;
+    shader.uniforms['uPhoto'] = { value: surfacePhoto };
+    shader.uniforms['uPhotoN'] = { value: surfaceNormal };
+    shader.uniforms['uPhotoScale'] = { value: scale };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aRoad;\nvarying vec3 vGW;\nvarying vec2 vRoad;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoad = aRoad;');
@@ -276,6 +283,9 @@ uniform sampler2D uGround;
 uniform sampler2D uGroundSlope;
 uniform sampler2D uGroundPatch;
 uniform float uWet;
+uniform sampler2D uPhoto;
+uniform sampler2D uPhotoN;
+uniform float uPhotoScale;
 varying vec3 vGW;
 varying vec2 vRoad;
 vec3 gDetailN = vec3(0.0);
@@ -316,22 +326,17 @@ float aRough = 1.0;`,
   verge = mix(slab, vec3(0.64, 0.63, 0.6) * (0.9 + 0.2 * gShade.g), kerb);
   grassy = 0.0;
 #endif
+  // The photo's grain: the painted texture keeps its tone and markings, the photo adds its detail
+  // (relative to its mean, so the road keeps the painted brightness).
+  vec3 ph = texture2D(uPhoto, w / uPhotoScale).rgb;
+  vec2 phN = texture2D(uPhotoN, w / uPhotoScale).xy * 2.0 - 1.0;
 #ifdef SETTS
-  // Stone setts in staggered rows (about 14 cm), each stone its own shade, sunk joints between
-  // them; from a few metres away only their mottling.
-  {
-    vec2 q = w / 0.14;
-    q.x += 0.5 * mod(floor(q.y), 2.0);
-    vec2 cell = floor(q);
-    vec2 f = abs(fract(q) - 0.5);
-    float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
-    float near = 1.0 - smoothstep(6.0, 20.0, gDist);
-    float jnt = (1.0 - smoothstep(0.36, 0.47, max(f.x, f.y))) ;
-    vec3 stone = vec3(0.34, 0.31, 0.27) * mix(1.0, 0.82 + 0.36 * h, near) * (0.88 + 0.24 * gPatch.g) * (0.92 + 0.16 * gShade.b);
-    asphalt = mix(stone * 0.7, stone, mix(1.0, jnt, near));
-    onRoad = 1.0;
-    paint = 0.0;
-  }
+  // Old town setts: the photo as it is, stones right up to the walls.
+  asphalt = ph * (0.9 + 0.2 * gPatch.g);
+  onRoad = 1.0;
+  paint = 0.0;
+#else
+  asphalt *= mix(1.0, dot(ph, vec3(0.3333)) * 3.4, (1.0 - paint) * 0.7);
 #endif
   diffuseColor.rgb = mix(verge, asphalt, onRoad);
   // Older asphalt is rougher and greyer, newer and repaired darker and closer; paint is smooth.
@@ -340,7 +345,7 @@ float aRough = 1.0;`,
   float puddle = smoothstep(0.55, 0.75, gPatch.r) * uWet;
   diffuseColor.rgb *= 1.0 - 0.38 * uWet - 0.12 * puddle;
   aRough *= 1.0 - 0.55 * uWet - 0.35 * puddle;
-  vec2 gs = mix(mix(gSlope.zw * 0.5, gSlope.xy, grassy), gSlope.zw * 0.35, onRoad);
+  vec2 gs = mix(mix(gSlope.zw * 0.5, gSlope.xy, grassy), phN * (1.0 - paint) * 0.6, onRoad);
   gDetailN = vec3(-gs.x, 0.0, -gs.y);
 }`,
       )
@@ -351,7 +356,7 @@ float aRough = 1.0;`,
 normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
       );
   };
-  mat.customProgramCacheKey = () => `asphalt-detail-v2-${key}`;
+  mat.customProgramCacheKey = () => `asphalt-detail-v3-${key}`;
   mat.userData.textures = [ground.shade, ground.slope, ground.patch];
   return mat;
 }
@@ -363,12 +368,12 @@ export function roadMaterials(): RoadMaterials {
     gravel: dirtRoadMaterial(),
     concrete: new THREE.MeshStandardMaterial({ color: 0xa3a19b, roughness: 0.9 }),
     rail: new THREE.MeshStandardMaterial({ color: 0xc4c9ce, roughness: 0.32, metalness: 0.75, side: THREE.DoubleSide }),
-    highway: asphaltDetail(new THREE.MeshStandardMaterial({ map: highwayTexture(), roughness: 0.82 }), 'highway'),
+    highway: asphaltDetail(new THREE.MeshStandardMaterial({ map: highwayTexture(), roughness: 0.82 }), 'highway', false, false, 'asphalt_06', 3.5),
     street: asphaltDetail(new THREE.MeshStandardMaterial({ map: roadTexture(true), roughness: 0.9 }), 'street', true),
-    setts: asphaltDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), 'setts', false, true),
+    setts: asphaltDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), 'setts', false, true, 'cobblestone_floor_08', 2.2),
     post: new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }),
     barrier: new THREE.MeshStandardMaterial({ color: 0xd6d2c6, roughness: 0.75, vertexColors: true }),
-    lamp: glowAtNight(new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }), 0.4, 5),
+    lamp: glowAtNight(new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }), 0.4, 24),
   };
   // Seen from underneath (a ditch, under an embankment's edge), a road is solid, never a window.
   for (const k of ['asphalt', 'plain', 'gravel', 'highway', 'street', 'setts'] as const) m[k].side = THREE.DoubleSide;

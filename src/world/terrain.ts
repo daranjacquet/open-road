@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { GROUND_SAMPLE_GLSL, groundDetail } from './groundtex';
+import { photoArray } from '../render/photo';
+
+/** The ground's photo layers, in the order the terrain shader reads them. */
+const GROUND_LAYERS = ['acg_grass001', 'acg_grass004', 'forest_leaves_02', 'brown_mud_02', 'coast_sand_01', 'rock_face_03', 'farm_soil', 'stone_tiles_02'];
 import { GROUP, groups, type Physics } from '../core/physics';
 import type { Heightmap } from './heightmap';
 import type { Hole } from './tunnel';
@@ -176,6 +180,8 @@ function terrainMaterial(hm: Heightmap, splat: THREE.DataTexture, holes: Hole[],
     uGround: { value: ground.shade },
     uGroundSlope: { value: ground.slope },
     uGroundPatch: { value: ground.patch },
+    uLayers: { value: photoArray(GROUND_LAYERS, 'diff') },
+    uLayersN: { value: photoArray(GROUND_LAYERS, 'nor') },
     uCell: { value: hm.cell },
     uHalf: { value: hm.half },
     uVerts: { value: hm.verts },
@@ -229,7 +235,19 @@ uniform sampler2D uNoise;
 uniform sampler2D uGround;
 uniform sampler2D uGroundSlope;
 uniform sampler2D uGroundPatch;
+uniform highp sampler2DArray uLayers;
+uniform highp sampler2DArray uLayersN;
 vec3 gDetailN = vec3(0.0);
+vec4 tLayer(float l, vec2 uv, float k) {
+  vec4 a = texture(uLayers, vec3(uv, l));
+  vec4 b = texture(uLayers, vec3(mat2(0.8, -0.6, 0.6, 0.8) * uv * 0.37 + 0.31, l));
+  return mix(a, b, k * 0.6 + 0.2);
+}
+vec2 tLayerN(float l, vec2 uv, float k) {
+  vec2 a = texture(uLayersN, vec3(uv, l)).xy * 2.0 - 1.0;
+  vec2 b = texture(uLayersN, vec3(mat2(0.8, -0.6, 0.6, 0.8) * uv * 0.37 + 0.31, l)).xy * 2.0 - 1.0;
+  return mix(a, mat2(0.8, 0.6, -0.6, 0.8) * b, k * 0.6 + 0.2);
+}
 uniform float uCell;
 uniform float uHalf;
 uniform float uVerts;
@@ -269,49 +287,60 @@ for (int k = 0; k < ${MAX_HOLES}; k++) {
   ${GROUND_SAMPLE_GLSL}
   float gG = gShade.r;
   float gD = gShade.g;
-  vec3 grass = mix(vec3(0.115, 0.2, 0.06), vec3(0.24, 0.29, 0.09), macro) * (0.85 + 0.3 * macro2) * (0.55 + 0.9 * gG);
-  // Patches a metre or two across: drier, yellower grass and darker lush tufts.
-  grass *= 0.8 + 0.4 * gPatch.g;
-  grass = mix(grass, grass * vec3(1.3, 1.15, 0.6), smoothstep(0.58, 0.85, gPatch.r) * 0.6);
-  grass = mix(grass, grass * vec3(0.7, 0.88, 0.8), smoothstep(0.42, 0.18, gPatch.g) * 0.5);
-  grass = mix(grass, vec3(0.3, 0.28, 0.13) * (0.6 + 0.8 * gG), gShade.a * 0.6);
-  vec3 forest = mix(vec3(0.085, 0.12, 0.05), vec3(0.13, 0.1, 0.06), smoothstep(0.45, 0.6, gD)) * (0.62 + 0.76 * mix(gG, gD, 0.5));
-  float rows = 0.86 + 0.14 * sin(tW.x * 1.9 + macro2 * 3.0);
-  vec3 crops = mix(vec3(0.5, 0.41, 0.16), vec3(0.2, 0.3, 0.08), smoothstep(0.35, 0.75, sp.b)) * rows * fine;
-  vec3 dirt = vec3(0.24, 0.18, 0.12) * (0.5 + 1.0 * gD) * (0.9 + 0.2 * gShade.b) * (0.9 + 0.2 * macro2);
-  // Damp, darker patches and lighter dry crusts.
-  dirt *= 0.78 + 0.44 * gPatch.r;
-  vec3 sand = vec3(0.42, 0.36, 0.25) * (0.8 + 0.4 * gShade.b) * (0.86 + 0.24 * det);
+  // Photo ground (Poly Haven, CC0) from one array: each layer sampled twice, at its scale and much
+  // larger and turned, mixed by a slow noise, so no tile repeats in a grid; tinted by the macro noise.
+  float tMix = smoothstep(0.3, 0.7, macro2);
+  vec3 nAcc = vec3(0.0);
+  float nW = 0.0;
+  #define LAYER(L, S) tLayer(float(L), tW / S, tMix)
+  vec4 cLush = LAYER(0, 2.6);
+  vec4 cDry = LAYER(1, 2.6);
+  vec3 grass = mix(cLush.rgb, cDry.rgb, clamp(smoothstep(0.55, 0.85, macro) * 0.8 + smoothstep(0.6, 0.9, gPatch.r) * 0.5, 0.0, 1.0));
+  grass *= (0.85 + 0.3 * macro2) * (0.88 + 0.24 * gPatch.g);
+  vec3 forest = LAYER(2, 3.5).rgb * 0.9;
+  vec3 soil = LAYER(6, 3.2).rgb;
+  float rows = smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(tW.x * 1.9 + macro2 * 3.0));
+  vec3 cropTint = mix(vec3(0.95, 0.8, 0.45), vec3(0.45, 0.65, 0.25), smoothstep(0.35, 0.75, sp.b));
+  vec3 crops = mix(soil, soil * cropTint * 1.6, rows * 0.75);
+  vec3 dirt = LAYER(3, 3.0).rgb * (0.9 + 0.2 * macro2);
+  vec3 sand = LAYER(4, 3.5).rgb;
   float rockW = smoothstep(0.8, 0.64, tN.y);
-  float rockDet = rockW > 0.0 ? texture2D(uDetail, vec2(tW.x + tW.y, vTWorld.y * 1.6) / 5.0).r : 0.5;
-  vec3 rock = vec3(0.15, 0.142, 0.128) * (0.65 + 0.7 * rockDet) * (0.85 + 0.3 * macro);
+  // Rock: projected on the three axes (steep faces stay unstretched).
+  vec3 rock = vec3(0.5);
+  if (rockW > 0.0 || vTWorld.y > 300.0) {
+    vec3 bw = pow(abs(tN), vec3(4.0));
+    bw /= bw.x + bw.y + bw.z;
+    rock = tLayer(5.0, vTWorld.zy / 6.0, tMix).rgb * bw.x + tLayer(5.0, vTWorld.xz / 6.0, tMix).rgb * bw.y + tLayer(5.0, vTWorld.xy / 6.0, tMix).rgb * bw.z;
+  }
+  rock *= 0.85 + 0.3 * macro;
   vec3 tc = grass;
-  tc = mix(tc, forest, sp.a);
+  // (The forest floor only where the woods are thick: thin cover is grass with the odd tree.)
+  tc = mix(tc, forest, smoothstep(0.3, 0.75, sp.a));
   tc = mix(tc, crops, smoothstep(0.02, 0.1, sp.b));
   tc = mix(tc, dirt, sp.r);
   tc = mix(tc, sand, sp.g);
   tc = mix(tc, rock, rockW);
-  // Paved squares: 3 m concrete slabs.
+  // Paved squares: stone slabs.
   float paved = 0.0;
   for (int k = 0; k < ${MAX_PAVED}; k++) {
     vec2 pd = max(uPaved[k].xy - tW, tW - uPaved[k].zw);
     paved = max(paved, 1.0 - smoothstep(-0.4, 0.4, max(pd.x, pd.y)));
   }
-  if (paved > 0.0) {
-    vec2 sl = abs(fract(tW / 3.0 + 0.5) - 0.5);
-    float joint = 1.0 - smoothstep(0.004, 0.012, min(sl.x, sl.y));
-    vec3 slabs = vec3(0.5, 0.48, 0.45) * (0.86 + 0.28 * gShade.g) * (0.88 + 0.24 * gPatch.g) * (0.94 + 0.12 * macro2) * (1.0 - 0.3 * joint);
-    tc = mix(tc, slabs, paved);
-  }
+  if (paved > 0.0) tc = mix(tc, LAYER(7, 2.5).rgb, paved);
   // High meadows: drier, stonier grass towards the summits (no snow on the island).
   float alpine = smoothstep(330.0, 450.0, vTWorld.y + macro * 40.0);
-  tc = mix(tc, mix(tc, rock * 1.35, 0.5) * vec3(1.08, 1.0, 0.86), alpine * 0.75);
+  tc = mix(tc, mix(cDry.rgb, rock, 0.45), alpine * 0.75);
+  // Relief from the layers' normal maps, weighted as the colours were.
+  float wForest = sp.a * (1.0 - rockW);
+  vec2 nGrass = tLayerN(0.0, tW / 2.6, tMix);
+  vec2 nGround = tLayerN(sp.a > sp.r ? 2.0 : 3.0, tW / 3.2, tMix);
+  vec2 nRock = tLayerN(5.0, (abs(tN.x) > abs(tN.z) ? vTWorld.zy : vTWorld.xy) / 6.0, tMix);
+  vec2 tn = mix(mix(nGrass, nGround, clamp(wForest + sp.r + sp.g, 0.0, 1.0)), nRock, rockW);
   float snow = 0.0;
   diffuseColor.rgb *= tc;
-  // Bumps: dirt-like ground (dirt, sand, forest floor) takes the pebbles, the rest the grass.
-  float wDirt = clamp(sp.r + 0.6 * sp.g + 0.5 * sp.a, 0.0, 1.0);
-  vec2 gs = mix(gSlope.xy, gSlope.zw, wDirt) * (1.0 - rockW) * (1.0 - snow) * (1.0 - 0.6 * smoothstep(0.02, 0.1, sp.b)) * (1.0 - 0.7 * paved);
-  gDetailN = vec3(-gs.x, 0.0, -gs.y);
+  // (Strong near, fading with distance where mipmaps flatten them anyway.)
+  vec2 gs = tn * 0.9 * (1.0 - smoothstep(30.0, 140.0, gDist)) * (1.0 - snow);
+  gDetailN = vec3(gs.x, 0.0, -gs.y);
 }`,
       )
       .replace(
@@ -320,7 +349,7 @@ for (int k = 0; k < ${MAX_HOLES}; k++) {
 normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
       );
   };
-  mat.customProgramCacheKey = () => 'terrain-v6';
+  mat.customProgramCacheKey = () => 'terrain-v7';
   mat.userData.textures = [heightTex, splat, uniforms.uDetail.value, uniforms.uNoise.value, ground.shade, ground.slope, ground.patch];
   return mat;
 }

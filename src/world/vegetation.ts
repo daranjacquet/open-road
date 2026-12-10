@@ -1,195 +1,277 @@
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
+import { IMPOSTORS, type ImpostorInfo } from './impostors.gen';
 import { TREE_STRIDE } from './vegetation-scatter';
 import { WORLD_SIZE } from './layout';
 
-/** Vertex colours, no UVs, indexed (shared vertices: the flat-shaded material needs no normals). */
-function painted(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
-  return shaded(g, hex, hex);
-}
-
-/** Indexed, coloured from `low` at its foot to `high` at its top. */
-function shaded(g: THREE.BufferGeometry, low: number, high: number): THREE.BufferGeometry {
-  const ng = mergeVertices(g.deleteAttribute('uv').deleteAttribute('normal'));
-  const pos = ng.getAttribute('position');
-  const n = pos.count;
-  let y0 = Infinity;
-  let y1 = -Infinity;
-  for (let i = 0; i < n; i++) {
-    y0 = Math.min(y0, pos.getY(i));
-    y1 = Math.max(y1, pos.getY(i));
-  }
-  const a = new THREE.Color(low);
-  const b = new THREE.Color(high);
-  const c = new Float32Array(n * 3);
-  const col = new THREE.Color();
-  for (let i = 0; i < n; i++) {
-    col.lerpColors(a, b, (pos.getY(i) - y0) / Math.max(1e-6, y1 - y0));
-    c.set([col.r, col.g, col.b], i * 3);
-  }
-  ng.setAttribute('color', new THREE.BufferAttribute(c, 3));
-  ng.computeVertexNormals();
-  return ng;
-}
-
-/** A deterministic random sequence. */
-function seq(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /**
- * One tier of a conifer: a cone whose rim is ragged and droops (branch tips hanging), coloured from
- * the dark shade under the branches to the lighter needles at their tips and on top.
+ * A species of tree: one of the scanned trees (Poly Haven, CC0), how tall it grows here, and
+ * whether a full model stands in for its impostor near the camera.
  */
-function conifTier(r: number, h: number, y: number, rnd: () => number): THREE.BufferGeometry {
-  const seg = 9;
-  const g = new THREE.ConeGeometry(r, h, seg, 1, false).toNonIndexed();
-  const pos = g.getAttribute('position');
-  const jitter = Array.from({ length: seg + 1 }, () => [0.82 + 0.3 * rnd(), -0.15 - 0.35 * rnd()] as const);
-  for (let i = 0; i < pos.count; i++) {
-    const py = pos.getY(i);
-    if (py > -h / 2 + 1e-3) continue;
-    const px = pos.getX(i);
-    const pz = pos.getZ(i);
-    const l = Math.hypot(px, pz);
-    if (l < 1e-3) {
-      // The underside's centre: tucked up into the tier.
-      pos.setY(i, py + h * 0.35);
-      continue;
-    }
-    const k = Math.round(((Math.atan2(pz, px) / (Math.PI * 2) + 1) % 1) * seg) % seg;
-    const [f, dy] = jitter[k]!;
-    pos.setXYZ(i, px * f, py + dy * r * 0.3, pz * f);
-  }
-  return shaded(g.translate(0, y, 0), 0x1a3220, 0x36603a);
+interface Species {
+  imp: ImpostorInfo;
+  /** Scale from the scanned tree to this island's (before each tree's own scale). */
+  scale: number;
+  /** Model drawn near the camera (public/assets/models/<id>.glb), if any. */
+  model?: string;
+  /** Brightness of its impostor (the renders of some came out dark). */
+  tint?: number;
 }
 
-/** A lumpy ball of leaves: an icosphere pushed in and out, darker underneath. */
-function canopyBlob(r: number, detail: number, x: number, y: number, z: number, rnd: () => number, low: number, high: number): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(r, detail);
-  const pos = g.getAttribute('position');
-  // Same displacement for the copies of a vertex (no cracks): keyed by its direction.
-  const bumps = new Map<string, number>();
-  for (let i = 0; i < pos.count; i++) {
-    const key = `${pos.getX(i).toFixed(3)},${pos.getY(i).toFixed(3)},${pos.getZ(i).toFixed(3)}`;
-    let f = bumps.get(key);
-    if (f === undefined) {
-      f = 0.84 + 0.3 * rnd();
-      bumps.set(key, f);
-    }
-    pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f * 0.86, pos.getZ(i) * f);
-  }
-  return shaded(g.translate(x, y, z), low, high);
-}
+const pick = (variant: string): ImpostorInfo => IMPOSTORS.find((i) => i.variant === variant)!;
+/** Conifers (the mountains, the west) and broadleaves (the lowlands). */
+const CONIFERS: Species[] = [
+  { imp: pick('fir_tree_01_a'), scale: 0.85 },
+  { imp: pick('fir_tree_01_b'), scale: 0.95 },
+  { imp: pick('fir_tree_01_c'), scale: 0.9 },
+  { imp: pick('pine_tree_01_a'), tint: 2.5, scale: 0.8 },
+  { imp: pick('pine_tree_01_b'), tint: 2.5, scale: 0.9 },
+  { imp: pick('pine_tree_01_c'), tint: 2.5, scale: 0.85 },
+];
+const BROADLEAVES: Species[] = [
+  { imp: pick('jacaranda_tree'), scale: 0.62, model: 'jacaranda_tree' },
+  { imp: pick('island_tree_01'), scale: 1.8, model: 'island_tree_01' },
+  { imp: pick('island_tree_02'), scale: 2.2, model: 'island_tree_02' },
+  { imp: pick('island_tree_03'), scale: 2.6, model: 'island_tree_03' },
+  { imp: pick('island_tree_01'), scale: 2.2, model: 'island_tree_01' },
+  { imp: pick('tree_small_02'), scale: 1.9, model: 'tree_small_02' },
+];
+/** Young trees and shrubs under and between the trees (impostors only, no collider). */
+const UNDERSTORY: Species[] = [
+  { imp: pick('fir_sapling_a'), scale: 2.4 },
+  { imp: pick('fir_sapling_b'), scale: 2.6 },
+  { imp: pick('fir_sapling_c'), scale: 2.8 },
+  { imp: pick('pine_sapling_small_a'), tint: 1.4, scale: 2.4 },
+  { imp: pick('pine_sapling_small_b'), tint: 1.4, scale: 2.6 },
+  { imp: pick('pine_sapling_small_c'), tint: 1.4, scale: 2.5 },
+  { imp: pick('searsia_burchellii_small'), scale: 1.2 },
+  { imp: pick('searsia_lucida_a'), scale: 1.3 },
+  { imp: pick('searsia_lucida_b'), scale: 1.4 },
+  { imp: pick('searsia_lucida_c'), scale: 1.5 },
+  { imp: pick('searsia_lucida_d'), scale: 1.6 },
+];
+const SPECIES = [...CONIFERS, ...BROADLEAVES, ...UNDERSTORY];
+/** Understory plants are drawn out to this far (m). */
+const FAR_UNDER = 700;
 
-/** Tree models: [kind][near, far]. Origin at the foot, about 10 m tall at scale 1. */
-function treeGeometries(): THREE.BufferGeometry[][] {
-  const bark = 0x4b3826;
-  const rnd = seq(7);
-  const tiers: THREE.BufferGeometry[] = [painted(new THREE.CylinderGeometry(0.15, 0.27, 3.2, 6, 1, true).translate(0, 1.6, 0), bark)];
-  const T = 5;
-  for (let k = 0; k < T; k++) {
-    const f = k / (T - 1);
-    tiers.push(conifTier(2.7 - 2.0 * f, 3.2 - 0.9 * f, 3.0 + f * 6.2, rnd));
-  }
-  const conifer = mergeGeometries(tiers)!;
-  const coniferFar = mergeGeometries([
-    shaded(new THREE.ConeGeometry(2.5, 5.5, 5, 1, true).translate(0, 4.4, 0), 0x1b3521, 0x2c5232),
-    shaded(new THREE.ConeGeometry(1.7, 4.4, 5, 1, true).translate(0, 7.9, 0), 0x22422a, 0x36603a),
-  ])!;
-  const broad = mergeGeometries([
-    painted(new THREE.CylinderGeometry(0.17, 0.34, 4.2, 6, 1, true).translate(0, 2.1, 0), bark),
-    painted(new THREE.CylinderGeometry(0.07, 0.14, 2.2, 5, 1, true).rotateZ(0.75).translate(0.75, 4.2, 0), bark),
-    canopyBlob(2.5, 1, 0.2, 5.4, 0.1, rnd, 0x2c4d1f, 0x5a8a37),
-    canopyBlob(1.9, 1, 1.5, 6.4, -0.7, rnd, 0x2f5221, 0x5f9139),
-    canopyBlob(1.7, 1, -1.3, 6.1, 0.9, rnd, 0x2a4a1e, 0x56853a),
-    canopyBlob(1.5, 0, 0.1, 7.5, 0.2, rnd, 0x355a25, 0x6a9a40),
-  ])!;
-  // Far away: a few triangles each (tens of thousands of them are drawn).
-  const broadFar = mergeGeometries([
-    shaded(new THREE.OctahedronGeometry(3.0, 0).scale(1, 0.85, 1).translate(0.2, 5.2, 0), 0x2c4d1f, 0x5a8a37),
-    shaded(new THREE.OctahedronGeometry(2.0, 0).rotateY(0.6).translate(0.6, 7.0, 0.3), 0x355a25, 0x6a9a40),
-  ])!;
-  return [
-    [conifer, coniferFar],
-    [broad, broadFar],
-  ];
-}
-
-/** Wind time shared by the tree materials (seconds). */
-const windTime = { value: 0 };
-
-/** Draw only the instances whose distance to the camera is within [uRange.x, uRange.y). */
-function rangedMaterial(range: THREE.Vector2): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms['uRange'] = { value: range };
-    shader.uniforms['uWind'] = windTime;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uRange;\nuniform float uWind;')
-      .replace(
-        '#include <begin_vertex>',
-        /* glsl */ `#include <begin_vertex>
-#ifdef USE_INSTANCING
-{
-  vec3 tp = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-  float td = distance(tp.xz, cameraPosition.xz);
-  if (td < uRange.x || td >= uRange.y) transformed = vec3(0.0);
-  // A slow sway in the wind, growing towards the crown (the trunk's foot stays put).
-  float tw = max(transformed.y - 1.5, 0.0) / 8.0;
-  vec2 sway = vec2(sin(uWind * 0.9 + tp.x * 0.05 + tp.z * 0.03), cos(uWind * 0.7 + tp.z * 0.05)) * (0.6 + 0.4 * sin(uWind * 0.31 + tp.x * 0.01));
-  transformed.xz += sway * tw * tw * 0.25;
-}
-#endif`,
-      );
-  };
-  m.customProgramCacheKey = () => 'ranged-tree-v2';
-  return m;
-}
-
-/** Trees nearer than this are drawn with the detailed model. */
-const NEAR = 170;
-/** Detailed trees nearer than this cast shadows (the shadow map only covers the car's surroundings). */
-const SHADOW = 70;
-/** Trees further than this are not drawn. */
+/** Models stand in for the impostors nearer than this (m); trees further than FAR are not drawn. */
+const NEAR = 45;
 const FAR = 2400;
-/** Side of the blocks the far trees are grouped in (each block is culled on its own). */
-const BLOCK = 512;
 /** Collider pool around the player. */
 const POOL = 320;
 const COLLIDE_RADIUS = 70;
 
+/** Wind time shared by the tree materials (seconds). */
+const windTime = { value: 0 };
+
 export interface Vegetation {
   group: THREE.Group;
   count: number;
-  /** Per frame: near/far split around the camera, block culling, colliders around the player. */
+  /** Per frame: the near models refilled round the camera, colliders round the player. */
   update(camera: THREE.Vector3, player: THREE.Vector3, seconds?: number): void;
 }
 
+const IMPOSTOR_VERTEX = /* glsl */ `
+uniform vec2 uRange;
+uniform float uWind;
+uniform float uFrames;
+uniform vec2 uSize;
+varying vec2 vImpUv;
+`;
+
 /**
- * All the scattered trees. Far models sit in static instanced meshes, one per 512 m block and kind,
- * culled against the camera like any mesh (the shader drops those near the camera); the detailed
- * models of the trees around the camera are refilled as it moves, the nearest ones casting shadows.
- * Colliders come from a small pool that follows the player.
+ * Billboard of an impostor: the quad stands at the tree's foot, turned to face the camera about the
+ * vertical, showing the view (of 8 round the tree) taken from nearest the camera's direction; it
+ * sways a little at the top. In the shadow pass the "camera" is the sun: the silhouette it casts is
+ * the tree as the sun sees it.
  */
-export function createVegetation(physics: Physics, trees: Float32Array): Vegetation {
+const IMPOSTOR_BODY = /* glsl */ `
+vec3 tOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+float tScale = length(instanceMatrix[0].xyz);
+vec3 tToCam = cameraPosition - tOrigin;
+float tDist = length(tToCam.xz);
+vec3 transformed = vec3(0.0);
+vImpUv = vec2(0.0);
+if (tDist >= uRange.x && tDist < uRange.y) {
+  // Direction of the camera in the tree's own frame: which view to show.
+  vec3 local = (inverse(instanceMatrix) * vec4(cameraPosition, 1.0)).xyz;
+  float a = atan(local.x, local.z);
+  float k = mod(floor(a / (6.2831853 / uFrames) + 0.5), uFrames);
+  vec2 side = normalize(vec2(tToCam.z, -tToCam.x) + 1e-5);
+  float sway = sin(uWind * 0.9 + tOrigin.x * 0.05 + tOrigin.z * 0.03) * 0.012 * position.y * position.y;
+  vec3 world = tOrigin + vec3(side.x, 0.0, side.y) * position.x * uSize.x * tScale + vec3(0.0, position.y * uSize.y * tScale, 0.0);
+  world.xz += vec2(sway) * uSize.y * tScale;
+  transformed = (inverse(modelMatrix) * vec4(world, 1.0)).xyz;
+  vImpUv = vec2((k + position.x + 0.5) / uFrames, position.y);
+}
+`;
+
+function impostorMaterials(sp: Species, near: number, far = FAR): { mat: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } {
+  const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}assets/impostors/${sp.imp.file}`);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const uniforms = {
+    uRange: { value: new THREE.Vector2(near, far) },
+    uWind: windTime,
+    uFrames: { value: sp.imp.frames },
+    uSize: { value: new THREE.Vector2(sp.imp.frameW * sp.scale, sp.imp.frameH * sp.scale) },
+  };
+  const patch = (shader: THREE.WebGLProgramParametersWithUniforms, lit: boolean): void => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${IMPOSTOR_VERTEX}`)
+      .replace('#include <begin_vertex>', IMPOSTOR_BODY)
+      // (Not the instance matrix again: the vertex is already placed.)
+      .replace('#include <project_vertex>', 'vec4 mvPosition = viewMatrix * modelMatrix * vec4(transformed, 1.0);\ngl_Position = projectionMatrix * mvPosition;')
+      .replace('#include <worldpos_vertex>', '#if defined( USE_SHADOWMAP ) || defined( USE_ENVMAP ) || NUM_SPOT_LIGHT_COORDS > 0\nvec4 worldPosition = modelMatrix * vec4(transformed, 1.0);\n#endif');
+    if (lit) {
+      // Lit as a rounded crown: its normal leans towards the camera and up.
+      shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(vec3(0.0, 0.8, 0.0) + normalize(cameraPosition - (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz) * 0.6);');
+      shader.vertexShader = shader.vertexShader.replace('#include <defaultnormal_vertex>', 'vec3 transformedNormal = normalMatrix * objectNormal;');
+    }
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vImpUv;')
+      .replace('#include <map_fragment>', 'vec4 sampledDiffuseColor = texture2D(map, vImpUv);\ndiffuseColor *= sampledDiffuseColor;')
+      .replace('#include <alphamap_fragment>', '');
+  };
+  const t = sp.tint ?? 1.15;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(t, t, t), alphaTest: 0.5, roughness: 0.9, side: THREE.DoubleSide, alphaToCoverage: true });
+  mat.onBeforeCompile = (s) => patch(s, true);
+  mat.customProgramCacheKey = () => 'impostor-v1';
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.5 });
+  depth.onBeforeCompile = (s) => patch(s, false);
+  depth.customProgramCacheKey = () => 'impostor-depth-v1';
+  return { mat, depth };
+}
+
+/** A tree's species: conifers up high and in the west, broadleaves below (by a hash of its index). */
+function speciesOf(trees: Float32Array, t: number): number {
+  const o = t * TREE_STRIDE;
+  const h = Math.abs(Math.sin(t * 12.9898 + trees[o]! * 0.013) * 43758.5453) % 1;
+  if (trees[o + 5]! === 0) return Math.floor(h * CONIFERS.length);
+  // Olives (Montalto's groves): the gnarled island trees.
+  if (trees[o + 5]! === 2) return CONIFERS.length + 1 + Math.floor(h * 3);
+  return CONIFERS.length + Math.floor(h * BROADLEAVES.length);
+}
+
+/**
+ * Every scattered tree, as scanned trees (Poly Haven, CC0): impostors (8 views of the full-detail
+ * tree) for all of them out to FAR, one instanced quad per species, and near the camera the
+ * broadleaves' full models (thinned leaves, simplified wood) in their place. Colliders come from a
+ * small pool that follows the player.
+ */
+export function createVegetation(physics: Physics, trees: Float32Array, heightAt: (x: number, z: number) => number): Vegetation {
   const { RAPIER, world } = physics;
   const group = new THREE.Group();
   group.name = 'vegetation';
   const count = trees.length / TREE_STRIDE;
-  const geos = treeGeometries();
-  const shadowMat = rangedMaterial(new THREE.Vector2(0, SHADOW));
-  const nearMat = rangedMaterial(new THREE.Vector2(SHADOW, NEAR));
-  const farMat = rangedMaterial(new THREE.Vector2(NEAR, FAR));
+  const kinds = Array.from({ length: count }, (_, t) => speciesOf(trees, t));
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const p = new THREE.Vector3();
+  const s = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const treeMatrix = (t: number): THREE.Matrix4 => {
+    const o = t * TREE_STRIDE;
+    const sc = trees[o + 3]!;
+    q.setFromAxisAngle(up, trees[o + 4]!);
+    // Sunk a little so the trunk meets sloping ground.
+    return m.compose(p.set(trees[o]!, trees[o + 1]! - 0.3, trees[o + 2]!), q, s.setScalar(sc));
+  };
+
+  // The understory: beside most trees (not the olives) a young tree or a shrub, 2 to 6 m off.
+  const under: number[][] = UNDERSTORY.map(() => []);
+  for (let t = 0; t < count; t++) {
+    const o = t * TREE_STRIDE;
+    if (trees[o + 5]! === 2) continue;
+    const h1 = Math.abs(Math.sin(t * 78.233 + 1.7) * 43758.5453) % 1;
+    if (h1 > 0.75) continue;
+    const h2 = Math.abs(Math.sin(t * 39.425 + 0.3) * 24634.634) % 1;
+    const a = h2 * Math.PI * 2;
+    const r = 2 + h1 * 5;
+    const x = trees[o]! + Math.cos(a) * r;
+    const z = trees[o + 2]! + Math.sin(a) * r;
+    // Saplings under the conifers, shrubs under the broadleaves.
+    const k = trees[o + 5]! === 0 ? Math.floor(h2 * 6) : 6 + Math.floor(((h2 * 7.31) % 1) * 5);
+    under[k]!.push(x, heightAt(x, z) - 0.1, z, 0.7 + h1 * 0.7, h2 * 9);
+  }
+
+  // Impostors: one instanced quad per species, every tree of it.
+  const quad = new THREE.PlaneGeometry(1, 1, 1, 4).translate(0, 0.5, 0);
+  SPECIES.forEach((sp, k) => {
+    const list: number[] = [];
+    for (let t = 0; t < count; t++) if (kinds[t] === k) list.push(t);
+    const u = k - CONIFERS.length - BROADLEAVES.length;
+    const extra = u >= 0 ? under[u]! : [];
+    if (!list.length && !extra.length) return;
+    const { mat, depth } = impostorMaterials(sp, sp.model ? NEAR : 0, u >= 0 ? FAR_UNDER : FAR);
+    const mesh = new THREE.InstancedMesh(quad, mat, list.length + extra.length / 5);
+    mesh.customDepthMaterial = depth;
+    list.forEach((t, i) => mesh.setMatrixAt(i, treeMatrix(t)));
+    for (let i = 0; i < extra.length / 5; i++) {
+      q.setFromAxisAngle(up, extra[i * 5 + 4]!);
+      mesh.setMatrixAt(list.length + i, m.compose(p.set(extra[i * 5]!, extra[i * 5 + 1]!, extra[i * 5 + 2]!), q, s.setScalar(extra[i * 5 + 3]!)));
+    }
+    mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.name = `trees-${sp.imp.variant}`;
+    group.add(mesh);
+  });
+
+  // Near models: loaded in the background, refilled round the camera.
+  const CAP = 400;
+  const near: { k: number; parts: THREE.InstancedMesh[] }[] = [];
+  const loader = new GLTFLoader();
+  SPECIES.forEach((sp, k) => {
+    if (!sp.model) return;
+    loader.load(`${import.meta.env.BASE_URL}assets/models/${sp.model}.glb`, (gltf) => {
+      // One instanced mesh per material, the variant's parts at the origin, scaled to the island.
+      const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+      gltf.scene.updateMatrixWorld(true);
+      const root = gltf.scene.children[0]!;
+      const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const g = mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld)).scale(sp.scale, sp.scale, sp.scale);
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (!byMat.has(mat)) byMat.set(mat, []);
+        byMat.get(mat)!.push(g);
+      });
+      const parts: THREE.InstancedMesh[] = [];
+      for (const [mat, geos] of byMat) {
+        mat.side = THREE.DoubleSide;
+        if (mat.alphaTest > 0 || mat.transparent) {
+          mat.transparent = false;
+          mat.alphaTest = 0.45;
+          mat.alphaToCoverage = true;
+          // Leaves: matte, a shade darker (lit from both sides they came out pale).
+          const leaf = mat as THREE.MeshStandardMaterial;
+          leaf.color.multiplyScalar(0.55);
+          leaf.normalScale.multiplyScalar(0.4);
+          leaf.envMapIntensity = 0.3;
+          leaf.roughness = 1;
+          leaf.metalness = 0;
+        }
+        const geo = mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+        const im = new THREE.InstancedMesh(geo, mat, CAP);
+        im.count = 0;
+        im.frustumCulled = false;
+        im.castShadow = true;
+        im.receiveShadow = true;
+        im.name = `tree-model-${sp.model}`;
+        group.add(im);
+        parts.push(im);
+      }
+      near.push({ k, parts });
+      lastNear.set(1e9, 0, 0);
+    });
+  });
 
   // Spatial grid (64 m cells) for near queries.
   const G = 64;
@@ -202,72 +284,7 @@ export function createVegetation(physics: Physics, trees: Float32Array): Vegetat
   const order = new Int32Array(count);
   const fill = start.slice(0, gn * gn);
   for (let t = 0; t < count; t++) order[fill[cellOf(trees[t * TREE_STRIDE]!, trees[t * TREE_STRIDE + 2]!)]++] = t;
-
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const p = new THREE.Vector3();
-  const s = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-  const col = new THREE.Color();
-  const treeMatrix = (t: number): THREE.Matrix4 => {
-    const o = t * TREE_STRIDE;
-    const sc = trees[o + 3]!;
-    q.setFromAxisAngle(up, trees[o + 4]!);
-    // Sunk a little so the trunk meets sloping ground.
-    return m.compose(p.set(trees[o]!, trees[o + 1]! - 0.3, trees[o + 2]!), q, s.set(sc, sc * (0.9 + 0.25 * ((t * 0.618) % 1)), sc));
-  };
-  const tint = (t: number): THREE.Color => {
-    const k = 0.78 + 0.4 * ((t * 0.7548) % 1);
-    return col.setRGB(k, k * (0.95 + 0.1 * ((t * 0.5698) % 1)), k * 0.92);
-  };
-
-  // Far: every tree, static, in blocks.
-  const per = Math.ceil((2 * half) / BLOCK);
-  const blocks: { mesh: THREE.InstancedMesh; cx: number; cz: number }[] = [];
-  const lists: number[][] = Array.from({ length: per * per * 2 }, () => []);
-  for (let t = 0; t < count; t++) {
-    const o = t * TREE_STRIDE;
-    const bx = Math.min(per - 1, Math.max(0, Math.floor((trees[o]! + half) / BLOCK)));
-    const bz = Math.min(per - 1, Math.max(0, Math.floor((trees[o + 2]! + half) / BLOCK)));
-    lists[(bx * per + bz) * 2 + trees[o + 5]!]!.push(t);
-  }
-  lists.forEach((list, k) => {
-    if (!list.length) return;
-    const kind = k % 2;
-    const b = Math.floor(k / 2);
-    const mesh = new THREE.InstancedMesh(geos[kind]![1]!, farMat, list.length);
-    list.forEach((t, i) => {
-      mesh.setMatrixAt(i, treeMatrix(t));
-      mesh.setColorAt(i, tint(t));
-    });
-    mesh.computeBoundingSphere();
-    mesh.matrixAutoUpdate = false;
-    mesh.name = `trees-far-${kind}`;
-    group.add(mesh);
-    blocks.push({ mesh, cx: (Math.floor(b / per) + 0.5) * BLOCK - half, cz: ((b % per) + 0.5) * BLOCK - half });
-  });
-
-  // Near: refilled around the camera; the nearest ones cast shadows.
-  const CAP = 2200;
-  const near = [shadowMat, nearMat].flatMap((mat, ring) =>
-    [0, 1].map((kind) => {
-      const mesh = new THREE.InstancedMesh(geos[kind]![0]!, mat, CAP);
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      mesh.castShadow = ring === 0;
-      mesh.receiveShadow = ring === 0;
-      mesh.name = `trees-near-${ring}-${kind}`;
-      mesh.setColorAt(0, col.setRGB(1, 1, 1));
-      group.add(mesh);
-      return mesh;
-    }),
-  );
-  const lastNear = new THREE.Vector3(1e9, 0, 0);
-  const fillNear = (cx: number, cz: number): void => {
-    const r = NEAR + 30;
-    const rs = SHADOW + 30;
-    for (const mesh of near) mesh.count = 0;
+  const around = (cx: number, cz: number, r: number, each: (t: number) => boolean | void): void => {
     const c0 = Math.max(0, Math.floor((cx - r + half) / G));
     const c1 = Math.min(gn - 1, Math.floor((cx + r + half) / G));
     const d0 = Math.max(0, Math.floor((cz - r + half) / G));
@@ -278,27 +295,27 @@ export function createVegetation(physics: Physics, trees: Float32Array): Vegetat
         for (let k = start[cell]!; k < start[cell + 1]!; k++) {
           const t = order[k]!;
           const o = t * TREE_STRIDE;
-          const d2 = (trees[o]! - cx) ** 2 + (trees[o + 2]! - cz) ** 2;
-          if (d2 > r * r) continue;
-          // Ring 0 (shadows) covers [0, 70) m, ring 1 [70, 170) m, each with 30 m of slack for
-          // the camera moving until the next refill; the shader trims each ring exactly.
-          const kind = trees[o + 5]!;
-          for (let ring = 0; ring < 2; ring++) {
-            if (ring === 0 && d2 > rs * rs) continue;
-            if (ring === 1 && d2 < (SHADOW - 30) ** 2) continue;
-            const mesh = near[ring * 2 + kind]!;
-            if (mesh.count >= CAP) continue;
-            mesh.setMatrixAt(mesh.count, treeMatrix(t));
-            mesh.setColorAt(mesh.count, tint(t));
-            mesh.count++;
-          }
+          if ((trees[o]! - cx) ** 2 + (trees[o + 2]! - cz) ** 2 > r * r) continue;
+          if (each(t) === false) return;
         }
       }
     }
-    for (const mesh of near) {
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor!.needsUpdate = true;
-    }
+  };
+
+  const lastNear = new THREE.Vector3(1e9, 0, 0);
+  const fillNear = (cx: number, cz: number): void => {
+    for (const n of near) for (const im of n.parts) im.count = 0;
+    // (A little past the impostors' edge: the camera moves up to 6 m between refills.)
+    around(cx, cz, NEAR + 8, (t) => {
+      const n = near.find((x) => x.k === kinds[t]);
+      if (!n) return;
+      const mtx = treeMatrix(t);
+      for (const im of n.parts) {
+        if (im.count >= CAP) continue;
+        im.setMatrixAt(im.count++, mtx);
+      }
+    });
+    for (const n of near) for (const im of n.parts) im.instanceMatrix.needsUpdate = true;
   };
 
   // Collider pool following the player.
@@ -311,21 +328,11 @@ export function createVegetation(physics: Physics, trees: Float32Array): Vegetat
   const lastCol = new THREE.Vector3(1e9, 0, 0);
   const fillColliders = (cx: number, cz: number): void => {
     let used = 0;
-    const r = COLLIDE_RADIUS;
-    const c0 = Math.max(0, Math.floor((cx - r + half) / G));
-    const c1 = Math.min(gn - 1, Math.floor((cx + r + half) / G));
-    const d0 = Math.max(0, Math.floor((cz - r + half) / G));
-    const d1 = Math.min(gn - 1, Math.floor((cz + r + half) / G));
-    for (let a = c0; a <= c1 && used < POOL; a++) {
-      for (let b = d0; b <= d1 && used < POOL; b++) {
-        const cell = a * gn + b;
-        for (let k = start[cell]!; k < start[cell + 1]! && used < POOL; k++) {
-          const o = order[k]! * TREE_STRIDE;
-          if ((trees[o]! - cx) ** 2 + (trees[o + 2]! - cz) ** 2 > r * r) continue;
-          pool[used++]!.setTranslation({ x: trees[o]!, y: trees[o + 1]! - 0.3, z: trees[o + 2]! }, false);
-        }
-      }
-    }
+    around(cx, cz, COLLIDE_RADIUS, (t) => {
+      if (used >= POOL) return false;
+      const o = t * TREE_STRIDE;
+      pool[used++]!.setTranslation({ x: trees[o]!, y: trees[o + 1]! - 0.3, z: trees[o + 2]! }, false);
+    });
     for (let i = used; i < POOL; i++) pool[i]!.setTranslation({ x: 0, y: -1000 - i * 4, z: 0 }, false);
   };
 
@@ -334,12 +341,8 @@ export function createVegetation(physics: Physics, trees: Float32Array): Vegetat
     count,
     update(camera, player, seconds = 0) {
       windTime.value = seconds;
-      for (const b of blocks) {
-        const dx = Math.max(Math.abs(camera.x - b.cx) - BLOCK / 2, 0);
-        const dz = Math.max(Math.abs(camera.z - b.cz) - BLOCK / 2, 0);
-        b.mesh.visible = dx * dx + dz * dz < FAR * FAR;
-      }
-      if ((camera.x - lastNear.x) ** 2 + (camera.z - lastNear.z) ** 2 > 20 * 20) {
+      // (The near models' ring is 45 m: refilled every 6 m of camera travel.)
+      if ((camera.x - lastNear.x) ** 2 + (camera.z - lastNear.z) ** 2 > 6 * 6) {
         lastNear.copy(camera);
         fillNear(camera.x, camera.z);
       }

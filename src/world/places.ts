@@ -6,6 +6,7 @@ import { PLACES, WATER_LEVEL } from './layout';
 import type { RoadLine } from './roadline';
 import { ASPHALT, DIRT, type SurfaceMap } from './surface';
 import type { Physics } from '../core/physics';
+import { drawPhoto, photo } from '../render/photo';
 
 export interface PlaceMaterials {
   plaster: THREE.MeshStandardMaterial;
@@ -29,8 +30,7 @@ export interface PlaceMaterials {
 /** A plaster wall tile: 4 m wide, 3 m tall (one floor), one window with shutters. */
 function plasterTexture(base: string): THREE.CanvasTexture {
   return canvasTexture(128, 96, (g) => {
-    g.fillStyle = base;
-    g.fillRect(0, 0, 128, 96);
+    drawPhoto(g, 'white_plaster_rough_01', 0, 0, 128, 96, base, 2, 2);
     for (let i = 0; i < 500; i++) {
       g.fillStyle = `rgba(0,0,0,${Math.random() * 0.05})`;
       g.fillRect(Math.random() * 128, Math.random() * 96, 2, 2);
@@ -71,9 +71,9 @@ export function placeMaterials(asphaltMap: THREE.Texture): PlaceMaterials {
   return {
     plaster: std({ map: plasterTexture('#e6dcc8') }),
     plaster2: std({ map: plasterTexture('#e9cfae') }),
-    roof: std({ map: stripes('#9c4a2c', '#7a3620', 3, 8) }),
-    slate: std({ map: stripes('#4a4e55', '#383b40', 2, 6) }),
-    stone: std({ map: stripes('#a7a197', '#8f897f', 2, 10) }),
+    roof: std({ map: photo('clay_roof_tiles_02', 'diff'), normalMap: photo('clay_roof_tiles_02', 'nor') }),
+    slate: std({ map: photo('roof_slates_02', 'diff'), normalMap: photo('roof_slates_02', 'nor') }),
+    stone: std({ map: photo('rustic_stone_wall', 'diff'), normalMap: photo('rustic_stone_wall', 'nor') }),
     wood: std({ map: stripes('#7a5634', '#5e4027', 2, 9) }),
     barn: std({ map: stripes('#8e2b20', '#6e2018', 2, 7) }),
     metal: std({ map: stripes('#a9adb2', '#8d9196', 3, 6), metalness: 0.5, roughness: 0.5 }),

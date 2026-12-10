@@ -14,3 +14,6 @@ art/build/
 * 2.*
 __pycache__/
 *.pyc
+# Raw downloaded CC0 assets (processed copies live in public/assets)
+art/polyhaven/
+art/impostors/
