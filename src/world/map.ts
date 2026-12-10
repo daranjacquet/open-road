@@ -139,10 +139,10 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
   lap('roads+places');
 
   // No tree in a building or a car park laid out after the trees were scattered.
-  const vegetation = createVegetation(physics, clearOf(data.trees, [...places.footprints, ...sites.footprints], 2));
+  const vegetation = createVegetation(physics, clearOf(data.trees, [...city.landmarks, ...places.footprints, ...sites.footprints], 2));
   group.add(vegetation.group);
   // Grass in relief, none in a building or car park laid out after it was painted.
-  const grass = createGrass(hm, clearGrass(hm, data.grass, [...places.footprints, ...sites.footprints], 3), terrain.heightTexture, terrain.macroNoise);
+  const grass = createGrass(hm, clearGrass(hm, data.grass, [...city.landmarks, ...places.footprints, ...sites.footprints], 3), terrain.heightTexture, terrain.macroNoise);
   group.add(grass.group);
   const water = createWater({ heights: terrain.heightTexture, cell: hm.cell, half: hm.half, verts: hm.verts });
   group.add(water.mesh);

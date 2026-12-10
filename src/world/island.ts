@@ -59,6 +59,49 @@ export const MASSIFS: Massif[] = (
   ] as Massif[]
 ).map((m) => ({ ...m, x: m.x * SCALE, z: m.z * SCALE, r: m.r * SCALE, long: m.long * SCALE }));
 
+/**
+ * A hill with a plateau on top (a hill town's): level ground over its middle (a gentle crown),
+ * then steep flanks falling to the lowlands, bent by spurs and gullies. World units.
+ */
+export interface Hill {
+  x: number;
+  z: number;
+  /** Height of the plateau's edge above the lowlands, and of the crown above that (m). */
+  h: number;
+  crown: number;
+  /** Half axes across and along (m), the axis's angle, and the plateau's share of the radius. */
+  r: number;
+  long: number;
+  angle: number;
+  plateau: number;
+}
+
+/** Montalto, the hill town in the south. */
+export const HILLS: Hill[] = [{ x: -750, z: 2250, h: 85, crown: 6, r: 560, long: 720, angle: 0.12, plateau: 0.29 }];
+
+/** Height the hills add at (x, z). */
+export function hillHeight(x: number, z: number): number {
+  let sum = 0;
+  for (const m of HILLS) {
+    const dx = x - m.x;
+    const dz = z - m.z;
+    const c = Math.cos(m.angle);
+    const s = Math.sin(m.angle);
+    const u = (dx * c + dz * s) / m.long;
+    const w = (-dx * s + dz * c) / m.r;
+    let t = Math.sqrt(u * u + w * w);
+    if (t >= 1.15) continue;
+    // Spurs and gullies down the flanks (none on the plateau).
+    t += 0.07 * fbm(x / 170, z / 170, 2, 611) * smoothstep(m.plateau, m.plateau + 0.25, t);
+    if (t >= 1) continue;
+    const k = smoothstep(1, m.plateau, t);
+    // Concave toes: the slope eases out into the plain.
+    sum += m.h * k * k * (3 - 2 * k) * 0.5 + m.h * k * 0.5;
+    if (t < m.plateau) sum += m.crown * (1 - (t / m.plateau) ** 2);
+  }
+  return sum;
+}
+
 /** Closed centripetal Catmull-Rom through the points, sampled about every `step` m. */
 export function smoothLoop(points: [number, number][], step: number): Float64Array {
   const n = points.length;
@@ -309,7 +352,7 @@ export function naturalHeight(x: number, z: number, shore: number): number {
   const k = smoothstep(30, 380, shore);
   const land = lowlandHeight(x, z, shore);
   const base = coast * (1 - k) + Math.max(coast, land) * k;
-  return base + mountainHeight(x, z) * smoothstep(0, 600, shore);
+  return base + (mountainHeight(x, z) + hillHeight(x, z)) * smoothstep(0, 600, shore);
 }
 
 /**

@@ -268,8 +268,16 @@ describe('where roads meet', () => {
         const B = roads[b]!;
         let last = -99;
         for (let i = 0; i < A.n; i++) {
-          const nn = B.nearest(A.x[i]!, A.z[i]!);
+          let nn = B.nearest(A.x[i]!, A.z[i]!);
           if (nn.dist > 1.5 || i - last < 20) continue;
+          // On to the very crossing (the closest sample), not the first within 1.5 m of it: on a
+          // street climbing even 5 % that would be a few centimetres up or down the slope.
+          while (i + 1 < A.n) {
+            const next = B.nearest(A.x[i + 1]!, A.z[i + 1]!);
+            if (next.dist >= nn.dist) break;
+            nn = next;
+            i++;
+          }
           if (!A.closed && Math.min(i, A.n - 1 - i) * A.ds < 30) continue;
           if (!B.closed && Math.min(nn.i, B.n - 1 - nn.i) * B.ds < 30) continue;
           last = i;

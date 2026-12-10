@@ -569,6 +569,17 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     // An end that lands on an earlier road is moved exactly onto its centre line and takes its
     // height there, so the two meet without a gap or a step.
     const join = (p: [number, number], among = roads): number | undefined => {
+      if (def.snap !== undefined) {
+        let best: { r: RoadLine; i: number; dist: number } | undefined;
+        for (const r of among) {
+          const near = r.nearest(p[0], p[1]);
+          if (near.dist < def.snap && (!best || near.dist < best.dist)) best = { r, i: near.i, dist: near.dist };
+        }
+        if (!best) return undefined;
+        p[0] = best.r.x[best.i]!;
+        p[1] = best.r.z[best.i]!;
+        return best.r.y[best.i]!;
+      }
       for (const r of among) {
         const near = r.nearest(p[0], p[1]);
         if (def.edge) {

@@ -30,6 +30,13 @@ export interface RoadDef {
   guardrails?: boolean;
   /** Street lamps on the outside of hairpins and along the valley side (a lit mountain pass). */
   lamps?: boolean;
+  /** Paved in stone setts (an old town's streets): no markings, the stones right up to the walls. */
+  setts?: boolean;
+  /**
+   * An end lands on the NEAREST earlier road within this many metres (default: the first within
+   * 45 m): for a tight network of streets, where several roads pass within 45 m of an end.
+   */
+  snap?: number;
   /** Surface: asphalt (default) or a gravel track (no markings, dirt grip). */
   surface?: RoadSurface;
   /**
@@ -222,20 +229,28 @@ export class RoadLine {
       // Never across a highway or its slip roads on the level (the checks catch any that does).
       if ((o.def.lanes ?? 1) >= 2 || o.def.edge) continue;
       let prev = 0;
+      let prevOff = 0;
       for (let i = margin; i < this.n - margin; i++) {
         const near = o.nearest(this.x[i]!, this.z[i]!);
         if (near.dist > o.def.width || (i >= bore[0] && i <= bore[1])) {
           prev = 0;
           continue;
         }
-        const k = near.i;
-        const side = Math.sign((this.x[i]! - o.x[k]!) * o.leftX(k) + (this.z[i]! - o.z[k]!) * o.leftZ(k)) || 1;
+        const off = (this.x[i]! - o.x[near.i]!) * o.leftX(near.i) + (this.z[i]! - o.z[near.i]!) * o.leftZ(near.i);
+        const side = Math.sign(off) || 1;
         if (prev && side !== prev) {
+          // The very crossing, between this sample and the last: this road's sample nearer to it
+          // and the other road's sample there (on a street that climbs, one sample out is a few
+          // centimetres up or down).
+          const t = prevOff / (prevOff - off);
+          const ci = t < 0.5 ? i - 1 : i;
+          const k = o.nearest(this.x[i - 1]! + (this.x[i]! - this.x[i - 1]!) * t, this.z[i - 1]! + (this.z[i]! - this.z[i - 1]!) * t).i;
           const nearEnd = !o.closed && Math.min(k, o.n - 1 - k) * o.ds < 20;
           const underground = o.tunnel !== null && k >= o.tunnel[0] - 2 && k <= o.tunnel[1] + 2;
-          if (!nearEnd && !underground && !o.bridge[k] && Math.abs(o.y[k]! - o.ground[k]!) < 3.5) out.push({ i, other: o, k });
+          if (!nearEnd && !underground && !o.bridge[k] && Math.abs(o.y[k]! - o.ground[k]!) < 3.5) out.push({ i: ci, other: o, k });
         }
         prev = side;
+        prevOff = off;
       }
     }
     return out;
@@ -502,20 +517,27 @@ export class RoadLine {
       box(smoothRadius);
     }
     this.pinEnds(60);
-    // Back onto the crossings, the offset fading out on either side.
-    for (const c of cross) {
-      const d = c.y - y[c.i]!;
-      const k = Math.max(1, Math.round(Math.max(40, Math.abs(d) * 22) / ds));
-      for (let j = -k; j <= k; j++) {
-        const i = c.i + j;
-        if (i >= 0 && i < n) y[i] = y[i]! + d * (1 - smoothstep(0, 1, Math.abs(j) / k));
+    // Back onto the crossings, the offset fading out on either side (never as far as the next
+    // crossing: in a town's streets they come every few tens of metres).
+    const fadeOnto = (): void => {
+      for (const c of cross) {
+        const d = c.y - y[c.i]!;
+        let k = Math.max(1, Math.round(Math.max(40, Math.abs(d) * 22) / ds));
+        for (const o of cross) if (o !== c) k = Math.min(k, Math.max(2, Math.floor(Math.abs(o.i - c.i) * 0.5)));
+        for (let j = -k; j <= k; j++) {
+          const i = c.i + j;
+          if (i >= 0 && i < n) y[i] = y[i]! + d * (1 - smoothstep(0, 1, Math.abs(j) / k));
+        }
       }
-    }
+    };
+    fadeOnto();
     lift = 0;
     gLimit = full;
     limit();
     box(4);
     keepBeside();
+    // (What the last smoothing moved off them: a few centimetres.)
+    if (cross.length > 1) fadeOnto();
     for (let i = 0; i < n; i++) if (y[i]! < floors[i]!) y[i] = floors[i]!;
     for (let i = 0; i < n; i++) this.bridge[i] = !def.noBridges && y[i]! - ground[i]! > BRIDGE_FILL ? 1 : 0;
     if (straight) {

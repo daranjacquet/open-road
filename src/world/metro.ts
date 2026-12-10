@@ -10,6 +10,8 @@ export interface Metro {
   group: THREE.Group;
   /** Moves the train (seconds since the start). */
   update(t: number): void;
+  /** Where the piers stand (x, z): nothing else may grow there. */
+  piers: [number, number][];
 }
 
 /** Deck above the road beside it (m), deck width, spacing of the piers (m). */
@@ -178,6 +180,7 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
 
   // ---- piers: a column and a cap under the deck, where they stand clear of the roads ----
   const piers: THREE.Matrix4[] = [];
+  const pierAt: [number, number][] = [];
   const caps: THREE.Matrix4[] = [];
   const clear = (x: number, z: number): boolean => roads.every((r) => r.nearest(x, z).dist > r.def.width / 2 + 3);
   let last = -1e9;
@@ -189,6 +192,7 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
     const yaw = Math.atan2(f.tx, f.tz);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     piers.push(new THREE.Matrix4().compose(new THREE.Vector3(f.x, (foot + top) / 2, f.z), q, new THREE.Vector3(1, top - foot, 1)));
+    pierAt.push([f.x, f.z]);
     caps.push(new THREE.Matrix4().compose(new THREE.Vector3(f.x, top - 0.6, f.z), q, new THREE.Vector3(1, 1, 1)));
     solid(RAPIER.ColliderDesc.cylinder((top - foot) / 2, 1).setTranslation(f.x, (foot + top) / 2, f.z));
   }
@@ -321,5 +325,5 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
     }
   };
   update(0);
-  return { group, update };
+  return { group, update, piers: pierAt };
 }

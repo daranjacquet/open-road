@@ -458,6 +458,14 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     im.castShadow = true;
     details.add(im);
   }
+  // ---- the elevated metro along the waterfront (no street tree in one of its piers) ----
+  const metro = buildMetro(physics, roads, (x, z) => hm.heightAt(x, z));
+  if (metro) group.add(metro.group);
+  const piers = metro?.piers ?? [];
+  for (let k = trees.length - 1; k >= 0; k--) {
+    const [x, z] = trees[k]!;
+    if (piers.some(([px, pz]) => (px - x) ** 2 + (pz - z) ** 2 < 4.5 * 4.5)) trees.splice(k, 1);
+  }
   const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.3, 3, 8), new THREE.MeshStandardMaterial({ color: 0x5a4030, roughness: 1 }), trees.length);
   const crownMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.4, 1), new THREE.MeshStandardMaterial({ color: 0x3f6e33, roughness: 1, flatShading: true }), trees.length);
   trees.forEach(([x, z, y, s], k) => {
@@ -578,9 +586,6 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   fur.finish(physics);
   details.add(fur.group);
 
-  // ---- the elevated metro along the waterfront ----
-  const metro = buildMetro(physics, roads, (x, z) => hm.heightAt(x, z));
-  if (metro) group.add(metro.group);
 
   // Traffic-light cycle: the through roads (A) and the streets running into them (B) take turns.
   const on = (mat: THREE.MeshBasicMaterial, lit: boolean, hex: number): void => {
@@ -601,6 +606,8 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
 
   const square = (x: number, z: number, h: number): [number, number][] => [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]];
   const landmarks = [...plan.twins.map(([x, z]) => square(x, z, 31.7)), ...(plan.landmark ? [square(...plan.landmark, 21)] : [])];
+  // The metro's piers: no forest tree or grass there either.
+  for (const [x, z] of piers) landmarks.push(square(x, z, 2.5));
   if (plan.carPark) {
     const [x0, z0, x1, z1] = plan.carPark;
     landmarks.push([[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);

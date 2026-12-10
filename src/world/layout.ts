@@ -10,6 +10,7 @@
  *   south       drift circuit, port              south-east  the city on the bay, marina, lighthouse
  */
 import { SCALE, SEA_LEVEL } from './island';
+import { GATES, townStreets } from './hilltown-plan';
 import type { RoadDef } from './roadline';
 import type { TrackDef } from './track';
 
@@ -562,6 +563,62 @@ export const ROADS: RoadDef[] = [
     sections: [[0, 'gravel']],
     plan: { grade: 0.09, hairpin: 14 },
     points: [[-2327, 84], [-2693, -470]],
+  },
+
+  // ---- Montalto, the hill town in the south (hilltown-plan.ts), and the roads up to it -------------
+  // (Last of all: the network above was planned without them, and stays as it was.)
+  ...townStreets(),
+  {
+    // From the island highway (the foothills rally's interchange, its south roundabout) across the
+    // plain and up the north flank in hairpins to the north gate.
+    id: 'montalto',
+    name: 'Montalto road',
+    width: 7,
+    maxGrade: 0.09,
+    smoothing: 40,
+    guardrails: true,
+    ramps: 'start',
+    via: 'rally-south',
+    snap: 12,
+    plan: { grade: 0.075, cell: 10, turn: 100, hairpin: 18, gap: 45, meander: 10 },
+    points: [[-930, 1335], [-760, 1640], [...GATES.north]],
+  },
+  {
+    // Out of the south gate, down the south flank and across the coastal plain to the coast road.
+    id: 'montalto-coast',
+    name: 'Montalto road',
+    width: 6.5,
+    maxGrade: 0.1,
+    smoothing: 36,
+    guardrails: true,
+    snap: 12,
+    plan: { grade: 0.08, cell: 10, turn: 100, hairpin: 18, gap: 45, meander: 12 },
+    points: [[...GATES.south], [-650, 2760], [-619, 3130]],
+  },
+  {
+    // From the west gate down to the plain and across it to the Grand Prix circuit's road.
+    id: 'montalto-west',
+    name: 'Montalto road',
+    width: 6.5,
+    maxGrade: 0.1,
+    smoothing: 36,
+    guardrails: true,
+    snap: 12,
+    plan: { grade: 0.08, cell: 10, turn: 100, hairpin: 18, gap: 45, meander: 14 },
+    points: [[...GATES.west], [-1480, 2150], [-1737, 1440]],
+  },
+  {
+    // From the east gate down across the north-east flank, then east over the plain (north of the
+    // drift circuit) to the coast road outside the city.
+    id: 'montalto-east',
+    name: 'Montalto road',
+    width: 6.5,
+    maxGrade: 0.1,
+    smoothing: 36,
+    guardrails: true,
+    snap: 12,
+    plan: { grade: 0.08, cell: 10, turn: 140, hairpin: 18, gap: 45 },
+    points: [[...GATES.east], [-170, 1990], [470, 2140], [704, 2509]],
   },
 ];
 

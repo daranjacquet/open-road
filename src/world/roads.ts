@@ -172,6 +172,8 @@ export interface RoadMaterials {
   highway: THREE.MeshStandardMaterial;
   /** City streets: asphalt with pavements (a kerb and slabs) instead of verges. */
   street: THREE.MeshStandardMaterial;
+  /** An old town's streets: stone setts from wall to wall. */
+  setts: THREE.MeshStandardMaterial;
   /** Guard rail posts, and the concrete safety barrier. */
   post: THREE.MeshStandardMaterial;
   barrier: THREE.MeshStandardMaterial;
@@ -248,10 +250,11 @@ normal = normalize(normal + (viewMatrix * vec4(gDetailN, 0.0)).xyz);`,
  * that go to grass at their outer edge, so the road runs into the land rather than lying on it.
  * Each vertex carries `aRoad` = (offset from the centre line, half width), in metres.
  */
-function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = false): THREE.MeshStandardMaterial {
+function asphaltDetail(mat: THREE.MeshStandardMaterial, key: string, urban = false, setts = false): THREE.MeshStandardMaterial {
   const ground = groundDetail();
   mat.name = key;
   if (urban) mat.defines = { URBAN: '' };
+  if (setts) mat.defines = { SETTS: '' };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms['uGround'] = { value: ground.shade };
     shader.uniforms['uGroundSlope'] = { value: ground.slope };
@@ -306,6 +309,23 @@ float aRough = 1.0;`,
   verge = mix(slab, vec3(0.64, 0.63, 0.6) * (0.9 + 0.2 * gShade.g), kerb);
   grassy = 0.0;
 #endif
+#ifdef SETTS
+  // Stone setts in staggered rows (about 14 cm), each stone its own shade, sunk joints between
+  // them; from a few metres away only their mottling.
+  {
+    vec2 q = w / 0.14;
+    q.x += 0.5 * mod(floor(q.y), 2.0);
+    vec2 cell = floor(q);
+    vec2 f = abs(fract(q) - 0.5);
+    float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+    float near = 1.0 - smoothstep(6.0, 20.0, gDist);
+    float jnt = (1.0 - smoothstep(0.36, 0.47, max(f.x, f.y))) ;
+    vec3 stone = vec3(0.42, 0.4, 0.37) * mix(1.0, 0.8 + 0.4 * h, near) * (0.88 + 0.24 * gPatch.g) * (0.92 + 0.16 * gShade.b);
+    asphalt = mix(stone * 0.55, stone, mix(1.0, jnt, near));
+    onRoad = 1.0;
+    paint = 0.0;
+  }
+#endif
   diffuseColor.rgb = mix(verge, asphalt, onRoad);
   // Older asphalt is rougher and greyer, newer and repaired darker and closer; paint is smooth.
   aRough = mix(1.0, mix(0.88 + 0.12 * age, 0.82, paint), onRoad);
@@ -334,12 +354,13 @@ export function roadMaterials(): RoadMaterials {
     rail: new THREE.MeshStandardMaterial({ color: 0xc4c9ce, roughness: 0.32, metalness: 0.75, side: THREE.DoubleSide }),
     highway: asphaltDetail(new THREE.MeshStandardMaterial({ map: highwayTexture(), roughness: 0.82 }), 'highway'),
     street: asphaltDetail(new THREE.MeshStandardMaterial({ map: roadTexture(true), roughness: 0.9 }), 'street', true),
+    setts: asphaltDetail(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), 'setts', false, true),
     post: new THREE.MeshStandardMaterial({ color: 0x8d9298, roughness: 0.5, metalness: 0.6 }),
     barrier: new THREE.MeshStandardMaterial({ color: 0xd6d2c6, roughness: 0.75, vertexColors: true }),
     lamp: new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffb050, emissiveIntensity: 1.6, roughness: 0.4 }),
   };
   // Seen from underneath (a ditch, under an embankment's edge), a road is solid, never a window.
-  for (const k of ['asphalt', 'plain', 'gravel', 'highway', 'street'] as const) m[k].side = THREE.DoubleSide;
+  for (const k of ['asphalt', 'plain', 'gravel', 'highway', 'street', 'setts'] as const) m[k].side = THREE.DoubleSide;
   return m;
 }
 
@@ -592,7 +613,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
         }
       }
       const gravel = kind === 'gravel';
-      const paved = highway ? mats.highway : isCityStreet(road.def.id) ? mats.street : road.def.lines === false ? mats.plain : mats.asphalt;
+      const paved = highway ? mats.highway : road.def.setts ? mats.setts : isCityStreet(road.def.id) ? mats.street : road.def.lines === false ? mats.plain : mats.asphalt;
       pieces.push({ geo: pieceGeometry(road, a, b, surfaceY, folded, clip, gravel), mat: gravel ? mats.gravel : paved });
       const col = pieceCollider(physics, body, road, a, b, surfaceY);
       // Gravel is open ground for the tyres: its grip comes from the surface map (dirt).
