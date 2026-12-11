@@ -126,16 +126,24 @@ export class GameCar {
           return c;
         };
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map(fade) : fade(mesh.material);
+        // After the water (renderOrder 2), or the sea, drawn later, would cover the see-through car.
+        this.ghostOrder.set(mesh, mesh.renderOrder);
+        mesh.renderOrder = 5;
       } else {
         const orig = this.ghostMats.get(mesh);
         if (!orig) return;
         for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
         mesh.material = orig;
+        mesh.renderOrder = this.ghostOrder.get(mesh) ?? 0;
       }
     });
-    if (!on) this.ghostMats.clear();
+    if (!on) {
+      this.ghostMats.clear();
+      this.ghostOrder.clear();
+    }
   }
   private readonly ghostMats = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  private readonly ghostOrder = new Map<THREE.Mesh, number>();
 
   /** Off the map while the player flies: no body in the world, nothing drawn. */
   get stowed(): boolean {
