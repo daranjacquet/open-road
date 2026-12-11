@@ -51,6 +51,8 @@ export const ACTIONS = [
   { id: 'nextVehicle', label: 'Véhicule suivant', context: 'all', keys: ['KeyV'] },
   { id: 'garage', label: 'Garage', context: 'all', keys: ['KeyG'] },
   { id: 'teleport', label: 'Lieu suivant', context: 'all', keys: ['KeyT'] },
+  { id: 'saveSpawn', label: 'Enregistrer le point de spawn ici', context: 'all', keys: ['KeyK'] },
+  { id: 'goSpawn', label: 'Aller au point de spawn', context: 'all', keys: ['KeyJ'] },
   { id: 'map', label: 'Carte', context: 'all', keys: ['KeyN'] },
   { id: 'mute', label: 'Couper le son', context: 'all', keys: ['KeyM'] },
   { id: 'board', label: "Monter dans l'avion / en descendre", context: 'all', keys: ['Enter'] },

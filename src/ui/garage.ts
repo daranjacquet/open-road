@@ -25,6 +25,26 @@ function saveTune(id: string, t: Tune): void {
   }
 }
 
+const MINE_KEY = (id: string): string => `open-road:presets:${id}`;
+
+/** The player's own named setups for a car. */
+function loadMine(id: string): Record<string, Partial<Tune>> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MINE_KEY(id)) ?? '{}') as unknown;
+    return raw && typeof raw === 'object' ? (raw as Record<string, Partial<Tune>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMine(id: string, presets: Record<string, Partial<Tune>>): void {
+  try {
+    localStorage.setItem(MINE_KEY(id), JSON.stringify(presets));
+  } catch {
+    /* storage unavailable: presets last for this session */
+  }
+}
+
 /**
  * Garage panel (lil-gui): car choice, ready-made setups and every setting, applied live and saved
  * per car.
@@ -41,6 +61,9 @@ export class Garage {
   /** Power before the last change (torque is scaled with it). */
   private lastPower = 0;
   private followGearing = true;
+  /** The player's presets for the current car, listed in their own folder. */
+  private readonly mine: GUI;
+  private readonly form = { name: '' };
 
   constructor(
     private getCar: () => GameCar,
@@ -62,6 +85,11 @@ export class Garage {
     for (const name of Object.keys(PRESETS)) {
       presets.add({ [name]: () => this.preset(name) }, name).name(name === 'Stock' ? 'Stock (factory)' : name === 'Track' ? 'Track (grip)' : name === 'Rally' ? 'Rally (gravel and drift)' : name);
     }
+
+    // The player's own setups, per car (the numbers are the car's own: power, mass, tyres).
+    this.mine = gui.addFolder('Mes presets');
+    this.mine.add(this.form, 'name').name('Nom');
+    this.mine.add({ save: () => this.saveMine() }, 'save').name('Enregistrer le réglage actuel');
 
     const t = this.tune;
     const num = (folder: GUI, key: TuneKey, name: string, min: number, max: number, step: number): Controller => {
@@ -153,6 +181,7 @@ export class Garage {
 
     for (const f of gui.folders) f.close();
     presets.open();
+    this.mine.open();
     gui.close();
     this.attach();
     this.giveKeysBack();
@@ -214,7 +243,57 @@ export class Garage {
     const stock = stockTune(car.def.cfg);
     for (const r of this.ranged) r.c.max(r.max(stock));
     car.applyTune(this.tune);
+    this.listMine();
     this.refresh();
+  }
+
+  private saveMine(): void {
+    const id = this.getCar().def.id;
+    const all = loadMine(id);
+    let name = this.form.name.trim();
+    if (!name) {
+      let n = Object.keys(all).length + 1;
+      while (all[`Réglage ${n}`]) n++;
+      name = `Réglage ${n}`;
+    }
+    all[name] = { ...this.tune };
+    saveMine(id, all);
+    this.form.name = '';
+    this.listMine();
+    this.refresh();
+  }
+
+  private loadMine(name: string): void {
+    const car = this.getCar();
+    const saved = loadMine(car.def.id)[name];
+    if (!saved) return;
+    Object.assign(this.tune, stockTune(car.def.cfg), saved);
+    // The preset's final drive is the one it was saved with.
+    this.followGearing = false;
+    this.changed();
+  }
+
+  private deleteMine(name: string): void {
+    const id = this.getCar().def.id;
+    const all = loadMine(id);
+    delete all[name];
+    saveMine(id, all);
+    this.listMine();
+  }
+
+  /** One line per saved preset: load it, or delete it. */
+  private listMine(): void {
+    // The name field and the save button stay; the preset lines are rebuilt.
+    for (const c of this.mine.controllers.slice(2)) c.destroy();
+    const names = Object.keys(loadMine(this.getCar().def.id));
+    if (names.length === 0) {
+      this.mine.add({ none: 'aucun pour cette voiture' }, 'none').name('Enregistrés').disable();
+      return;
+    }
+    for (const name of names) {
+      this.mine.add({ load: () => this.loadMine(name) }, 'load').name(`▶ ${name}`);
+      this.mine.add({ del: () => this.deleteMine(name) }, 'del').name(`✕ supprimer « ${name} »`);
+    }
   }
 
   /** Show the vehicle actually in use in the menu: the aircraft, or the car (after a refused or failed swap). */

@@ -1,3 +1,4 @@
+import { bindings } from './core/bindings';
 import * as THREE from 'three';
 import { GameAudio } from './audio/audio';
 import { Input } from './core/input';
@@ -120,6 +121,14 @@ async function boot(): Promise<void> {
   game.garage = garage;
   garage.gui.add({ repair: () => game.repair() }, 'repair').name('Repair (F)');
   const go = garage.gui.addFolder('Go to (T)');
+  const goSpawn = go.add({ go: () => game.goToSpawn() }, 'go');
+  const saveSpawn = go.add({ save: () => game.saveSpawn() }, 'save');
+  const spawnNames = (): void => {
+    goSpawn.name(`★ Point de spawn (${bindings.label('goSpawn')})`);
+    saveSpawn.name(`★ Enregistrer le spawn ici (${bindings.label('saveSpawn')})`);
+  };
+  spawnNames();
+  bindings.onChange(spawnNames);
   for (const loc of map.locations) go.add({ [loc.name]: () => game.teleport(loc) }, loc.name);
   go.close();
   const gfx = garage.gui.addFolder('Graphics');

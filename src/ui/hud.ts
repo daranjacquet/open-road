@@ -22,6 +22,8 @@ const carHelp = (): string =>
     `${L('nextVehicle')} véhicule suivant`,
     `${L('garage')} garage`,
     `${L('teleport')} lieu suivant`,
+    `${L('saveSpawn')} enregistrer le spawn`,
+    `${L('goSpawn')} aller au spawn`,
     `${L('map')} carte`,
     `${L('noclip')} no clip`,
     `${L('mute')} son`,

@@ -66,7 +66,21 @@ const _w = new THREE.Vector3();
  * The running game: cars, fixed-step simulation, per-frame systems and rendering. `main.ts` builds
  * the pieces and hands them over; everything that happens each frame lives here.
  */
+const SPAWN_KEY = 'open-road.spawn';
+type Spawn = { x: number; y: number; z: number; yaw: number };
+
+function loadSpawn(): Spawn | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SPAWN_KEY) ?? 'null') as Spawn | null;
+    return s && [s.x, s.y, s.z, s.yaw].every(Number.isFinite) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
 export class Game {
+  /** The player's own spawn point (J/K by default). */
+  private spawn: Spawn | null = null;
   player: GameCar;
   /** Parked cars to crash into. */
   readonly dummies: GameCar[];
@@ -386,6 +400,36 @@ export class Game {
     return hit ? Math.max(y - 1, from - hit.timeOfImpact) : y;
   }
 
+  /** Keep where the car is (and which way it faces) as the player's own spawn point, between visits. */
+  saveSpawn(): void {
+    if (this.mode === 'plane') {
+      this.d.hud.toast("Descendez de l'avion pour enregistrer un point de spawn", 1800);
+      return;
+    }
+    const v = this.player.vehicle;
+    const t = v.body.translation();
+    const q = v.body.rotation();
+    const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+    const spawn = { x: t.x, y: t.y - 0.6, z: t.z, yaw };
+    try {
+      localStorage.setItem(SPAWN_KEY, JSON.stringify(spawn));
+    } catch {
+      /* private mode: kept for this visit */
+    }
+    this.spawn = spawn;
+    this.d.hud.toast(`Point de spawn enregistré · ${bindings.label('goSpawn')} pour y revenir`, 2000);
+  }
+
+  /** Go to the player's spawn point, if one was saved. */
+  goToSpawn(): void {
+    const s = this.spawn ?? loadSpawn();
+    if (!s) {
+      this.d.hud.toast(`Aucun point de spawn · ${bindings.label('saveSpawn')} pour en enregistrer un`, 2000);
+      return;
+    }
+    this.teleport({ name: 'Point de spawn', ...s });
+  }
+
   nextLocation(): void {
     const locs = this.d.map.locations;
     this.locIndex = (this.locIndex + 1) % locs.length;
@@ -518,6 +562,13 @@ export class Game {
     if (input.hit('nextVehicle')) this.nextCar();
     if (input.hit('teleport')) this.nextLocation();
     if (input.hit('map')) this.d.hud.toggleMap();
+    this.spawnKeys();
+  }
+
+  private spawnKeys(): void {
+    const input = this.d.input;
+    if (input.hit('saveSpawn')) this.saveSpawn();
+    if (input.hit('goSpawn')) this.goToSpawn();
   }
 
   /** The aircraft blew up numerically, fell out of the world, flew off the map or ditched. */
@@ -672,6 +723,7 @@ export class Game {
       if (input.hit('garage')) this.garage.toggle();
       if (input.hit('map')) this.d.hud.toggleMap();
       if (input.hit('teleport')) this.nextLocation();
+      this.spawnKeys();
       return;
     }
     if (input.hit('board') && this.canBoard()) this.boardPlane();
@@ -688,6 +740,7 @@ export class Game {
     if (input.hit('repair')) this.repair();
     if (input.hit('teleport')) this.nextLocation();
     if (input.hit('map')) this.d.hud.toggleMap();
+    this.spawnKeys();
     if (input.hit('shiftUp') && v.manual) v.shiftUp();
     if (input.hit('shiftDown') && v.manual) v.shiftDown();
   }
@@ -997,6 +1050,8 @@ export class Game {
       teleport: (l: Location) => this.teleport(l),
       repairCar: () => this.repair(),
       toggleNoclip: () => this.toggleNoclip(),
+      saveSpawn: () => this.saveSpawn(),
+      goToSpawn: () => this.goToSpawn(),
       noclipMove: this.noclipMove,
     };
     // Live views of state that changes (the player car is replaced on a swap).
