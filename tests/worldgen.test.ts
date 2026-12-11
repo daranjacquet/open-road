@@ -75,6 +75,22 @@ describe('world generation', () => {
     }
   });
 
+  it('keeps the circuits and their run-off flat even where a road passes close by', () => {
+    const { hm } = world;
+    for (const def of [RACE, DRIFT]) {
+      const line = new TrackLine(def);
+      for (let i = 0; i < line.n; i += 2) {
+        for (const off of [-1, -0.5, 0, 0.5, 1].map((f) => f * (def.width / 2 + def.runoff))) {
+          const x = line.x[i]! + line.leftX(i) * off;
+          const z = line.z[i]! + line.leftZ(i) * off;
+          // Only a road's own ground (an access road at a gate) may differ.
+          if (world.roads.some((r) => r.nearest(x, z).dist < r.def.width / 2 + 6)) continue;
+          expect(Math.abs(hm.heightAt(x, z) - (def.y ?? 0)), `${def.id} ${x.toFixed(0)}, ${z.toFixed(0)}`).toBeLessThan(0.05);
+        }
+      }
+    }
+  });
+
   it('never lets the ground poke through the asphalt, junctions included', () => {
     const { hm } = world;
     const surfaces = roadSurfaces(world.roads);

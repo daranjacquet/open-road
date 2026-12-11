@@ -554,7 +554,10 @@ export class Vehicle {
     if (this.assists.tc && this.s.throttleCmd > 0.05) {
       let maxK = 0;
       for (let i = 0; i < 4; i++) if (this.drivenShare[i]! > 0) maxK = Math.max(maxK, wheels[i]!.slipAssist * Math.sign(totalRatio(cfg.gearbox, gs.gear) || 1));
-      const s = lerp(tcScale(maxK, 0.15 + 0.85 * held), 1, this.s.donut);
+      // A gear against the car's motion (R while rolling forward): spinning the wheels the other
+      // way is the point, traction control stays out of it.
+      const against = vLong * Math.sign(totalRatio(cfg.gearbox, gs.gear)) < -1;
+      const s = against ? 1 : lerp(tcScale(maxK, 0.15 + 0.85 * held), 1, this.s.donut);
       if (s < 1) this.tcActive = true;
       throttleScale *= s;
     }
@@ -607,13 +610,17 @@ export class Vehicle {
     // and letting go "kicks" the clutch (a drift entry, not a stall).
     const declutch = ratio !== 0 && input.handbrake > 0.1;
     // Clutch slips at launch: the engine flares towards launchRpm instead of lugging at wheel speed.
-    const cs = ratio === 0 ? 0 : 1 - smoothstep(2, 7, Math.abs(vLong));
+    // A gear against the car's motion (reverse while still rolling forward, or first while rolling
+    // back): the clutch slips as at a launch, so the engine spins the wheels the other way and the
+    // car slows on its own tyres.
+    const against = ratio !== 0 && vLong * Math.sign(ratio) < -1;
+    const cs = ratio === 0 ? 0 : against ? 1 : 1 - smoothstep(2, 7, Math.abs(vLong));
     let targetRpm: number;
     if (ratio === 0 || declutch) {
       targetRpm = eng.idleRpm + throttleCmd * (eng.redlineRpm - eng.idleRpm) * 0.6;
     } else {
       const launch = lerp(eng.idleRpm, eng.launchRpm, throttleEff);
-      targetRpm = lerp(coupledRpm, Math.max(coupledRpm, launch), cs);
+      targetRpm = against ? launch : lerp(coupledRpm, Math.max(coupledRpm, launch), cs);
     }
     targetRpm = Math.max(targetRpm, eng.idleRpm);
     this.rpm += (targetRpm - this.rpm) * damp(1 / 0.05, dt);
@@ -643,7 +650,11 @@ export class Vehicle {
     // wheels drag the engine the wrong way, so no engine braking pushes the car on.
     if (crank < 0 && ratio * vLong < 0) crank = 0;
     const shifting = gs.shiftTimer > 0;
-    const wheelTorqueTotal = shifting || ratio === 0 || declutch ? 0 : crank * ratio * gb.efficiency;
+    // Against the motion the wheels spin freely: no drive past the engine's redline at the wheels.
+    let spinBack = 0;
+    if (against) for (let i = 0; i < 4; i++) if (this.drivenShare[i]! > 0) spinBack = Math.max(spinBack, wheels[i]!.omega * Math.sign(ratio));
+    const overspun = against && spinBack * absRatio * RADS_TO_RPM > eng.redlineRpm;
+    const wheelTorqueTotal = shifting || ratio === 0 || declutch || overspun ? 0 : crank * ratio * gb.efficiency;
     this.s.driveForce = wheelTorqueTotal / R;
     this.s.reflected = ratio === 0 || declutch ? 0 : (eng.inertia * absRatio * absRatio * (1 - cs)) / Math.max(nDriven, 1);
 

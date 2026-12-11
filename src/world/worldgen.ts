@@ -90,6 +90,52 @@ function flattenTrack(hm: Heightmap, def: TrackDef): void {
 }
 
 /**
+ * After the roads: a road passing close to a circuit banks its verge up into the run-off, and that
+ * ground then shows through the asphalt (only up close, where the terrain is drawn at full detail).
+ * Level the track, its run-off and a margin back to the circuit's height, leaving the roads' own
+ * ground (and a few metres round it) alone.
+ */
+function relevelTrack(hm: Heightmap, def: TrackDef, roads: RoadLine[]): void {
+  const line = new TrackLine(def);
+  const y = def.y ?? 0;
+  const r = def.width / 2 + def.runoff + 3;
+  const reach = r + 8;
+  const near = roads.filter((q) => {
+    for (let i = 0; i < line.n; i += 10) if (q.nearest(line.x[i]!, line.z[i]!).dist < reach + q.def.width / 2 + 20) return true;
+    return false;
+  });
+  const w = new Map<number, number>();
+  for (let i = 0; i < line.n; i += 3) {
+    const cx = line.x[i]!;
+    const cz = line.z[i]!;
+    const ix0 = Math.max(0, Math.floor((cx - reach + hm.half) / hm.cell));
+    const ix1 = Math.min(hm.n, Math.ceil((cx + reach + hm.half) / hm.cell));
+    const iz0 = Math.max(0, Math.floor((cz - reach + hm.half) / hm.cell));
+    const iz1 = Math.min(hm.n, Math.ceil((cz + reach + hm.half) / hm.cell));
+    for (let ix = ix0; ix <= ix1; ix++) {
+      const dx = hm.coord(ix) - cx;
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const dz = hm.coord(iz) - cz;
+        const d = Math.hypot(dx, dz);
+        if (d > reach) continue;
+        const v = 1 - smoothstep(r, reach, d);
+        const k = hm.index(ix, iz);
+        if (v > (w.get(k) ?? 0)) w.set(k, v);
+      }
+    }
+  }
+  for (const [k, v] of w) {
+    const iz = k % hm.verts;
+    const ix = (k - iz) / hm.verts;
+    const x = hm.coord(ix);
+    const z = hm.coord(iz);
+    let keep = 1;
+    for (const q of near) keep = Math.min(keep, smoothstep(q.def.width / 2 + 2, q.def.width / 2 + 6, q.nearest(x, z).dist));
+    hm.heights[k] = hm.heights[k]! + (y - hm.heights[k]!) * v * keep;
+  }
+}
+
+/**
  * The reservoir: a bowl below its surface, banks rising to just above it all round (gently, over
  * up to 140 m, so a low saddle becomes a natural-looking bank), except on the north side where the
  * dam closes the valley: there the bank is only the dam's width and the valley floor stays below.
@@ -746,6 +792,8 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
   lap('roads');
   const roadEdge = carveRoads(hm, roads, inStartPad);
   raiseIslands(hm, roads);
+  relevelTrack(hm, RACE, roads);
+  relevelTrack(hm, DRIFT, roads);
   lap('carve');
   return { hm, roads, roadEdge };
 }

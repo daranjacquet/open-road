@@ -78,10 +78,18 @@ export class Input {
     return had;
   }
 
+  /** Any of these keys held now. */
+  held(...codes: string[]): boolean {
+    return this.key(...codes);
+  }
+
   private key(...codes: string[]): boolean {
     for (const c of codes) if (this.down.has(c)) return true;
     return false;
   }
+
+  /** Keyboard steering speed (x): how fast A/D turn the wheel (pause menu setting). */
+  steerSpeed = 1;
 
   sample(dt: number): DriveInput {
     const o = this.out;
@@ -93,7 +101,7 @@ export class Input {
 
     // Keyboard smoothing: gentle pedal ramps, steering that eases in and returns quickly.
     const steerRate = tSteer === 0 ? 6 : Math.sign(tSteer) !== Math.sign(this.steer) && this.steer !== 0 ? 9 : 3.4;
-    this.steer = moveToward(this.steer, tSteer, steerRate * dt);
+    this.steer = moveToward(this.steer, tSteer, steerRate * this.steerSpeed * dt);
     this.throttle += (tThrottle - this.throttle) * damp(14, dt);
     this.brake += (tBrake - this.brake) * damp(14, dt);
     let steer = this.steer;

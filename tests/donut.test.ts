@@ -51,8 +51,20 @@ describe('manual reverse', () => {
     expect(car.speedKmh).toBeGreaterThan(20);
     while (car.gear > -1) car.shiftDown();
     expect(car.gear).toBe(-1);
+    // The driven wheels turn backwards at once, though the car still rolls forward.
+    drive(physics, car, 0.5, () => ({ throttle: 1 }));
+    expect(car.vLong).toBeGreaterThan(2);
+    const back = car.wheels.filter((w) => w.omega < -1).length;
+    expect(back).toBeGreaterThanOrEqual(2);
     drive(physics, car, 8, () => ({ throttle: 1 }));
     expect(car.gear).toBe(-1);
     expect(car.vLong).toBeLessThan(-2);
+    // And the other way: first gear while rolling back spins the wheels forwards.
+    car.shiftUp();
+    car.shiftUp();
+    expect(car.gear).toBe(1);
+    drive(physics, car, 0.4, () => ({ throttle: 1 }));
+    expect(car.vLong).toBeLessThan(0);
+    expect(car.wheels.filter((w) => w.omega > 1).length).toBeGreaterThanOrEqual(2);
   });
 });

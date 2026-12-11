@@ -64,6 +64,11 @@ export class Minimap {
     });
   }
 
+  /** Show or hide the small map in the corner. */
+  setVisible(on: boolean): void {
+    this.small.style.display = on ? '' : 'none';
+  }
+
   get isOpen(): boolean {
     return this.open;
   }

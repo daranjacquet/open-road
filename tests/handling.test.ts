@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CARS } from '../src/game/catalog';
-import { applyTune, curvePeaks, PRESETS, stockTune } from '../src/vehicle/tuning';
+import { applyTune, curvePeaks, PRESETS, stockTune, suggestFinalDrive } from '../src/vehicle/tuning';
 import type { Vehicle } from '../src/vehicle/Vehicle';
 import type { VehicleConfig } from '../src/vehicle/types';
 import { makeSim } from './helpers/sim';
@@ -79,7 +79,32 @@ describe('garage setups', () => {
     expect(pk.torque).toBeLessThan(900);
   });
 
-  it('ride height, track width and camber change the car', async () => {
+  it('the power slider sets the engine: a 50 hp car is slow, more power goes faster', async () => {
+    const cfg = CARS[0]!.cfg;
+    const stock = stockTune(cfg);
+    const top: Record<number, number> = {};
+    for (const hp of [50, stock.power, stock.power * 2]) {
+      // Torque scaled with power, as the garage does.
+      const t = { ...stock, power: hp, torque: Math.round((stock.torque * hp) / stock.power) };
+      t.finalDrive = suggestFinalDrive(cfg, t);
+      const c = applyTune(cfg, t);
+      // Never more than the asked-for power at any revs, low torque included.
+      const pk = curvePeaks(c.engine.torqueCurve, c.engine.redlineRpm);
+      expect(pk.power / 745.7).toBeLessThan(hp * 1.03);
+      expect(pk.power / 745.7).toBeGreaterThan(hp * 0.95);
+      // A low-power engine with the stock torque is still held to its power.
+      const lowTorque = curvePeaks(applyTune(cfg, { ...stock, power: hp }).engine.torqueCurve, c.engine.redlineRpm);
+      expect(lowTorque.power / 745.7).toBeLessThan(hp * 1.03);
+      const sim = await makeSim(c);
+      drive(sim.physics, sim.car, 60, () => ({ throttle: 1 }));
+      top[hp] = sim.car.speedKmh;
+    }
+    const [low, mid, high] = Object.keys(top).map(Number).sort((a, b) => a - b).map((k) => top[k]!);
+    expect(low!).toBeLessThan(mid! * 0.75);
+    expect(high!).toBeGreaterThan(mid! * 1.1);
+  }, 60_000);
+
+    it('ride height, track width and camber change the car', async () => {
     const cfg = CARS[0]!.cfg;
     const low = await makeSim(applyTune(cfg, { ...stockTune(cfg), rideHeight: -5, trackFront: 10, camberFront: -4 }));
     const std = await makeSim(cfg);

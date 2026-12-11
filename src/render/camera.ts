@@ -43,6 +43,10 @@ export class CameraRig {
   shake = 0;
   /** Mouse orbit around the car (right button held), on top of the chase direction. */
   orbitYaw = 0;
+  /** Pause menu settings: mouse orbit speed (x), up/down inverted, field of view offset (deg). */
+  mouseSensitivity = 1;
+  invertY = false;
+  fovOffset = 0;
   orbitPitch = 0;
   /** Distance multiplier (mouse wheel). */
   zoom = 1;
@@ -88,8 +92,8 @@ export class CameraRig {
     });
     window.addEventListener('mousemove', (e) => {
       if (!this.dragging) return;
-      this.orbitYaw -= e.movementX * 0.006;
-      this.orbitPitch = clamp(this.orbitPitch + e.movementY * 0.005, -0.25, 1.1);
+      this.orbitYaw -= e.movementX * 0.006 * this.mouseSensitivity;
+      this.orbitPitch = clamp(this.orbitPitch + e.movementY * 0.005 * this.mouseSensitivity * (this.invertY ? -1 : 1), -0.25, 1.1);
       this.idle = 0;
     });
     el.addEventListener(
@@ -167,9 +171,9 @@ export class CameraRig {
       this.camera.position.z += (Math.random() - 0.5) * this.shake;
       this.shake *= Math.exp(-7 * dt);
     }
-    const fov = this.airMode === 'cockpit' ? 72 : lerp(60, 70, clamp(speed / 90, 0, 1));
+    const fov = (this.airMode === 'cockpit' ? 72 : lerp(60, 70, clamp(speed / 90, 0, 1))) + this.fovOffset;
     if (Math.abs(this.camera.fov - fov) > 0.05) {
-      this.camera.fov = clamp(this.camera.fov + (fov - this.camera.fov) * damp(4, Math.max(dt, 0)), 40, 90);
+      this.camera.fov = clamp(this.camera.fov + (fov - this.camera.fov) * damp(4, Math.max(dt, 0)), 40, 110);
       this.camera.updateProjectionMatrix();
     }
   }
@@ -250,9 +254,9 @@ export class CameraRig {
       this.shake *= Math.exp(-7 * dt);
     }
 
-    const fov = lerp(62, 82, clamp(speed / 60, 0, 1));
+    const fov = lerp(62, 82, clamp(speed / 60, 0, 1)) + this.fovOffset;
     if (Math.abs(this.camera.fov - fov) > 0.05) {
-      this.camera.fov = clamp(this.camera.fov + (fov - this.camera.fov) * damp(4, Math.max(dt, 0)), 40, 90);
+      this.camera.fov = clamp(this.camera.fov + (fov - this.camera.fov) * damp(4, Math.max(dt, 0)), 40, 110);
       this.camera.updateProjectionMatrix();
     }
   }

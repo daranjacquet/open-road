@@ -160,7 +160,7 @@ export class GameAudio {
       limiter.attack.value = 0.003;
       limiter.release.value = 0.2;
       this.master = ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.6;
+      this.master.gain.value = this.muted ? 0 : 0.6 * this.vol;
       this.master.connect(limiter).connect(ctx.destination);
 
       this.noiseBuf = this.makeNoise(2);
@@ -501,7 +501,28 @@ export class GameAudio {
 
   toggleMute(): void {
     this.muted = !this.muted;
-    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6, this.ctx.currentTime, 0.05);
+    this.applyGain();
+  }
+
+  /** Master volume, 0..1 (pause menu). */
+  get volume(): number {
+    return this.vol;
+  }
+  set volume(v: number) {
+    this.vol = Math.min(Math.max(v, 0), 1);
+    this.applyGain();
+  }
+  private vol = 1;
+
+  /** Silence everything while the game is paused (the sound context stops). */
+  setPaused(paused: boolean): void {
+    if (!this.ctx) return;
+    if (paused) void this.ctx.suspend();
+    else void this.ctx.resume();
+  }
+
+  private applyGain(): void {
+    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6 * this.vol, this.ctx.currentTime, 0.05);
   }
 
   /** Queue an impact; played (merged) from `update` so a 100 ms crash is one big sound, not 100 clicks. */

@@ -8,7 +8,7 @@ import { Minimap } from './minimap';
 
 // Letters in brackets are key positions (QWERTY names): the help shows what the player's keyboard
 // has printed there (A/E rather than Q/E on an AZERTY keyboard).
-const CAR_HELP = '[W]/[S] gas, brake, reverse &middot; [A]/[D] steer (turn the car in the air too) &middot; Space handbrake &middot; [Q]/[E] shift (manual) &middot; [F] repair &middot; [G] garage &middot; [T] teleport &middot; [N] map &middot; right-drag camera &middot; [R] flip &middot; Shift+[R] reset &middot; [C] camera &middot; [V] next vehicle (cars, then the aircraft) &middot; [B] targets &middot; [M] mute';
+const CAR_HELP = '[W]/[S] gas, brake, reverse &middot; [A]/[D] steer (turn the car in the air too) &middot; Space handbrake &middot; [Q]/[E] shift (manual) &middot; [F] repair &middot; [G] garage &middot; [T] teleport &middot; [N] map &middot; right-drag camera &middot; [R] flip &middot; Shift+[R] reset &middot; [C] camera &middot; [V] next vehicle (cars, then the aircraft) &middot; [B] targets &middot; [X] no clip &middot; [M] mute &middot; Esc pause';
 const PLANE_HELP = '[S]/[W] pitch up, down &middot; [A]/[D] roll &middot; [Q]/[E] rudder (pivots at a standstill) &middot; Shift/Ctrl throttle (afterburner past 85&nbsp;%) &middot; Space wheel brakes / air brake &middot; Enter get out (stopped) &middot; [C] view &middot; [V] next vehicle &middot; [B] boost/stock engine &middot; [H] arcade/simulation &middot; right-drag camera &middot; [F] repair &middot; [R] back to runway 27 &middot; [T] teleport &middot; [N] map &middot; [M] mute';
 
 /** Minimal driving HUD: speed, gear, rpm bar, assist lights. Updated at ~20 Hz. */
@@ -173,6 +173,23 @@ export class Hud {
 
   toggleMap(): void {
     this.minimap?.toggle();
+  }
+
+  get mapOpen(): boolean {
+    return this.minimap?.isOpen ?? false;
+  }
+
+  /** Key names in brackets ("[W] / [S]") as the player's keyboard shows them (Z/S on AZERTY). */
+  keys(text: string): string {
+    return text.replace(/\[([A-Z])\]/g, (_m, l: string) => this.labels.get(l) ?? l);
+  }
+
+  /** Pause menu: show or hide the key help line and the minimap. */
+  setHelpVisible(on: boolean): void {
+    this.help.style.display = on ? '' : 'none';
+  }
+  setMinimapVisible(on: boolean): void {
+    this.minimap?.setVisible(on);
   }
 
   /** A short message in the middle of the screen. */

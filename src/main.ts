@@ -18,6 +18,7 @@ import { BUILDING_PHOTOS, preloadPhotos } from './render/photo';
 import { warmUp } from './render/warmup';
 import { Garage, PLANE_ID } from './ui/garage';
 import { Hud } from './ui/hud';
+import { PauseMenu } from './ui/pause';
 import { surfaceLookup } from './world/ground';
 import { createMap } from './world/map';
 import { loadWorldData } from './world/worlddata';
@@ -100,7 +101,8 @@ async function boot(): Promise<void> {
   mark('rig+audio');
 
   const env = new Environment(gs, physics);
-  const game = new Game({ physics, gs, map, input: new Input(), rig, hud, audio, debug, resolution, env, onFatal: showFatal });
+  const input = new Input();
+  const game = new Game({ physics, gs, map, input, rig, hud, audio, debug, resolution, env, onFatal: showFatal });
   mark('cars-built');
   hud.attachMap(map.overview, map.locations, (loc) => game.teleport(loc));
 
@@ -156,6 +158,27 @@ async function boot(): Promise<void> {
     if (!records._closed) showRecords();
   }, 2000);
   records.close();
+
+  // Pause menu (Esc): resume, repair, no clip, places, and the control, display and sound settings.
+  new PauseMenu({
+    setPaused: (p) => (game.paused = p),
+    repair: () => game.repair(),
+    respawn: () => game.respawnPlayer(),
+    toggleNoclip: () => game.toggleNoclip(),
+    noclipOn: () => game.noclipOn,
+    openGarage: () => {
+      if (garage.gui._closed) garage.toggle();
+    },
+    teleport: (loc) => game.teleport(loc),
+    locations: map.locations,
+    hud,
+    audio,
+    input,
+    rig,
+    resolution,
+    post: gs.post,
+    env,
+  });
 
   status('Preparing graphics…');
   const gpu = await warmUp(gs.renderer, gs.scene, gs.camera, gs.scene);

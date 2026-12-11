@@ -20,6 +20,7 @@ import { CARS, carById } from './catalog';
 import { buildParkedAircraft, F16, GameAircraft, PARKED } from './GameAircraft';
 import { GameCar, IDLE } from './GameCar';
 import { RaceSystem } from './race';
+import { NoClip, type NoClipMove } from './noclip';
 import { maskPaint, Traffic } from './traffic';
 
 /** Full cars kept ready for the traffic's wrecks, by model (saloons are the most common). */
@@ -75,6 +76,9 @@ export class Game {
   paused = false;
   /** Driving the car, or flying the aircraft (the car waits where it was left). */
   mode: 'car' | 'plane' = 'car';
+  /** No clip: the player's car flies as a ghost through everything (X). */
+  private noclip!: NoClip;
+  private readonly noclipMove: NoClipMove = { forward: 0, turn: 0, up: 0, fast: false };
   /** The aircraft, once its model has loaded. */
   plane: GameAircraft | null = null;
   /** The pilot's commands this frame (in the aircraft). */
@@ -177,6 +181,7 @@ export class Game {
   private swapping = false;
 
   constructor(deps: GameDeps) {
+    this.noclip = new NoClip(deps.physics);
     this.d = deps;
     const { physics, gs } = deps;
     this.player = new GameCar(physics, gs.scene, carById(Game.savedCarId()), SPAWN.x, SPAWN.z, SPAWN.yaw, undefined, deps.map.heightAt(SPAWN.x, SPAWN.z));
@@ -307,6 +312,7 @@ export class Game {
    * takes over where the current one is, at its speed and heading; the one left behind goes home.
    */
   nextCar(): void {
+    this.leaveNoclip();
     if (this.mode === 'plane') {
       this.swapCar(CARS[0]!.id).catch((err) => console.error('[swapCar]', err));
       return;
@@ -356,6 +362,7 @@ export class Game {
       return;
     }
     if (this.mode === 'plane') this.leavePlane(false);
+    this.leaveNoclip();
     // Fallen towers stand again (and their rubble goes) whenever you go somewhere.
     this.d.map.city.skyscrapers.rebuild();
     // On whatever is there (a road over the pad, a bridge deck), never inside it.
@@ -577,7 +584,8 @@ export class Game {
       // In a tunnel the car drives through the hillside's heightfield (its walls and road hold it).
       const p = c.vehicle.body.translation();
       c.vehicle.setTerrainContact(!this.d.map.inTunnel(p.x, p.y, p.z));
-      c.fixedUpdate(FIXED_DT, driving ? this.inputFor(c, cmd) : IDLE);
+      if (c === this.player && this.noclip.active) this.noclip.step(c.vehicle, FIXED_DT, this.noclipMove);
+      else c.fixedUpdate(FIXED_DT, driving ? this.inputFor(c, cmd) : IDLE);
     }
     const plane = this.plane;
     plane?.fixedUpdate(FIXED_DT, driving ? PARKED : this.flightCmd);
@@ -652,6 +660,19 @@ export class Game {
       this.planeKeys();
       return;
     }
+    if (input.pressed('KeyX')) this.toggleNoclip();
+    if (this.noclip.active) {
+      const m = this.noclipMove;
+      m.forward = (input.held('KeyW', 'ArrowUp') ? 1 : 0) - (input.held('KeyS', 'ArrowDown') ? 1 : 0);
+      m.turn = (input.held('KeyA', 'ArrowLeft') ? 1 : 0) - (input.held('KeyD', 'ArrowRight') ? 1 : 0);
+      m.up = (input.held('Space', 'KeyE') ? 1 : 0) - (input.held('ControlLeft', 'ControlRight', 'KeyQ') ? 1 : 0);
+      m.fast = input.held('ShiftLeft', 'ShiftRight');
+      if (input.pressed('KeyC')) this.d.rig.cycle();
+      if (input.pressed('KeyG')) this.garage.toggle();
+      if (input.pressed('KeyN')) this.d.hud.toggleMap();
+      if (input.pressed('KeyT')) this.nextLocation();
+      return;
+    }
     if (input.pressed('Enter') && this.canBoard()) this.boardPlane();
     const v = this.player.vehicle;
     if (input.pressed('Shift+KeyR')) {
@@ -668,6 +689,38 @@ export class Game {
     if (input.pressed('KeyN')) this.d.hud.toggleMap();
     if (input.pressed('KeyE') && v.manual) v.shiftUp();
     if (input.pressed('KeyQ') && v.manual) v.shiftDown();
+  }
+
+  /** Back on the road nearby, upright (Shift+R). */
+  respawnPlayer(): void {
+    if (this.mode !== 'car') return;
+    this.leaveNoclip();
+    this.player.respawn();
+    this.parked = true;
+  }
+
+  /** No clip on or off (in a car only). */
+  toggleNoclip(): void {
+    if (this.mode !== 'car') return;
+    if (this.noclip.active) {
+      this.leaveNoclip();
+      this.d.hud.toast('Driving again');
+    } else {
+      this.noclip.enter(this.player.vehicle);
+      this.race.reset();
+      this.d.hud.toast(this.d.hud.keys('No clip: [W]/[S] fly, [A]/[D] turn, Space/Ctrl up/down, Shift fast · [X] to drive'), 4000);
+    }
+  }
+
+  get noclipOn(): boolean {
+    return this.noclip.active;
+  }
+
+  private leaveNoclip(): void {
+    if (!this.noclip.active) return;
+    this.noclip.exit(this.player.vehicle, (x, z) => this.d.physics.groundHeight(x, z));
+    this.parked = true;
+    this.rememberSafe();
   }
 
   /** Reset any car whose state went non-finite (a physics blow-up must never freeze the game). */
@@ -732,10 +785,13 @@ export class Game {
 
     // Off the edge of the world or into the lake: back to the last spot on the ground, repaired.
     const pt = this.player.vehicle.body.translation();
-    if (map.isOutside(pt.x, pt.y, pt.z)) this.backToSafety('Out of the map - back on the road');
+    if (this.noclip.active) {
+      // A ghost may fly anywhere, under water and under ground included (but not off the map).
+      if (Math.abs(pt.x) > LIMIT || Math.abs(pt.z) > LIMIT) this.toggleNoclip();
+    } else if (map.isOutside(pt.x, pt.y, pt.z)) this.backToSafety('Out of the map - back on the road');
     else if (map.inWater(pt.x, pt.y + 0.4, pt.z)) this.backToSafety('Splash! Back on dry land');
     else this.rememberSafe();
-    if (!flying) this.race.update(pt.x, pt.z, this.simTime);
+    if (!flying && !this.noclip.active) this.race.update(pt.x, pt.z, this.simTime);
     this.lap('race');
 
     const vh = gs.renderer.domElement.clientHeight;
@@ -936,6 +992,8 @@ export class Game {
       swapCar: (id: string) => this.swapCar(id),
       teleport: (l: Location) => this.teleport(l),
       repairCar: () => this.repair(),
+      toggleNoclip: () => this.toggleNoclip(),
+      noclipMove: this.noclipMove,
     };
     // Live views of state that changes (the player car is replaced on a swap).
     Object.defineProperties(api, {

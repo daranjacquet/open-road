@@ -38,6 +38,8 @@ export class Garage {
   private readonly choice: { car: string };
   private readonly ranged: { c: Controller; max: (stock: Tune) => number }[] = [];
   private readonly info: { power: string };
+  /** Power before the last change (torque is scaled with it). */
+  private lastPower = 0;
   private followGearing = true;
 
   constructor(
@@ -239,6 +241,9 @@ export class Garage {
     // The gearing follows the power and the drag (a stronger engine or a slipperier body reaches a higher top speed instead of
     // hitting the rev limiter in top gear), until the final drive is set by hand.
     if (key === 'finalDrive') this.followGearing = false;
+    // Torque follows power (same engine, scaled): 50 hp with the stock torque would still pull
+    // like the stock engine through the mid range.
+    if (key === 'power' && this.lastPower > 0) this.tune.torque = Math.max(20, Math.round((this.tune.torque * this.tune.power) / this.lastPower));
     if ((key === 'power' || key === 'drag') && this.followGearing) this.tune.finalDrive = suggestFinalDrive(car.def.cfg, this.tune);
     car.applyTune(this.tune);
     saveTune(car.def.id, this.tune);
@@ -249,6 +254,7 @@ export class Garage {
     const e = this.getCar().vehicle.cfg.engine;
     const pk = curvePeaks(e.torqueCurve, e.redlineRpm);
     this.info.power = `${Math.round(pk.power / 745.7)} hp @ ${pk.powerRpm} rpm, ${Math.round(pk.torque)} N m`;
+    this.lastPower = this.tune.power;
     this.gui.controllersRecursive().forEach((c) => c.updateDisplay());
   }
 }

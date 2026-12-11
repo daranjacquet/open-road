@@ -169,20 +169,30 @@ function round(v: number, digits: number): number {
 /** Engine curve reshaped to a target peak torque (low and mid range) and peak power (top end). */
 export function reshapeCurve(base: VehicleConfig['engine'], torque: number, powerHp: number, redline: number): [number, number][] {
   const stretch = redline / base.redlineRpm;
-  const stretched = base.torqueCurve.map(([r, t]) => [r * stretch, t] as [number, number]);
+  const coarse = base.torqueCurve.map(([r, t]) => [r * stretch, t] as [number, number]);
+  // Every 200 rpm, so capping the power at each point also holds between them.
+  const r0c = coarse[0]![0];
+  const r1c = Math.max(coarse[coarse.length - 1]![0], redline);
+  const stretched: [number, number][] = [];
+  for (let r = r0c; r < r1c + 100; r += 200) stretched.push([Math.min(r, r1c), interpTable(coarse, Math.min(r, r1c))]);
   const pk = curvePeaks(stretched, redline);
   const sLow = torque / Math.max(pk.torque, 1);
   const r0 = pk.torqueRpm;
   const r1 = Math.max(pk.powerRpm, r0 + 500);
   const shaped = (sHigh: number): [number, number][] =>
     stretched.map(([r, t]) => [r, t * (sLow + (sHigh - sLow) * smoothstep(r0, r1, r))] as [number, number]);
+  // Neither more torque than asked for anywhere, nor more power than asked for at any revs: a
+  // 50 hp setup is a 50 hp engine all the way up, whatever its torque.
+  const powerW = powerHp * HP;
+  const capped = (sHigh: number): [number, number][] =>
+    shaped(sHigh).map(([r, t]) => [r, Math.min(t, torque, powerW / Math.max((r * Math.PI) / 30, 1))] as [number, number]);
   // The top-end scale that gives the asked-for peak power (power is monotonic in it).
   let sHigh = sLow;
-  for (let i = 0; i < 6; i++) {
-    const p = curvePeaks(shaped(sHigh), redline).power;
-    sHigh = clamp(sHigh * ((powerHp * HP) / Math.max(p, 1)), 0.2, 6);
+  for (let i = 0; i < 8; i++) {
+    const p = curvePeaks(capped(sHigh), redline).power;
+    sHigh = clamp(sHigh * (powerW / Math.max(p, 1)), 0.05, 30);
   }
-  return shaped(sHigh);
+  return capped(sHigh);
 }
 
 /** Build the physics configuration for a setup. `base` is never modified. */
