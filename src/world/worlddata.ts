@@ -10,6 +10,7 @@ import { paintGround } from './paint';
 import { RoadLine, type RoadLineData } from './roadline';
 import { scatterTrees } from './vegetation-scatter';
 import { planCity, type CityPlan } from './cityplan';
+import { fetchRelief, type Relief } from './blendermap';
 import { generateWorld } from './worldgen';
 
 export interface WorldData {
@@ -27,7 +28,8 @@ export interface WorldData {
   city: CityPlan;
 }
 
-export function buildWorldData(): WorldData {
+/** Build the world over the relief drawn in Blender, if there is one (see `fetchRelief`). */
+export function buildWorldData(relief?: Relief): WorldData {
   const times: Record<string, number> = {};
   let t = performance.now();
   const lap = (name: string): void => {
@@ -35,7 +37,7 @@ export function buildWorldData(): WorldData {
     times[name] = Math.round(now - t);
     t = now;
   };
-  const world = generateWorld(times);
+  const world = generateWorld(times, { relief });
   lap('terrain');
   const cover = paintGround(world.hm, world.roadEdge, world.roads);
   lap('cover');
@@ -67,7 +69,7 @@ export function loadWorldData(): Promise<WorldData> {
     const fallback = (why: unknown): void => {
       console.warn('[world] Worker unavailable, building on the main thread.', why);
       worker?.terminate();
-      resolve(buildWorldData());
+      void fetchRelief().then((relief) => resolve(buildWorldData(relief)));
     };
     try {
       worker = new Worker(new URL('./worldgen.worker.ts', import.meta.url), { type: 'module' });
@@ -81,5 +83,7 @@ export function loadWorldData(): Promise<WorldData> {
       else resolve(e.data);
     };
     worker.onerror = (e) => fallback(e.message);
+    // (Fetched here: the file's address is relative to the page, not to the worker's script.)
+    void fetchRelief().then((relief) => worker.postMessage(relief ?? null, relief ? [relief.heights.buffer as ArrayBuffer] : []));
   });
 }

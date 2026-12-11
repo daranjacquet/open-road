@@ -17,3 +17,7 @@ __pycache__/
 # Raw downloaded CC0 assets (processed copies live in public/assets)
 art/polyhaven/
 art/impostors/
+
+# Blender map: the working file and what it is made from (npm run map:blend)
+art/map/source/
+art/map/*.blend

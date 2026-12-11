@@ -2,12 +2,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { CITY_AREA, corners, planCity, WALK, type CityPlan } from '../src/world/cityplan';
 import { WATER_LEVEL } from '../src/world/layout';
 import { generateWorld, type World } from '../src/world/worldgen';
+import { readRelief } from './helpers/map';
 
 describe('the city on the bay', () => {
   let world: World;
   let plan: CityPlan;
   beforeAll(() => {
-    world = generateWorld();
+    world = generateWorld(undefined, { relief: readRelief() });
     plan = planCity(world.roads, world.hm);
   }, 120_000);
 

@@ -7,6 +7,7 @@ import { erode, naturalHeight, ShoreField } from './island';
 import { CELL, CELLS, DRIFT, NO_ROADS, PADS, padDistance, padInset, RACE, RESERVOIR, reservoirDistance, ROADS, WATER_LEVEL, WORLD_SIZE, type Pad } from './layout';
 import { smoothstep } from './noise';
 import { carveRoads, ISLAND, RoadLine, type RoadDef } from './roadline';
+import { reliefField, type Relief } from './blendermap';
 import { BAKED_ROUTES } from './routes.baked';
 import { planRoute, relax } from './routeplan';
 import { TrackLine, type TrackDef } from './track';
@@ -194,9 +195,9 @@ function routeCost(roads: RoadLine[]): (x: number, z: number) => number {
 
 /**
  * The natural relief on an 8 m grid, its steepest faces eroded to scree slopes (no ground steeper
- * than about 27 degrees), read back bilinearly.
+ * than about 27 degrees). The grid Blender's map starts from (`npm run map:source`).
  */
-function naturalField(size: number, shore: ShoreField): (x: number, z: number) => number {
+export function naturalRelief(size: number, shore: ShoreField = new ShoreField(size)): Relief {
   const step = 8;
   const n = Math.ceil(size / step) + 1;
   const half = size / 2;
@@ -206,19 +207,7 @@ function naturalField(size: number, shore: ShoreField): (x: number, z: number) =
   // Erosion leaves flat scree faces with sharp crests and toes: a few binomial blurs round them
   // (about 25 m), so every slope swells and eases out.
   blur(v, n, 4);
-  const max = n - 1.0001;
-  return (x, z) => {
-    let gx = (x + half) / step;
-    let gz = (z + half) / step;
-    gx = gx < 0 ? 0 : gx > max ? max : gx;
-    gz = gz < 0 ? 0 : gz > max ? max : gz;
-    const i = Math.floor(gx);
-    const j = Math.floor(gz);
-    const fx = gx - i;
-    const fz = gz - j;
-    const o = i * n + j;
-    return (v[o]! + (v[o + n]! - v[o]!) * fx) * (1 - fz) + (v[o + 1]! + (v[o + n + 1]! - v[o + 1]!) * fx) * fz;
-  };
+  return { n, step, heights: v };
 }
 
 /** An interchange's layout (m): roundabouts' centres out from the highway's centre line, their radius. */
@@ -447,6 +436,8 @@ export interface GenerateOptions {
   planned?: Record<string, [number, number][]>;
   /** Only these roads (by id; all by default): an empty list gives the bare land, for design work. */
   only?: string[];
+  /** The natural relief drawn in Blender (blendermap.ts), in place of the generated one. */
+  relief?: Relief;
 }
 
 /** Generate the whole terrain and the road network. */
@@ -459,12 +450,10 @@ export function generateWorld(times?: Record<string, number>, opts: GenerateOpti
     t0 = now;
   };
   const hm = new Heightmap(CELLS, CELL);
-  const shore = new ShoreField(hm.size);
-  lap('shore');
   // The relief is smooth (no detail finer than ~250 m): sampled on an 8 m grid, read bilinearly.
-  const low = naturalField(hm.size, shore);
+  const low = reliefField(opts.relief ?? naturalRelief(hm.size));
   hm.fill(low);
-  lap('fill');
+  lap('relief');
 
   for (const p of PADS) {
     const c = p.rect ? [(p.rect[0] + p.rect[2]) / 2, (p.rect[1] + p.rect[3]) / 2] : [p.disc![0], p.disc![1]];

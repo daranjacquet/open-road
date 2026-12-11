@@ -13,6 +13,8 @@
     "test": "vitest run",
     "models": "node scripts/build-models.mjs",
     "bake:routes": "BAKE=1 vitest run tests/routes-baked.test.ts",
+    "map:source": "MAP_SOURCE=1 vitest run tests/blender-map.test.ts",
+    "map:blend": "npm run map:source && blender -b --factory-startup -P art/map/create_map.py",
     "lint": "eslint .",
     "check": "npm run lint && npm run typecheck && npm test"
   },

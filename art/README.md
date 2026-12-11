@@ -49,3 +49,7 @@ The first cars were modelled entirely by Python scripts (control cage, subdivisi
 - The hard collision core, the outline boxes and the crumple-ray grids live in `src/vehicle/cars/<id>.json`, not in the model.
 
 When the game loads a car, it bakes each mesh to the chassis frame, re-centres it on its pivot and merges everything that does not move on its own into the nearest part that does, per material.
+
+## The map (relief and roads)
+
+Drawn in Blender over the generated island: `npm run map:blend` creates `map/open-road-map.blend`, `map/export_map.py` (inside it) exports the changes to the game. Guide (in French): `../docs/BLENDER-MAP.md`.

@@ -11,6 +11,7 @@
  */
 import { SCALE, SEA_LEVEL } from './island';
 import { GATES, townStreets } from './hilltown-plan';
+import { applyMapRoads } from './blendermap';
 import type { RoadDef } from './roadline';
 import type { TrackDef } from './track';
 
@@ -163,9 +164,10 @@ export const DRIFT: TrackDef = {
 /**
  * The road network, in world metres. Order matters: a road that starts or ends on an earlier one
  * takes its height there (junctions are always at an earlier road's waypoint, so they are exactly
- * on it). The highway comes first; a road marked `ramps` meets it at an interchange.
+ * on it). The highway comes first; a road marked `ramps` meets it at an interchange. As planned
+ * here: `ROADS` below has the roads redrawn or added in Blender laid over (blendermap.ts).
  */
-export const ROADS: RoadDef[] = [
+export const PLANNED_ROADS: RoadDef[] = [
   {
     // Round the island, half a kilometre inland: gentle grades, viaducts over the valleys, two
     // lanes each way, interchanges (no junction on it is a plain crossroads).
@@ -724,6 +726,9 @@ export const ROADS: RoadDef[] = [
     points: [[-8, -2820], [-120, -2990], [-164, -3152]],
   },
 ];
+
+/** The road network: the plan, with the roads redrawn or added in Blender. */
+export const ROADS: RoadDef[] = applyMapRoads(PLANNED_ROADS);
 
 // ---- places -------------------------------------------------------------------------------------------
 

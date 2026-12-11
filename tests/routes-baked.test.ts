@@ -1,14 +1,17 @@
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { ROADS } from '../src/world/layout';
 import { BAKED_ROUTES } from '../src/world/routes.baked';
 import { generateWorld } from '../src/world/worldgen';
+import { readRelief } from './helpers/map';
 
 describe('baked road layouts', () => {
   // Three minutes: planning every road takes about 30 s here but went past 60 s on a busy GitHub
   // runner, which failed a deploy on 10 December 2026.
   it('match a fresh plan over the terrain (npm run bake:routes rewrites them)', () => {
     const planned: Record<string, [number, number][]> = {};
-    generateWorld(undefined, { replan: true, planned });
+    // Over the relief the game uses (Blender's, if the map has one).
+    generateWorld(undefined, { replan: true, planned, relief: readRelief() });
     if (process.env.BAKE) {
       const body = Object.entries(planned)
         .map(([id, pts]) => `  '${id}': [\n${pts.map((p) => `    [${p[0]}, ${p[1]}],`).join('\n')}\n  ],`)
@@ -21,9 +24,12 @@ describe('baked road layouts', () => {
     }
     // Within a millimetre: the last bits of the floating-point maths differ between machines (the
     // CI runs on another CPU and OS than the bake).
-    expect(Object.keys(planned).sort()).toEqual(Object.keys(BAKED_ROUTES).sort());
+    // (A road redrawn in Blender is no longer planned: its baked layout, if any, is left unused.)
+    expect(Object.keys(planned).sort()).toEqual(ROADS.filter((d) => d.plan).map((d) => d.id).sort());
     for (const [id, pts] of Object.entries(planned)) {
-      const baked = BAKED_ROUTES[id]!;
+      const baked = BAKED_ROUTES[id];
+      expect(baked, `${id} is baked (npm run bake:routes)`).toBeDefined();
+      if (!baked) continue;
       expect(pts.length, id).toBe(baked.length);
       let worst = 0;
       pts.forEach((p, k) => (worst = Math.max(worst, Math.abs(p[0] - baked[k]![0]), Math.abs(p[1] - baked[k]![1]))));

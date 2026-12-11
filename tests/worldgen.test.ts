@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createPhysics, FIXED_DT, GROUP, groups } from '../src/core/physics';
 import { CARS } from '../src/game/catalog';
 import { GameCar } from '../src/game/GameCar';
+import { readRelief } from './helpers/map';
 import { loadModels } from './helpers/models';
 import { Vehicle } from '../src/vehicle/Vehicle';
 import { DRIFT, LIMIT, NO_ROADS, PADS, RACE, RESERVOIR, reservoirDistance, WATER_LEVEL } from '../src/world/layout';
@@ -16,13 +17,13 @@ import { generateWorld, type World } from '../src/world/worldgen';
 let world: World;
 beforeAll(() => {
   const t0 = performance.now();
-  world = generateWorld();
+  world = generateWorld(undefined, { relief: readRelief() });
   console.log('world generated in', (performance.now() - t0).toFixed(0), 'ms');
 }, 60_000);
 
 describe('world generation', () => {
   it('is deterministic', () => {
-    const again = generateWorld();
+    const again = generateWorld(undefined, { relief: readRelief() });
     let diff = 0;
     for (let i = 0; i < again.hm.heights.length; i += 97) diff = Math.max(diff, Math.abs(again.hm.heights[i]! - world.hm.heights[i]!));
     expect(diff).toBe(0);
