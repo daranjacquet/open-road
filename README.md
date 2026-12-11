@@ -25,12 +25,15 @@ A browser driving sandbox built around **realistic car physics and crash damage*
 | Brake, then reverse | `S` / `Down` | left trigger |
 | Steer | `A` `D` / `Left` `Right` | left stick |
 | Handbrake (also presses the clutch) | `Space` | `A` or `X` |
-| Shift up / down (manual gearbox) | `E` / `Q` | `RB` / `LB` |
+| Shift up / down (manual gearbox; reverse and first can be picked while rolling) | `E` / `Q` | `RB` / `LB` |
+| Pause menu (resume, settings) | `Esc` | |
 | Garage (setups and settings) | `G` | |
 | Turn the car in the air (pitch with W/S, roll with A/D) | `W` `S` `A` `D` while airborne | |
 | Flip the car upright | `R` | `Y` |
 | Repair where you are | `F` (or the on-screen button) | |
-| Repair and respawn | `Shift+R` | |
+| Repair and back onto the road nearby | `Shift+R` | |
+| No clip: fly through everything, no collisions | `X` | |
+| Save your spawn point here / go back to it | `K` / `J` (or the garage's *Go to* menu) | |
 | Camera (chase, hood, bumper) | `C` | `B` |
 | Orbit the camera around the car / zoom | hold right mouse button and move / wheel | |
 | Teleport to the next place | `T` (or the garage menu) | |
@@ -42,7 +45,23 @@ A browser driving sandbox built around **realistic car physics and crash damage*
 
 | Get into the aircraft (car stopped next to it) | `Enter` | `Start` |
 
+Every key can be changed in **Esc > Paramètres > Commandes** (two keys per action, saved in the browser; the help line at the top follows them, and shows the letters printed on your keyboard: `Z`/`Q` rather than `W`/`A` on AZERTY). The table gives the defaults, by position on a QWERTY keyboard.
+
 The gearbox is automatic by default (manual in the garage). The steering is assisted: holding a direction asks the front tyres for their best grip, whatever the speed, and the wheels countersteer by themselves when the rear slides. You can turn every aid down in the garage.
+
+- **In the air** the keys turn the car, as in GTA: a held key starts with a nudge and builds up to full rate over about a second, so a tap only corrects the car. They work only with nothing under it, no wheel on the ground and the body touching nothing, except on its side or its roof, where they roll it back over. A key already held at takeoff does nothing until pressed again (flat out over a jump does not tip the car).
+- **Reverse while rolling forward** (or first while rolling back), flat out: the engine runs to the limiter, the driven wheels spin the other way and the car slows on its own tyres, like a burnout.
+- **Donuts**: from a standstill, full throttle with full lock in first gear spins the car round its front wheels.
+- **No clip** (`X`): the car floats through buildings, trees and the ground, see-through so you can tell. `W`/`S` move it, `A`/`D` turn it, `Space`/`Ctrl` raise and lower it, `Shift` goes four times faster. Press `X` again to drop it back onto the ground below.
+- **Spawn point**: `K` saves where the car stands and which way it faces, `J` brings you back there from anywhere (from the aircraft too). It is kept between visits.
+
+### Pause menu
+
+`Esc` stops the game (physics and sound) on a plain menu: *Reprendre* and *Paramètres*. The settings, in French, are in three tabs:
+
+- **Commandes**: keyboard steering speed, mouse sensitivity, invert the camera, and every key binding (click a key, press the new one; `Esc` cancels, `Backspace` clears; *Touches par défaut* resets them all).
+- **Affichage**: field of view, the key help line, the minimap, resolution scale, post-processing, time of day, clock running, weather and traffic.
+- **Son**: master volume, a volume for each kind of sound (engines, tyres and road, crashes and damage, wind, traffic) and mute.
 
 ### Flying the F-16
 
@@ -71,8 +90,9 @@ The instruments (bottom right): attitude indicator, airspeed in km/h and Mach, a
 
 ### Garage
 
-The sliders keep their ranges, but any value typed in a box is taken as it is, past the range too (a positive quantity such as mass or power is held at a tenth of its slider's minimum, so it never reaches zero). The top-right panel (`G`) picks the vehicle (the three cars and the SR22, taking over where you are at your speed) and changes the car live, saving the setup per car:
+The sliders keep their ranges, but any value typed in a box is taken as it is, past the range too (a positive quantity such as mass or power is held at a tenth of its slider's minimum, so it never reaches zero). The top-right panel (`G`) picks the vehicle (the three cars and the F-16, taking over where you are at your speed) and changes the car live, saving the setup per car:
 
+- **Mes presets** (your own setups): name the current setup and save it; each saved one is a line to load it again (final drive included) or delete it. They are kept per car (power, mass and tyres are each car's own numbers) and between visits.
 - **Setups**: Stock, **Drift** (RWD, welded diff, 58 degrees of lock, front camber, wider front track, soft rear grip, big handbrake, no stability aid), **Rally** (four-wheel drive with a rear bias, a mostly locked diff, soft and tall suspension, gravel tyres that keep their grip when sliding, full drift assist: slides easily on dirt or asphalt and still corners at about 1.4 g) and **Track** (stiffer and lower, wider tyres, more grip and downforce).
 - **Steering**: lock, steering assist, stability assist, slide control, steering speed, **arcade grip**, **drift assist**.
 - **Engine**: power, torque, rev limit. **Driveline**: FWD, RWD or AWD, AWD split, diff lock, final drive, auto or manual gearbox.
@@ -99,10 +119,10 @@ A 4 km x 4 km world with hills, a mountain range and a ring of peaks at the edge
 - **Ground**: photo-scanned grass, forest floor, mud, sand, rock, field soil and paving (Poly Haven, ambientCG) blended over the terrain, sampled twice at different scales so they do not tile, with their normal maps; rock is projected on three axes on cliffs. Roads have a photo asphalt grain and the old towns real cobblestones; facades are painted over photo plaster, brick and concrete, roofs are photo clay tiles and slates. Underneath, grass, forest floor, fields, dirt, sand, rock and snow are blended over the terrain. Close up, grass shows tufts and blades and dirt shows grain and pebbles, with relief that catches the light; from the driving seat, coarser tufts and patches of drier or lusher grass and damp earth. Dirt tracks are brown earth with two packed wheel tracks, a looser crown and grass coming through at the edges. All of it comes from one procedural texture set made at load (`src/world/groundtex.ts`).
 - **Day and night, weather**: the sun crosses the sky (a full day in 24 minutes by default), nights with stars, lit windows and street lamps, headlights; clear, cloudy, rain (wet roads, less grip, puddles) or fog, thicker up in the mountains. *Garage > World* sets the time, the day's length, the weather and the traffic.
 - **Traffic** on the highway and the roads round you, which you can crash into: the player's three cars, simplified and repainted car by car, wheels turning, lamps lit at night. A car you hit turns into a full car that crumples and loses parts like yours.
-- **Sound**: each engine is synthesised cylinder by cylinder on the audio thread (`src/audio/engineSynth.ts`): the rally saloon's turbo flat-four (unequal headers, whistle, blow-off flutter, pops), the off-roader's lumpy cross-plane V8, the supercar's V12. The rev limiter, misfires and a knock when the engine is damaged, gearbox whine. The F-16's turbofan (`src/audio/jetSynth.ts`): exhaust roar, fan buzz-saw and compressor whine that shift as you walk round it, the afterburner's deeper roar, rumble and crackle and its lighting whoomp; the SR22's flat six through its three-blade propeller; both muffled in the cockpit. Tyres by surface (asphalt roar, gravel, grass), squeal, wind, metal scraping, landings and gear changes. Crashes, glass and torn-off parts from a bank of real CC0 recordings (17 clips, 276 KB, `public/assets/audio`, sources in its `SOURCES.md`, rebuilt by `scripts/build-sfx.mjs`), picked by impact strength, pitched and never the same twice in a row, over a synthesised thud. The nearest traffic in 3D with the Doppler shift, an echo in tunnels, the engine muffled from the hood camera. About 1 % of a CPU core per engine.
+- **Sound**: each engine is synthesised cylinder by cylinder on the audio thread (`src/audio/engineSynth.ts`): the rally saloon's turbo flat-four (unequal headers, whistle, blow-off flutter, pops), the off-roader's lumpy cross-plane V8, the supercar's V12. The rev limiter, misfires and a knock when the engine is damaged, gearbox whine. The F-16's turbofan (`src/audio/jetSynth.ts`): exhaust roar, fan buzz-saw and compressor whine that shift as you walk round it, the afterburner's deeper roar, rumble and crackle and its lighting whoomp; the SR22's flat six through its three-blade propeller; both muffled in the cockpit. Tyres by surface (asphalt roar, gravel, grass), squeal, wind, metal scraping, landings and gear changes. Crashes, glass and torn-off parts from a bank of real CC0 recordings (17 clips, 276 KB, `public/assets/audio`, sources in its `SOURCES.md`, rebuilt by `scripts/build-sfx.mjs`), picked by impact strength, pitched and never the same twice in a row, over a synthesised thud. The nearest traffic in 3D with the Doppler shift, an echo in tunnels, the engine muffled from the hood camera. About 1 % of a CPU core per engine. Each kind of sound has its own volume in the pause menu.
 - **Graphics**: ambient occlusion (GTAO), bloom on the night lights, a light colour grade, 4096 px shadows out to about 110 m (*Garage > Graphics > Effects* turns the post-processing off). All photo textures and scanned models are CC0 (see `docs/QUALITY.md` for the pipeline).
 - **Grand Prix circuit**: 2.9 km, 14 m wide, long main straight, hairpin, esses, kerbs, armco and a start gantry.
-- **Drift circuit**: 2 km, 16 m wide, tight and twisty, red and white block walls.
+- **Drift circuit**: 2 km, 16 m wide, 14 bends from fast sweepers to 22 m hairpins, red and white block walls; the track and its run-off are kept level even where a road runs close by.
 - **Lap timer** on both circuits: a lap counts only if you went through every sector; best laps are saved per car and circuit. Stages are timed start to finish through five checkpoints (cutting a corner is fine, a shortcut voids the run).
 
 ## Run locally
@@ -218,7 +238,7 @@ After the quality pass (December 2026, in the app's browser pane at a pixel rati
 - **World.** No pedestrians. The whole world is built at load (terrain in a worker); no streaming. Trees and the terrain far away use simpler models.
 - **Aircraft**: no wind or turbulence, no fuel, no weapons, no engine failures other than impact damage, no thrust lapse with speed or height, and no spin model beyond what the surfaces give. The real F-16 is statically unstable and flies only through its computer; this one is stable, with a simpler fly-by-wire law. The gear does not retract and the wheels do not turn visibly. Rapier caps speeds at 400 m/s (Mach 1.18), so it never reaches its real Mach 2. The fuselage itself never breaks: wings, tail and gear do. An aircraft brings the skyscrapers down, except the twin towers (only cars can). Runway 27 cannot be approached from the east: the hills are in the way.
 - **Flight handling** was tuned with headless test flights (takeoff, climb, cruise, stall, a 3-degree approach and landing, overload, hard landing), not by a human pilot.
-- Skid marks only on asphalt.
+- Tyre marks know only three surfaces: skid marks on asphalt, brown ruts on dirt and green ones on grass.
 
 ## License
 
