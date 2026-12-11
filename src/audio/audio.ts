@@ -1,3 +1,4 @@
+import { bindings } from '../core/bindings';
 import * as THREE from 'three';
 import { clamp } from '../core/math';
 import type { ImpactInfo } from '../damage/DamageModel';
@@ -75,6 +76,10 @@ interface TrafficVoice {
  * changes, the nearest traffic in 3D with the Doppler shift, and the echo under a tunnel. No audio
  * files. M toggles mute.
  */
+/** The kinds of sound with their own volume. */
+export const SOUND_KINDS = ['engine', 'tyres', 'impacts', 'wind', 'traffic'] as const;
+export type SoundKind = (typeof SOUND_KINDS)[number];
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -144,7 +149,7 @@ export class GameAudio {
     window.addEventListener('keydown', start, { once: true });
     window.addEventListener('pointerdown', start, { once: true });
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyM') this.toggleMute();
+      if (bindings.matches('mute', e)) this.toggleMute();
     });
   }
 
@@ -180,13 +185,21 @@ export class GameAudio {
       this.trafficBus = ctx.createGain();
       this.trafficBus.connect(this.master);
       this.trafficBus.connect(this.echoSend);
+      // One volume per kind of sound (pause menu), each feeding the car bus.
+      for (const k of ['engine', 'tyres', 'impacts', 'wind'] as const) {
+        const g = ctx.createGain();
+        g.connect(this.carBus);
+        this.cats[k] = g;
+      }
+      this.cats.traffic = this.trafficBus;
+      this.applyGain();
 
       this.engineLp = ctx.createBiquadFilter();
       this.engineLp.type = 'lowpass';
       this.engineLp.frequency.value = 14000;
       this.engineLp.Q.value = 0.5;
       this.engineOut = ctx.createGain();
-      this.engineLp.connect(this.engineOut).connect(this.carBus);
+      this.engineLp.connect(this.engineOut).connect(this.cats.engine!);
 
       // Road roar: rumble rising with speed.
       this.roadLp = ctx.createBiquadFilter();
@@ -194,7 +207,7 @@ export class GameAudio {
       this.roadLp.Q.value = 0.8;
       this.roadGain = ctx.createGain();
       this.roadGain.gain.value = 0;
-      this.loop(this.noiseBuf).connect(this.roadLp).connect(this.roadGain).connect(this.carBus);
+      this.loop(this.noiseBuf).connect(this.roadLp).connect(this.roadGain).connect(this.cats.tyres!);
       // Gravel: grains of stone popping under the tread, faster with speed.
       const gravelLp = ctx.createBiquadFilter();
       gravelLp.type = 'lowpass';
@@ -202,7 +215,7 @@ export class GameAudio {
       this.gravelGain = ctx.createGain();
       this.gravelGain.gain.value = 0;
       this.gravelSrc = this.loop(this.gravelBuf);
-      this.gravelSrc.connect(gravelLp).connect(this.gravelGain).connect(this.carBus);
+      this.gravelSrc.connect(gravelLp).connect(this.gravelGain).connect(this.cats.tyres!);
       // Grass: a soft swish.
       const grassBp = ctx.createBiquadFilter();
       grassBp.type = 'bandpass';
@@ -210,7 +223,7 @@ export class GameAudio {
       grassBp.Q.value = 0.6;
       this.grassGain = ctx.createGain();
       this.grassGain.gain.value = 0;
-      this.loop(this.noiseBuf).connect(grassBp).connect(this.grassGain).connect(this.carBus);
+      this.loop(this.noiseBuf).connect(grassBp).connect(this.grassGain).connect(this.cats.tyres!);
       // Squeal: two narrow bands of the rubber's stick-slip, their pitch wavering.
       this.squealBp = ctx.createBiquadFilter();
       this.squealBp.type = 'bandpass';
@@ -223,7 +236,7 @@ export class GameAudio {
       const sq = this.loop(this.noiseBuf);
       sq.connect(this.squealBp).connect(this.squealGain);
       sq.connect(this.squealBp2).connect(this.squealGain);
-      this.squealGain.connect(this.carBus);
+      this.squealGain.connect(this.cats.tyres!);
       for (const [rate, depth] of [
         [6.3, 38],
         [2.1, 55],
@@ -249,7 +262,7 @@ export class GameAudio {
       gustDepth.gain.value = 120;
       gust.connect(gustDepth).connect(this.windLp.frequency);
       gust.start();
-      this.loop(this.noiseBuf).connect(this.windLp).connect(this.windGain).connect(this.carBus);
+      this.loop(this.noiseBuf).connect(this.windLp).connect(this.windGain).connect(this.cats.wind!);
       // Metal scraping over the ground: a few inharmonic plate modes and a grind.
       this.scrapeGain = ctx.createGain();
       this.scrapeGain.gain.value = 0;
@@ -268,7 +281,7 @@ export class GameAudio {
         pg.gain.value = g;
         scrape.connect(bp).connect(pg).connect(this.scrapeGain);
       }
-      this.scrapeGain.connect(this.carBus);
+      this.scrapeGain.connect(this.cats.tyres!);
 
       // The traffic: an engine (when the audio thread is up) and its tyres, placed in 3D.
       for (let i = 0; i < VOICES; i++) {
@@ -320,7 +333,7 @@ export class GameAudio {
     this.legacyNoise = ctx.createGain();
     this.legacyNoise.gain.value = 0;
     this.loop(this.noiseBuf).connect(this.legacyNoise).connect(this.legacyFilter);
-    this.legacyFilter.connect(this.legacyGain).connect(this.master);
+    this.legacyFilter.connect(this.legacyGain).connect(this.cats.engine ?? this.master);
     this.osc1.start();
     this.osc2.start();
     // Stall warning horn: a steady reedy tone, silent until the wing nears the stall.
@@ -471,7 +484,7 @@ export class GameAudio {
     lp.Q.value = 0.5;
     const g = ctx.createGain();
     g.gain.value = level;
-    src.connect(lp).connect(g).connect(this.carBus);
+    src.connect(lp).connect(g).connect(this.cats.impacts!);
     src.start(ctx.currentTime + delay);
     return true;
   }
@@ -522,8 +535,21 @@ export class GameAudio {
   }
 
   private applyGain(): void {
-    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6 * this.vol, this.ctx.currentTime, 0.05);
+    if (!this.ctx) return;
+    this.master.gain.setTargetAtTime(this.muted ? 0 : 0.6 * this.vol, this.ctx.currentTime, 0.05);
+    for (const k of SOUND_KINDS) this.cats[k]?.gain.setTargetAtTime(this.levels[k], this.ctx.currentTime, 0.05);
   }
+
+  /** Volume of one kind of sound, 0..1. */
+  level(kind: SoundKind): number {
+    return this.levels[kind];
+  }
+  setLevel(kind: SoundKind, v: number): void {
+    this.levels[kind] = Math.min(Math.max(v, 0), 1);
+    this.applyGain();
+  }
+  private readonly levels: Record<SoundKind, number> = { engine: 1, tyres: 1, impacts: 1, wind: 1, traffic: 1 };
+  private readonly cats: Partial<Record<SoundKind, GainNode>> = {};
 
   /** Queue an impact; played (merged) from `update` so a 100 ms crash is one big sound, not 100 clicks. */
   impact(i: ImpactInfo): void {
@@ -907,7 +933,7 @@ export class GameAudio {
     src.playbackRate.value = 0.85 + Math.random() * 0.3;
     const g = ctx.createGain();
     g.gain.value = 0.45;
-    src.connect(g).connect(this.carBus);
+    src.connect(g).connect(this.cats.impacts!);
     src.start();
   }
 
@@ -944,7 +970,7 @@ export class GameAudio {
     const g = ctx.createGain();
     g.gain.setValueAtTime(level, t);
     g.gain.exponentialRampToValueAtTime(0.0005, t + decay);
-    o.connect(g).connect(this.carBus);
+    o.connect(g).connect(this.cats.impacts!);
     o.start(t);
     o.stop(t + decay + 0.02);
   }
@@ -958,12 +984,12 @@ export class GameAudio {
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 260;
-    this.burst(this.noiseBuf, lp, 0.5 * strength, 0.2, t, this.carBus);
+    this.burst(this.noiseBuf, lp, 0.5 * strength, 0.2, t, this.cats.impacts!);
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.value = 820;
     bp.Q.value = 4;
-    this.burst(this.noiseBuf, bp, 0.25 * strength, 0.06, t, this.carBus);
+    this.burst(this.noiseBuf, bp, 0.25 * strength, 0.06, t, this.cats.impacts!);
   }
 
   /** A gear going in (or a part coming loose): a short mechanical clunk. */
@@ -975,7 +1001,7 @@ export class GameAudio {
     bp.type = 'bandpass';
     bp.frequency.value = 1500;
     bp.Q.value = 3;
-    this.burst(this.noiseBuf, bp, 0.12 * level, 0.045, t, this.carBus);
+    this.burst(this.noiseBuf, bp, 0.12 * level, 0.045, t, this.cats.impacts!);
     this.thud(190, 120, 0.1 * level, 0.06, t);
   }
 
@@ -986,7 +1012,7 @@ export class GameAudio {
     src.playbackRate.value = 0.8 + Math.random() * 0.4;
     const g = ctx.createGain();
     g.gain.value = level;
-    src.connect(g).connect(this.carBus);
+    src.connect(g).connect(this.cats.impacts!);
     src.start(t);
   }
 
@@ -1035,11 +1061,11 @@ export class GameAudio {
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 500 + loud * 1500;
-    this.burst(this.noiseBuf, lp, 0.7 * loud, 0.15 + loud * 0.3, t, this.carBus);
+    this.burst(this.noiseBuf, lp, 0.7 * loud, 0.15 + loud * 0.3, t, this.cats.impacts!);
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = 2500;
-    this.burst(this.noiseBuf, hp, 0.35 * loud, 0.06 + loud * 0.05, t, this.carBus);
+    this.burst(this.noiseBuf, hp, 0.35 * loud, 0.06 + loud * 0.05, t, this.cats.impacts!);
     const f0 = 260 + Math.random() * 420;
     for (const [ratio, q, decay] of [
       [1, 9, 0.55],
@@ -1051,7 +1077,7 @@ export class GameAudio {
       bp.type = 'bandpass';
       bp.frequency.value = f0 * ratio * (0.95 + Math.random() * 0.1);
       bp.Q.value = q;
-      this.burst(this.noiseBuf, bp, 1.6 * loud, decay * (0.4 + loud * 0.8), t + Math.random() * 0.015, this.carBus);
+      this.burst(this.noiseBuf, bp, 1.6 * loud, decay * (0.4 + loud * 0.8), t + Math.random() * 0.015, this.cats.impacts!);
     }
     if (loud > 0.3) this.debris(0.6 * loud, t + 0.05 + Math.random() * 0.05);
   }

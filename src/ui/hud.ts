@@ -1,3 +1,4 @@
+import { bindings, type Action } from '../core/bindings';
 import type { GameAircraft } from '../game/GameAircraft';
 import type { GameCar } from '../game/GameCar';
 import { formatLap, type LapState } from '../game/laps';
@@ -6,10 +7,42 @@ import type { Overview } from '../world/overview';
 import { FlightHud } from './flighthud';
 import { Minimap } from './minimap';
 
-// Letters in brackets are key positions (QWERTY names): the help shows what the player's keyboard
-// has printed there (A/E rather than Q/E on an AZERTY keyboard).
-const CAR_HELP = '[W]/[S] gas, brake, reverse &middot; [A]/[D] steer (turn the car in the air too) &middot; Space handbrake &middot; [Q]/[E] shift (manual) &middot; [F] repair &middot; [G] garage &middot; [T] teleport &middot; [N] map &middot; right-drag camera &middot; [R] flip &middot; Shift+[R] reset &middot; [C] camera &middot; [V] next vehicle (cars, then the aircraft) &middot; [B] targets &middot; [X] no clip &middot; [M] mute &middot; Esc pause';
-const PLANE_HELP = '[S]/[W] pitch up, down &middot; [A]/[D] roll &middot; [Q]/[E] rudder (pivots at a standstill) &middot; Shift/Ctrl throttle (afterburner past 85&nbsp;%) &middot; Space wheel brakes / air brake &middot; Enter get out (stopped) &middot; [C] view &middot; [V] next vehicle &middot; [B] boost/stock engine &middot; [H] arcade/simulation &middot; right-drag camera &middot; [F] repair &middot; [R] back to runway 27 &middot; [T] teleport &middot; [N] map &middot; [M] mute';
+const L = (a: Action): string => bindings.label(a);
+/** The key help line, from the player's own bindings. */
+const carHelp = (): string =>
+  [
+    `${L('throttle')}/${L('brake')} accélérer, freiner, reculer`,
+    `${L('steerLeft')}/${L('steerRight')} tourner`,
+    `${L('handbrake')} frein à main`,
+    `${L('shiftDown')}/${L('shiftUp')} rapports (manuelle)`,
+    `${L('flip')} remettre sur ses roues`,
+    `${L('reset')} retour sur la route`,
+    `${L('repair')} réparer`,
+    `${L('camera')} caméra`,
+    `${L('nextVehicle')} véhicule suivant`,
+    `${L('garage')} garage`,
+    `${L('teleport')} lieu suivant`,
+    `${L('map')} carte`,
+    `${L('noclip')} no clip`,
+    `${L('mute')} son`,
+    'Échap pause',
+  ].join(' &middot; ');
+const planeHelp = (): string =>
+  [
+    `${L('pitchUp')}/${L('pitchDown')} cabrer, piquer`,
+    `${L('rollLeft')}/${L('rollRight')} incliner`,
+    `${L('rudderLeft')}/${L('rudderRight')} palonnier`,
+    `${L('throttleUp')}/${L('throttleDown')} gaz`,
+    `${L('airBrake')} freins`,
+    `${L('flaps')} volets`,
+    `${L('board')} descendre (arrêté)`,
+    `${L('camera')} vue`,
+    `${L('flightMode')} arcade/simulation`,
+    `${L('flip')} retour piste 27`,
+    `${L('repair')} réparer`,
+    `${L('map')} carte`,
+    'Échap pause',
+  ].join(' &middot; ');
 
 /** Minimal driving HUD: speed, gear, rpm bar, assist lights. Updated at ~20 Hz. */
 export class Hud {
@@ -34,8 +67,6 @@ export class Hud {
   private readonly help: HTMLElement;
   private readonly hintEl: HTMLElement;
   private mode: 'car' | 'plane' = 'car';
-  /** Key labels by QWERTY letter, from the keyboard layout when the browser tells it. */
-  private readonly labels = new Map<string, string>();
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -115,16 +146,7 @@ export class Hud {
     };
     this.help = root.querySelector('#hud-help')!;
     this.renderHelp();
-    const kb = (navigator as unknown as { keyboard?: { getLayoutMap?: () => Promise<Map<string, string>> } }).keyboard;
-    kb?.getLayoutMap?.()
-      .then((map) => {
-        for (const l of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
-          const k = map.get(`Key${l}`);
-          if (k) this.labels.set(l, k.toUpperCase());
-        }
-        this.renderHelp();
-      })
-      .catch(() => undefined);
+    bindings.onChange(() => this.renderHelp());
     this.hintEl = root.querySelector('#hud-hint')!;
     this.carEls = [root.querySelector('.hud-box')!, root.querySelector('.hud-dmg')!];
     this.flight = new FlightHud(root);
@@ -140,8 +162,7 @@ export class Hud {
   }
 
   private renderHelp(): void {
-    const text = this.mode === 'car' ? CAR_HELP : PLANE_HELP;
-    this.help.innerHTML = text.replace(/\[([A-Z])\]/g, (_m, l: string) => this.labels.get(l) ?? l);
+    this.help.innerHTML = this.mode === 'car' ? carHelp() : planeHelp();
   }
 
   /** A key hint at the bottom of the screen ("Enter: fly the plane"), null hides it. */
@@ -177,11 +198,6 @@ export class Hud {
 
   get mapOpen(): boolean {
     return this.minimap?.isOpen ?? false;
-  }
-
-  /** Key names in brackets ("[W] / [S]") as the player's keyboard shows them (Z/S on AZERTY). */
-  keys(text: string): string {
-    return text.replace(/\[([A-Z])\]/g, (_m, l: string) => this.labels.get(l) ?? l);
   }
 
   /** Pause menu: show or hide the key help line and the minimap. */

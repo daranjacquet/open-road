@@ -66,6 +66,7 @@ export class NoClip {
   /** One fixed step of ghost flight. */
   step(v: Vehicle, dt: number, m: NoClipMove): void {
     if (!this.active) return;
+    v.ghostStep();
     const speed = SPEED * (m.fast ? FAST : 1);
     this.yaw += m.turn * TURN_RATE * dt;
     this.pos.x += Math.sin(this.yaw) * m.forward * speed * dt;

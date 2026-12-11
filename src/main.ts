@@ -159,18 +159,9 @@ async function boot(): Promise<void> {
   }, 2000);
   records.close();
 
-  // Pause menu (Esc): resume, repair, no clip, places, and the control, display and sound settings.
+  // Pause menu (Esc): resume, and the settings (controls and keys, display, sound).
   new PauseMenu({
     setPaused: (p) => (game.paused = p),
-    repair: () => game.repair(),
-    respawn: () => game.respawnPlayer(),
-    toggleNoclip: () => game.toggleNoclip(),
-    noclipOn: () => game.noclipOn,
-    openGarage: () => {
-      if (garage.gui._closed) garage.toggle();
-    },
-    teleport: (loc) => game.teleport(loc),
-    locations: map.locations,
     hud,
     audio,
     input,

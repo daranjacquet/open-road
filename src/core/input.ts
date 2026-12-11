@@ -1,3 +1,4 @@
+import { bindings, type Action } from './bindings';
 import { clamp, damp, moveToward } from './math';
 
 /** What the driver asks of a car this step (keyboard, gamepad, AI or a test script). */
@@ -78,15 +79,28 @@ export class Input {
     return had;
   }
 
-  /** Any of these keys held now. */
-  held(...codes: string[]): boolean {
-    return this.key(...codes);
-  }
-
-  private key(...codes: string[]): boolean {
-    for (const c of codes) if (this.down.has(c)) return true;
+  /** A key bound to this action is held now. */
+  held(a: Action): boolean {
+    for (const c of bindings.codes(a)) {
+      if (c.startsWith('Shift+')) {
+        if (this.down.has(c.slice(6)) && (this.down.has('ShiftLeft') || this.down.has('ShiftRight'))) return true;
+      } else if (this.down.has(c)) return true;
+    }
     return false;
   }
+
+  /** True once per press of a key bound to this action (a Shift+ key also takes the plain press). */
+  hit(a: Action): boolean {
+    if (this.edges.delete('Pad:' + a)) return true;
+    for (const c of bindings.codes(a)) {
+      if (!this.edges.has(c)) continue;
+      this.edges.delete(c);
+      if (c.startsWith('Shift+')) this.edges.delete(c.slice(6));
+      return true;
+    }
+    return false;
+  }
+
 
   /** Keyboard steering speed (x): how fast A/D turn the wheel (pause menu setting). */
   steerSpeed = 1;
@@ -94,10 +108,10 @@ export class Input {
   sample(dt: number): DriveInput {
     const o = this.out;
     // Keyboard targets.
-    const tThrottle = this.key('KeyW', 'ArrowUp') ? 1 : 0;
-    const tBrake = this.key('KeyS', 'ArrowDown') ? 1 : 0;
-    const tSteer = (this.key('KeyA', 'ArrowLeft') ? 1 : 0) - (this.key('KeyD', 'ArrowRight') ? 1 : 0);
-    let handbrake = this.key('Space') ? 1 : 0;
+    const tThrottle = this.held('throttle') ? 1 : 0;
+    const tBrake = this.held('brake') ? 1 : 0;
+    const tSteer = (this.held('steerLeft') ? 1 : 0) - (this.held('steerRight') ? 1 : 0);
+    let handbrake = this.held('handbrake') ? 1 : 0;
 
     // Keyboard smoothing: gentle pedal ramps, steering that eases in and returns quickly.
     const steerRate = tSteer === 0 ? 6 : Math.sign(tSteer) !== Math.sign(this.steer) && this.steer !== 0 ? 9 : 3.4;
@@ -126,14 +140,14 @@ export class Input {
         if (pad.buttons[0]?.pressed || pad.buttons[2]?.pressed) handbrake = 1;
       }
       const pressedNow = pad.buttons.map((b) => b.pressed);
-      const edge = (i: number, code: string): void => {
-        if (pressedNow[i] && !this.padPressedPrev[i]) this.edges.add(code);
+      const edge = (i: number, code: Action): void => {
+        if (pressedNow[i] && !this.padPressedPrev[i]) this.edges.add('Pad:' + code);
       };
-      edge(3, 'KeyR');
-      edge(1, 'KeyC');
-      edge(9, 'Enter'); // Start: get in or out of the aircraft
-      edge(4, 'KeyQ'); // LB: shift down
-      edge(5, 'KeyE'); // RB: shift up
+      edge(3, 'flip');
+      edge(1, 'camera');
+      edge(9, 'board'); // Start: get in or out of the aircraft
+      edge(4, 'shiftDown'); // LB: shift down
+      edge(5, 'shiftUp'); // RB: shift up
       this.padPressedPrev = pressedNow;
     }
     o.throttle = clamp(throttle, 0, 1);
@@ -161,20 +175,18 @@ export class Input {
    */
   sampleFlight(dt: number): FlightInput {
     const f = this.flight;
-    const tPitch = (this.key('KeyS', 'ArrowDown') ? 1 : 0) - (this.key('KeyW', 'ArrowUp') ? 1 : 0);
-    const tRoll = (this.key('KeyD', 'ArrowRight') ? 1 : 0) - (this.key('KeyA', 'ArrowLeft') ? 1 : 0);
-    const tYaw = (this.key('KeyQ') ? 1 : 0) - (this.key('KeyE') ? 1 : 0);
+    const tPitch = (this.held('pitchUp') ? 1 : 0) - (this.held('pitchDown') ? 1 : 0);
+    const tRoll = (this.held('rollRight') ? 1 : 0) - (this.held('rollLeft') ? 1 : 0);
+    const tYaw = (this.held('rudderLeft') ? 1 : 0) - (this.held('rudderRight') ? 1 : 0);
     const ramp = (cur: number, target: number, rateIn: number, rateOut: number): number =>
       moveToward(cur, target, (target === 0 || Math.sign(target) !== Math.sign(cur) ? rateOut : rateIn) * dt);
     let pitch = ramp(f.pitch, tPitch, 2.2, 5);
     let roll = ramp(f.roll, tRoll, 4, 6);
     let yaw = ramp(f.yaw, tYaw, 2.5, 5);
-    let throttle = f.throttle + ((this.key('ShiftLeft', 'ShiftRight') ? 1 : 0) - (this.key('ControlLeft', 'ControlRight') ? 1 : 0)) * 1.0 * dt;
-    let brake = this.key('Space') ? 1 : 0;
-    if (this.pressed('Shift+KeyX')) {
-      this.edges.delete('KeyX');
-      this.flapNotch = Math.max(0, this.flapNotch - 1);
-    } else if (this.pressed('KeyX')) this.flapNotch = (this.flapNotch + 1) % FLAP_NOTCHES.length;
+    let throttle = f.throttle + ((this.held('throttleUp') ? 1 : 0) - (this.held('throttleDown') ? 1 : 0)) * 1.0 * dt;
+    let brake = this.held('airBrake') ? 1 : 0;
+    if (this.hit('flapsBack')) this.flapNotch = Math.max(0, this.flapNotch - 1);
+    else if (this.hit('flaps')) this.flapNotch = (this.flapNotch + 1) % FLAP_NOTCHES.length;
 
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads.find((p) => p && p.connected);
@@ -199,12 +211,12 @@ export class Input {
         if (pad.buttons[0]?.pressed) brake = 1;
       }
       const pressedNow = pad.buttons.map((b) => b.pressed);
-      const edge = (i: number, code: string): void => {
-        if (pressedNow[i] && !this.padPressedPrev[i]) this.edges.add(code);
+      const edge = (i: number, code: Action): void => {
+        if (pressedNow[i] && !this.padPressedPrev[i]) this.edges.add('Pad:' + code);
       };
-      edge(3, 'KeyR');
-      edge(1, 'KeyC');
-      edge(9, 'Enter');
+      edge(3, 'flip');
+      edge(1, 'camera');
+      edge(9, 'board');
       if (pressedNow[2] && !this.padPressedPrev[2]) this.flapNotch = (this.flapNotch + 1) % FLAP_NOTCHES.length;
       this.padPressedPrev = pressedNow;
     }

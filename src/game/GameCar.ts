@@ -110,6 +110,33 @@ export class GameCar {
     this.crush.grace = 60;
   }
 
+  /** See-through while it flies as a ghost (no clip): its own materials swapped for faded copies. */
+  setGhost(on: boolean): void {
+    if (on === this.ghostMats.size > 0) return;
+    this.model.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (on) {
+        this.ghostMats.set(mesh, mesh.material);
+        const fade = (m: THREE.Material): THREE.Material => {
+          const c = m.clone();
+          c.transparent = true;
+          c.opacity = 0.3 * m.opacity;
+          c.depthWrite = false;
+          return c;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(fade) : fade(mesh.material);
+      } else {
+        const orig = this.ghostMats.get(mesh);
+        if (!orig) return;
+        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
+        mesh.material = orig;
+      }
+    });
+    if (!on) this.ghostMats.clear();
+  }
+  private readonly ghostMats = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+
   /** Off the map while the player flies: no body in the world, nothing drawn. */
   get stowed(): boolean {
     return !this.model.root.visible;

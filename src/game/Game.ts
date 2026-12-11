@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameAudio, Heard, Listening } from '../audio/audio';
+import { bindings, type Action } from '../core/bindings';
 import { FixedStepper, type StepResult } from '../core/loop';
 import type { FlightInput, Input } from '../core/input';
 import { FIXED_DT, GROUP, groups, type Physics } from '../core/physics';
@@ -486,37 +487,37 @@ export class Game {
   private planeKeys(): void {
     const input = this.d.input;
     const plane = this.plane!;
-    if (input.pressed('Enter')) {
+    if (input.hit('board')) {
       if (plane.aircraft.state.onGround && plane.aircraft.state.airspeed < 2) this.leavePlane();
       else this.d.hud.toast('Stop on the ground to get out', 1400);
     }
-    if (input.pressed('Shift+KeyR') || input.pressed('KeyR')) {
+    if (input.hit('reset') || input.hit('flip')) {
       this.d.map.city.skyscrapers.rebuild();
       plane.respawn();
       input.resetFlight();
       this.d.hud.toast('Runway 27', 1400);
     }
-    if (input.pressed('KeyC')) this.d.rig.cycleAir();
-    if (input.pressed('KeyH')) {
+    if (input.hit('camera')) this.d.rig.cycleAir();
+    if (input.hit('flightMode')) {
       this.arcadeFlight = !this.arcadeFlight;
       plane.aircraft.assists.arcade = this.arcadeFlight;
     plane.aircraft.boost = this.boosted ? BOOST : 1;
       this.d.hud.toast(this.arcadeFlight ? 'Arcade flight: no stall, easy controls' : 'Simulation flight', 1600);
     }
-    if (input.pressed('KeyB')) {
+    if (input.hit('boost')) {
       this.boosted = !this.boosted;
       plane.aircraft.boost = this.boosted ? BOOST : 1;
       this.d.hud.toast(this.boosted ? `Boosted engine: power x${BOOST}` : 'Stock engine', 1400);
     }
-    if (input.pressed('KeyP')) {
+    if (input.hit('stallProtect')) {
       const a = plane.aircraft.assists;
       a.protect = !a.protect;
       this.d.hud.toast(a.protect ? 'Stall protection on' : 'Stall protection off', 1400);
     }
-    if (input.pressed('KeyF')) this.repair();
-    if (input.pressed('KeyV')) this.nextCar();
-    if (input.pressed('KeyT')) this.nextLocation();
-    if (input.pressed('KeyN')) this.d.hud.toggleMap();
+    if (input.hit('repair')) this.repair();
+    if (input.hit('nextVehicle')) this.nextCar();
+    if (input.hit('teleport')) this.nextLocation();
+    if (input.hit('map')) this.d.hud.toggleMap();
   }
 
   /** The aircraft blew up numerically, fell out of the world, flew off the map or ditched. */
@@ -660,35 +661,35 @@ export class Game {
       this.planeKeys();
       return;
     }
-    if (input.pressed('KeyX')) this.toggleNoclip();
+    if (input.hit('noclip')) this.toggleNoclip();
     if (this.noclip.active) {
       const m = this.noclipMove;
-      m.forward = (input.held('KeyW', 'ArrowUp') ? 1 : 0) - (input.held('KeyS', 'ArrowDown') ? 1 : 0);
-      m.turn = (input.held('KeyA', 'ArrowLeft') ? 1 : 0) - (input.held('KeyD', 'ArrowRight') ? 1 : 0);
-      m.up = (input.held('Space', 'KeyE') ? 1 : 0) - (input.held('ControlLeft', 'ControlRight', 'KeyQ') ? 1 : 0);
-      m.fast = input.held('ShiftLeft', 'ShiftRight');
-      if (input.pressed('KeyC')) this.d.rig.cycle();
-      if (input.pressed('KeyG')) this.garage.toggle();
-      if (input.pressed('KeyN')) this.d.hud.toggleMap();
-      if (input.pressed('KeyT')) this.nextLocation();
+      m.forward = (input.held('throttle') ? 1 : 0) - (input.held('brake') ? 1 : 0);
+      m.turn = (input.held('steerLeft') ? 1 : 0) - (input.held('steerRight') ? 1 : 0);
+      m.up = (input.held('flyUp') ? 1 : 0) - (input.held('flyDown') ? 1 : 0);
+      m.fast = input.held('flyFast');
+      if (input.hit('camera')) this.d.rig.cycle();
+      if (input.hit('garage')) this.garage.toggle();
+      if (input.hit('map')) this.d.hud.toggleMap();
+      if (input.hit('teleport')) this.nextLocation();
       return;
     }
-    if (input.pressed('Enter') && this.canBoard()) this.boardPlane();
+    if (input.hit('board') && this.canBoard()) this.boardPlane();
     const v = this.player.vehicle;
-    if (input.pressed('Shift+KeyR')) {
+    if (input.hit('reset')) {
       this.player.respawn();
       this.parked = true;
     }
-    else if (input.pressed('KeyR')) v.recover();
-    if (input.pressed('KeyC')) this.d.rig.cycle();
-    if (input.pressed('KeyV')) this.nextCar();
-    if (input.pressed('KeyB')) for (const d of this.dummies) d.respawn();
-    if (input.pressed('KeyG')) this.garage.toggle();
-    if (input.pressed('KeyF')) this.repair();
-    if (input.pressed('KeyT')) this.nextLocation();
-    if (input.pressed('KeyN')) this.d.hud.toggleMap();
-    if (input.pressed('KeyE') && v.manual) v.shiftUp();
-    if (input.pressed('KeyQ') && v.manual) v.shiftDown();
+    else if (input.hit('flip')) v.recover();
+    if (input.hit('camera')) this.d.rig.cycle();
+    if (input.hit('nextVehicle')) this.nextCar();
+    if (input.hit('targets')) for (const d of this.dummies) d.respawn();
+    if (input.hit('garage')) this.garage.toggle();
+    if (input.hit('repair')) this.repair();
+    if (input.hit('teleport')) this.nextLocation();
+    if (input.hit('map')) this.d.hud.toggleMap();
+    if (input.hit('shiftUp') && v.manual) v.shiftUp();
+    if (input.hit('shiftDown') && v.manual) v.shiftDown();
   }
 
   /** Back on the road nearby, upright (Shift+R). */
@@ -707,8 +708,10 @@ export class Game {
       this.d.hud.toast('Driving again');
     } else {
       this.noclip.enter(this.player.vehicle);
+      this.player.setGhost(true);
       this.race.reset();
-      this.d.hud.toast(this.d.hud.keys('No clip: [W]/[S] fly, [A]/[D] turn, Space/Ctrl up/down, Shift fast · [X] to drive'), 4000);
+      const k = (a: Action): string => bindings.label(a);
+      this.d.hud.toast(`No clip : ${k('throttle')}/${k('brake')} avancer, ${k('steerLeft')}/${k('steerRight')} tourner, ${k('flyUp')}/${k('flyDown')} monter/descendre, ${k('flyFast')} vite · ${k('noclip')} pour conduire`, 4000);
     }
   }
 
@@ -719,6 +722,7 @@ export class Game {
   private leaveNoclip(): void {
     if (!this.noclip.active) return;
     this.noclip.exit(this.player.vehicle, (x, z) => this.d.physics.groundHeight(x, z));
+    this.player.setGhost(false);
     this.parked = true;
     this.rememberSafe();
   }
@@ -848,7 +852,7 @@ export class Game {
       audio.updateAircraft(plane.aircraft, now, hud.flight.stallWarning, this.hearing(), plane.view, rig.airMode === 'cockpit');
     } else {
       hud.update(player, now);
-      if (this.canBoard()) hud.hint('Enter', 'Fly the F-16');
+      if (this.canBoard()) hud.hint(bindings.label('board'), 'Fly the F-16');
       else hud.hint(null);
       audio.update(player, this.hearing(), now);
     }

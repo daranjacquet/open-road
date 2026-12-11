@@ -357,6 +357,14 @@ export class Vehicle {
     this.currQuat.set(r.x, r.y, r.z, r.w);
   }
 
+  /**
+   * A fixed step the car does not simulate (no clip moves its body directly): keep the previous
+   * pose up to date, or the drawn car would be interpolated from a stale one and jump about.
+   */
+  ghostStep(): void {
+    this.snapshot();
+  }
+
   /** Copy current state to "previous" (call once at the start of each fixed step). */
   private snapshot(): void {
     this.prevPos.copy(this.currPos);
@@ -614,13 +622,19 @@ export class Vehicle {
     // back): the clutch slips as at a launch, so the engine spins the wheels the other way and the
     // car slows on its own tyres.
     const against = ratio !== 0 && vLong * Math.sign(ratio) < -1;
-    const cs = ratio === 0 ? 0 : against ? 1 : 1 - smoothstep(2, 7, Math.abs(vLong));
+    // On the car's speed over the ground (sideways included, bounces left out), not its speed along
+    // the body: a slow drift at a big angle moves little along the body, and is not a launch.
+    const cs = ratio === 0 ? 0 : against ? 1 : 1 - smoothstep(2, 7, Math.hypot(vLong, _vel.dot(_left)));
+    // Against the motion, the engine follows the driven wheels it spins the other way: flat out
+    // it runs up to the limiter, as in a burnout.
+    let spinBack = 0;
+    if (against) for (let i = 0; i < 4; i++) if (this.drivenShare[i]! > 0) spinBack = Math.max(spinBack, wheels[i]!.omega * Math.sign(ratio));
     let targetRpm: number;
     if (ratio === 0 || declutch) {
       targetRpm = eng.idleRpm + throttleCmd * (eng.redlineRpm - eng.idleRpm) * 0.6;
     } else {
       const launch = lerp(eng.idleRpm, eng.launchRpm, throttleEff);
-      targetRpm = against ? launch : lerp(coupledRpm, Math.max(coupledRpm, launch), cs);
+      targetRpm = against ? Math.max(launch, spinBack * absRatio * RADS_TO_RPM) : lerp(coupledRpm, Math.max(coupledRpm, launch), cs);
     }
     targetRpm = Math.max(targetRpm, eng.idleRpm);
     this.rpm += (targetRpm - this.rpm) * damp(1 / 0.05, dt);
@@ -636,10 +650,11 @@ export class Vehicle {
     } else {
       // Shift on road speed: locked or spinning wheels say nothing about which gear fits.
       const roadRpm = Math.max(((vLong > 0 ? speed : Math.abs(vLong)) / R) * absRatio * RADS_TO_RPM, eng.idleRpm);
-      // Hold the gear in a drift (wheelspin while sliding sideways); a straight-line burnout upshifts.
-      const drifting = spin > 0.25 && Math.abs(this.steering.slip) > 0.15;
-      // On the rev limiter the engine is past the shift point whatever the road speed says.
-      const shiftRpm = cs > 0.5 ? this.rpm : this.limiter ? Math.max(roadRpm, this.rpm) : roadRpm;
+      // Hold the gear in a drift (wheelspin while sliding sideways).
+      const drifting = spin > 0.25 && (Math.abs(this.steering.slip) > 0.15 || Math.abs(_vel.dot(_left)) > 2.5);
+      // Spinning wheels (a burnout, a slide, a spin) say nothing about the gear either: the box
+      // shifts on road speed, or on the engine only when it hits the limiter with the tyres gripping.
+      const shiftRpm = this.limiter && spin < 0.25 ? Math.max(roadRpm, this.rpm) : roadRpm;
       autoShift(gb, gs, shiftRpm, throttleEff, dt, drifting);
     }
 
@@ -651,8 +666,6 @@ export class Vehicle {
     if (crank < 0 && ratio * vLong < 0) crank = 0;
     const shifting = gs.shiftTimer > 0;
     // Against the motion the wheels spin freely: no drive past the engine's redline at the wheels.
-    let spinBack = 0;
-    if (against) for (let i = 0; i < 4; i++) if (this.drivenShare[i]! > 0) spinBack = Math.max(spinBack, wheels[i]!.omega * Math.sign(ratio));
     const overspun = against && spinBack * absRatio * RADS_TO_RPM > eng.redlineRpm;
     const wheelTorqueTotal = shifting || ratio === 0 || declutch || overspun ? 0 : crank * ratio * gb.efficiency;
     this.s.driveForce = wheelTorqueTotal / R;
