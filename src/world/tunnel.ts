@@ -102,7 +102,10 @@ export interface TunnelMaterials {
 export function tunnelMaterials(): TunnelMaterials {
   return {
     // Pale tiles low down (washed by the traffic), raw concrete in the vault: vertex colours.
-    wall: new THREE.MeshStandardMaterial({ color: 0xbdb8ac, roughness: 0.8, vertexColors: true }),
+    // Both sides: behind a portal, where the hillside's surface runs below the hidden box's top
+    // (a road along the hillside just above), the vault's back is its concrete crown, not a view
+    // into the tunnel through the ground.
+    wall: new THREE.MeshStandardMaterial({ color: 0xbdb8ac, roughness: 0.8, vertexColors: true, side: THREE.DoubleSide }),
     light: new THREE.MeshStandardMaterial({ color: 0x302a20, emissive: 0xffc878, emissiveIntensity: 4, roughness: 0.5 }),
     portal: new THREE.MeshStandardMaterial({ color: 0x9c978c, roughness: 0.9 }),
   };
