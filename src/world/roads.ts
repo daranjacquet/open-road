@@ -428,9 +428,29 @@ function mergeClip(road: RoadLine, before: RoadLine[]): Clip | undefined {
   return { left, right };
 }
 
+/**
+ * Per sample of a highway, the sides (1 its left, 2 its right) where a slip road runs right
+ * alongside it (its deceleration or acceleration lane and taper, see worldgen's `interchange`).
+ */
+function slipSides(highway: RoadLine, later: RoadLine[]): Uint8Array {
+  const out = new Uint8Array(highway.n);
+  const hw = highway.def.width / 2;
+  for (const o of later) {
+    if (!o.def.edge) continue;
+    const reach = hw + o.def.width / 2 + 0.6;
+    for (let i = 0; i < o.n; i++) {
+      const q = highway.nearest(o.x[i]!, o.z[i]!);
+      if (q.dist > reach) continue;
+      const side = (o.x[i]! - highway.x[q.i]!) * highway.leftX(q.i) + (o.z[i]! - highway.z[q.i]!) * highway.leftZ(q.i) > 0 ? 1 : 2;
+      for (let k = -1; k <= 1; k++) out[highway.wrap(q.i + k)] |= side;
+    }
+  }
+  return out;
+}
+
 /** Visible ribbon of samples [a, b] (b may run past the last sample of a loop): verges, asphalt,
  * and skirts down to the ground. */
-function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY, folded?: Uint8Array, clip?: Clip, dirt = false): THREE.BufferGeometry {
+function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY, folded?: Uint8Array, clip?: Clip, dirt = false, slips?: Uint8Array): THREE.BufferGeometry {
   const hw = road.def.width / 2;
   // City streets: a pavement up to the building fronts instead of a verge.
   const shoulder = isCityStreet(road.def.id) ? WALK - 0.3 : SHOULDER;
@@ -444,13 +464,29 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
   // A dirt track's loose edges go down under the ground, which banks up a little beside it
   // (carveRoads): worn into the ground, not lying on it.
   const edgeDy = dirt ? -ROAD_SINK - 0.1 : -ROAD_SINK + 0.02;
-  // Cross-section, left to right: outer verge (sunk), asphalt edge, asphalt edge, outer verge.
-  const cols = [
+  // Cross-section, left to right: outer verge (sunk), asphalt edge, asphalt edge, outer verge. A
+  // highway's also has columns just inside its edge lines, to leave a line out where a slip lane
+  // runs alongside.
+  const u = (off: number): number => (hw + shoulder - off) / total;
+  // (Twice at the inside of a highway's edge line: the strip outside it may take other texture
+  // coordinates, `plain`, the hard shoulder's asphalt beyond the line, where a slip lane runs.)
+  const line = HIGHWAY.shoulder - 0.3;
+  const beyond = (o: number): number => u(Math.sign(o) * (line + 0.6));
+  const cols: { off: number; dy: number; u: number; plain?: number }[] = [
     { off: hw + shoulder, dy: edgeDy, u: 0 },
-    { off: hw, dy: 0, u: shoulder / total },
-    { off: -hw, dy: 0, u: 1 - shoulder / total },
+    { off: hw, dy: 0, u: u(hw), plain: slips ? u(hw - 0.2) : undefined },
+    ...(slips
+      ? [
+          { off: line, dy: 0, u: u(line), plain: beyond(line) },
+          { off: line, dy: 0, u: u(line) },
+          { off: -line, dy: 0, u: u(-line) },
+          { off: -line, dy: 0, u: u(-line), plain: beyond(-line) },
+        ]
+      : []),
+    { off: -hw, dy: 0, u: u(-hw), plain: slips ? u(-hw + 0.2) : undefined },
     { off: -hw - shoulder, dy: edgeDy, u: 1 },
   ];
+  const last = cols.length - 1;
   const per = cols.length + 4; // + skirt top and bottom on each side
   for (let s = a; s <= b; s++) {
     const i = road.wrap(s);
@@ -462,31 +498,36 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
     const v = (s * ds) / PERIOD;
     // On the road it runs into, no verge and no skirt: they would show on that road's asphalt.
     const fold = !!folded?.[i];
+    // A slip lane alongside (highway, per side): the asphalt runs on into it, no verge between
+    // them and no edge line, plain asphalt from the lanes out.
+    const slip = (off: number): boolean => !!slips && (slips[i]! & (off > 0 ? 1 : 2)) !== 0;
     // Beside the road it forks from, the cross-section stops at that road's asphalt edge.
     const cut = (off: number): number => (clip ? Math.max(Math.min(off, clip.left[i]!), clip.right[i]!) : off);
     for (const c of cols) {
-      const want = fold ? Math.sign(c.off) * hw : c.off;
+      const open = slip(c.off) && Math.abs(c.off) > hw;
+      const want = fold || open ? Math.sign(c.off) * hw : c.off;
       const off = cut(want);
-      const dy = fold ? -0.005 : off !== want ? 0 : c.dy;
+      const dy = fold ? -0.005 : off !== want || open ? 0 : c.dy;
       pos.push(road.x[i]! + lx * off, surfaceY(i, Math.max(-hw, Math.min(hw, off))) + dy, road.z[i]! + lz * off);
       nor.push(_n.x, _n.y, _n.z);
       // Mapped by where the point really lies across the road: cut short, it loses its edge line
       // rather than squeezing the lines together.
-      uv.push(off === want ? c.u : (hw + shoulder - off) / total, v);
+      uv.push(c.plain !== undefined && slip(c.off) ? c.plain : off === want ? c.u : u(off), v);
       rd.push(off === want ? c.off : off, hw);
     }
     // Skirts hang 1.6 m below the outer verges, into the ground: no gap at the edge, nothing to
     // see through under the road from a ditch or the foot of an embankment.
     for (const [c, side] of [
       [cols[0]!, 1],
-      [cols[3]!, -1],
+      [cols[last]!, -1],
     ] as const) {
-      const want = fold ? Math.sign(c.off) * hw : c.off;
+      const open = slip(c.off);
+      const want = fold || open ? Math.sign(c.off) * hw : c.off;
       const off = cut(want);
-      const flat = fold || off !== want;
+      const flat = fold || open || off !== want;
       const sx = road.x[i]! + lx * off;
       const sz = road.z[i]! + lz * off;
-      const y = surfaceY(i, Math.max(-hw, Math.min(hw, off))) + (fold ? -0.005 : off !== want ? 0 : c.dy);
+      const y = surfaceY(i, Math.max(-hw, Math.min(hw, off))) + (fold ? -0.005 : off !== want || open ? 0 : c.dy);
       pos.push(sx, y, sz, sx, flat ? y : y - 1.6, sz);
       nor.push(lx * side, 0, lz * side, lx * side, 0, lz * side);
       uv.push(c.u, v, c.u, v);
@@ -498,8 +539,9 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
     const q = (i + 1) * per;
     for (let c = 0; c < cols.length - 1; c++) idx.push(p + c, p + c + 1, q + c, p + c + 1, q + c + 1, q + c);
     // Left skirt faces left, right skirt faces right.
-    idx.push(p + 4, q + 4, p + 5, q + 4, q + 5, p + 5);
-    idx.push(p + 6, p + 7, q + 6, q + 6, p + 7, q + 7);
+    const k = cols.length;
+    idx.push(p + k, q + k, p + k + 1, q + k, q + k + 1, p + k + 1);
+    idx.push(p + k + 2, p + k + 3, q + k + 2, q + k + 2, p + k + 3, q + k + 3);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -625,6 +667,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
     }
     const clip = mergeClip(road, before);
     const highway = (road.def.lanes ?? 1) >= 2;
+    const slips = highway ? slipSides(road, roads.slice(r + 1)) : undefined;
     // A loop's last piece runs back to its first sample. Pieces also break where the surface
     // changes (mixed asphalt and gravel roads).
     const last = road.closed ? road.n : road.n - 1;
@@ -640,7 +683,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       }
       const gravel = kind === 'gravel';
       const paved = highway ? mats.highway : road.def.setts ? mats.setts : isCityStreet(road.def.id) ? mats.street : road.def.lines === false ? mats.plain : mats.asphalt;
-      pieces.push({ geo: pieceGeometry(road, a, b, surfaceY, folded, clip, gravel), mat: gravel ? mats.gravel : paved });
+      pieces.push({ geo: pieceGeometry(road, a, b, surfaceY, folded, clip, gravel, slips), mat: gravel ? mats.gravel : paved });
       const col = pieceCollider(physics, body, road, a, b, surfaceY, clip);
       // Gravel is open ground for the tyres: its grip comes from the surface map (dirt).
       if (gravel) physics.groundColliders.add(col.handle);
