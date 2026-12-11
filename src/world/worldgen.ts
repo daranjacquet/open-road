@@ -211,8 +211,12 @@ export function naturalRelief(size: number, shore: ShoreField = new ShoreField(s
 }
 
 /** An interchange's layout (m): roundabouts' centres out from the highway's centre line, their radius. */
-/** An interchange's layout (m): the roundabouts' radius and roadway, the slip roads' width, the bridge's height over the highway. */
-export const INTERCHANGE = { radius: 24, ring: 7, ramp: 7, clearance: 7.2 } as const;
+/**
+ * An interchange's layout (m): the roundabouts' radius and roadway, the slip roads' width, the
+ * bridge's height over the highway, and the taper (biseau) at the slip roads' far end, where the
+ * lane narrows into the highway (entry) or opens out of it (exit), as on a real motorway.
+ */
+export const INTERCHANGE = { radius: 24, ring: 7, ramp: 7, clearance: 7.2, taper: 75 } as const;
 
 /** A stretch of the highway taken by a slip road beside it (sample indices, on one side). */
 interface Claim {
@@ -280,7 +284,11 @@ function interchange(
   claimed: Claim[],
   terrain: (x: number, z: number) => number,
 ): RoadDef[] {
-  const { radius: R, ring, ramp: rw, clearance } = INTERCHANGE;
+  const { radius: R, ring, ramp: rw, clearance, taper } = INTERCHANGE;
+  // Where the interchanges still to come stand on this highway (sample indices): the slip roads
+  // of those laid already are in `claimed`.
+  const later = ROADS.slice(ROADS.findIndex((d) => d.id === road.id) + 1);
+  const others = later.filter((d) => d.ramps && !d.via).map((d) => highway.nearest(...d.points[d.ramps === 'start' ? 0 : d.points.length - 1]!).i);
   const hw = highway.def.width / 2;
   const hy = (i: number): number => highway.y[highway.wrap(i)]!;
   const step = (m: number): number => Math.round(m / highway.ds);
@@ -356,8 +364,8 @@ function interchange(
     // until it has swung out clear of its earthworks. Where the highway itself climbs steeply,
     // the slip road may climb a little more steeply too.
     // Never alongside another interchange's slip road: one that would be is cut short, steeper.
-    const free = (dir: number, u: number): boolean => {
-      const a = i0 + step(along + dir * (u + 30));
+    const free = (dir: number, u: number, tp = 0): boolean => {
+      const a = i0 + step(along + dir * (u + tp + 30));
       const b = i0 + step(along + dir * (u - 120));
       return !claimed.some((c) => c.side === lat(1) && c.highway === highway && overlaps(highway, Math.min(a, b), Math.max(a, b), c.from, c.to));
     };
@@ -377,10 +385,24 @@ function interchange(
         grade = 0.09;
         while (u > 240 && !free(dir, u)) u -= 10;
       }
-      claimed.push({ highway, side: lat(1), from: i0 + step(along + dir * u) - (dir > 0 ? step(140) : 0), to: i0 + step(along + dir * u) + (dir > 0 ? 0 : step(140)) });
+      // The taper beyond: where the highway is free and no interchange still to come can reach
+      // (their slip roads run up to 900 m out), shorter or none near one (it would take their lane).
+      const clear = (tp: number): boolean => {
+        const k = i0 + step(along + dir * (u + tp));
+        return free(dir, u, tp) && others.every((o) => Math.min(Math.abs(k - o), highway.n - Math.abs(k - o)) * highway.ds > 1000);
+      };
+      let tp = taper;
+      while (tp > 0 && !clear(tp)) tp -= 15;
+      const far = i0 + step(along + dir * (u + tp));
+      const inner = i0 + step(along + dir * (u - 140));
+      claimed.push({ highway, side: lat(1), from: Math.min(far, inner), to: Math.max(far, inner) });
       const c = u - 160;
       const t = attach(dir);
-      return { grade, points: [p(dir * u + along, lat(beside)), p(dir * (u - 80) + along, lat(beside)), p(dir * c + along, lat(hw + 26)), p(dir * (c + R + 24) * 0.5 + along, lat(out - 4)), angle(t, R + 24), angle(t)] };
+      // The taper: from wholly on the highway's outer lane (its ribbon cut away there, roads.ts
+      // mergeClip) out to the full lane beside it, then the 80 m lane, then away to the roundabout.
+      const onLane = hw - rw / 2 - 0.5;
+      const head: [number, number][] = tp > 0 ? [p(dir * (u + tp) + along, lat(onLane))] : [];
+      return { grade, points: [...head, p(dir * u + along, lat(beside)), p(dir * (u - 80) + along, lat(beside)), p(dir * c + along, lat(hw + 26)), p(dir * (c + R + 24) * 0.5 + along, lat(out - 4)), angle(t, R + 24), angle(t)] };
     };
     const exit = ramp(-d);
     const entry = ramp(d);

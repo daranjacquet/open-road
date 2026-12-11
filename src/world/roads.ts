@@ -515,7 +515,7 @@ function pieceGeometry(road: RoadLine, a: number, b: number, surfaceY: SurfaceY,
  * Collision surface of samples [a, b], oriented upwards: the asphalt and its shoulders, as drawn
  * (a wheel on the verge stands on the verge, never drops through to the ground under it).
  */
-function pieceCollider(physics: Physics, body: RAPIER.RigidBody, road: RoadLine, a: number, b: number, surfaceY: SurfaceY): RAPIER.Collider {
+function pieceCollider(physics: Physics, body: RAPIER.RigidBody, road: RoadLine, a: number, b: number, surfaceY: SurfaceY, clip?: Clip): RAPIER.Collider {
   const { RAPIER, world } = physics;
   const hw = road.def.width / 2;
   const cols = [
@@ -530,23 +530,31 @@ function pieceCollider(physics: Physics, body: RAPIER.RigidBody, road: RoadLine,
     const i = road.wrap(s);
     let o = (s - a) * per * 3;
     for (const c of cols) {
-      v[o++] = road.x[i]! + road.leftX(i) * c.off;
-      v[o++] = surfaceY(i, Math.sign(c.off) * Math.min(Math.abs(c.off), hw)) + c.dy;
-      v[o++] = road.z[i]! + road.leftZ(i) * c.off;
+      // As drawn: beside the road it forks from, it stops at that road's asphalt edge (a slip
+      // road's taper adds no step on the highway's lane).
+      const off = clip ? Math.max(Math.min(c.off, clip.left[i]!), clip.right[i]!) : c.off;
+      v[o++] = road.x[i]! + road.leftX(i) * off;
+      v[o++] = surfaceY(i, Math.sign(off) * Math.min(Math.abs(off), hw)) + (off === c.off ? c.dy : 0);
+      v[o++] = road.z[i]! + road.leftZ(i) * off;
     }
   }
   const idx = new Uint32Array((b - a) * (per - 1) * 6);
   let o = 0;
+  // A strip cut to nothing at both ends gives no triangles (they would have no area).
+  const gone = (k: number): boolean => Math.hypot(v[k * 3]! - v[(k + 1) * 3]!, v[k * 3 + 2]! - v[(k + 1) * 3 + 2]!) < 0.01;
+  // (Never all of it: a piece wholly on the other road keeps its degenerate strips.)
+  const keepAll = Array.from({ length: (b - a) * (per - 1) }, (_, k) => Math.floor(k / (per - 1)) * per + (k % (per - 1))).every((k) => gone(k) && gone(k + per));
   for (let i = 0; i < b - a; i++) {
     const p = i * per;
     const q = p + per;
     for (let c = 0; c < per - 1; c++) {
+      if (!keepAll && gone(p + c) && gone(q + c)) continue;
       idx.set([p + c, p + c + 1, q + c, p + c + 1, q + c + 1, q + c], o);
       o += 6;
     }
   }
   return world.createCollider(
-    RAPIER.ColliderDesc.trimesh(v, idx, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(1).setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
+    RAPIER.ColliderDesc.trimesh(v, idx.subarray(0, o), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(1).setCollisionGroups(groups(GROUP.WORLD, 0xffff)),
     body,
   );
 }
@@ -633,7 +641,7 @@ export function buildRoads(physics: Physics, roads: RoadLine[], hm: Heightmap, s
       const gravel = kind === 'gravel';
       const paved = highway ? mats.highway : road.def.setts ? mats.setts : isCityStreet(road.def.id) ? mats.street : road.def.lines === false ? mats.plain : mats.asphalt;
       pieces.push({ geo: pieceGeometry(road, a, b, surfaceY, folded, clip, gravel), mat: gravel ? mats.gravel : paved });
-      const col = pieceCollider(physics, body, road, a, b, surfaceY);
+      const col = pieceCollider(physics, body, road, a, b, surfaceY, clip);
       // Gravel is open ground for the tyres: its grip comes from the surface map (dirt).
       if (gravel) physics.groundColliders.add(col.handle);
       a = b;
