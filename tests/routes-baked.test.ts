@@ -4,6 +4,8 @@ import { BAKED_ROUTES } from '../src/world/routes.baked';
 import { generateWorld } from '../src/world/worldgen';
 
 describe('baked road layouts', () => {
+  // Three minutes: planning every road takes about 30 s here but went past 60 s on a busy GitHub
+  // runner, which failed a deploy on 10 December 2026.
   it('match a fresh plan over the terrain (npm run bake:routes rewrites them)', () => {
     const planned: Record<string, [number, number][]> = {};
     generateWorld(undefined, { replan: true, planned });
@@ -27,5 +29,5 @@ describe('baked road layouts', () => {
       pts.forEach((p, k) => (worst = Math.max(worst, Math.abs(p[0] - baked[k]![0]), Math.abs(p[1] - baked[k]![1]))));
       expect(worst, id).toBeLessThan(1e-3);
     }
-  }, 60_000);
+  }, 180_000);
 });
