@@ -71,6 +71,12 @@ const _ack: [number, number] = [0, 0];
 const DONUT_YAW_RATE = 2.7;
 const _steerCtx: SteerContext = { dt: 0, input: 0, vLong: 0, vLat: 0, speed: 0, yawRate: 0, lf: 0, wheelbase: 0, frontPeak: 0, rearPeak: 0, first: false };
 
+/** Seconds a key must be held in the air before the car turns at full rate. */
+const AIR_RAMP = 0.9;
+/** Full turning rates in the air (rad/s): nose up or down, and roll. */
+const AIR_PITCH_RATE = 3.2;
+const AIR_ROLL_RATE = 2.6;
+
 export class Vehicle {
   readonly body: RAPIER.RigidBody;
   readonly wheels: WheelState[];
@@ -399,37 +405,76 @@ export class Vehicle {
   }
 
   /**
-   * In the air (no wheel on anything), the keys turn the car, as in action games: W tips the nose
-   * down, S lifts it, A/D roll it left and right. Each held key asks for a rotation rate; with no key
-   * the car tumbles on as it was thrown. A key already held when the wheels leave the ground does
+   * In the air, the keys turn the car, as in action games: W tips the nose down, S lifts it, A/D
+   * roll it. A held key starts slowly and builds up (full rate after AIR_RAMP seconds), so a tap only
+   * nudges the car. Only with nothing under the car: no wheel on the ground and the body touching
+   * nothing, unless the car lies on its side or its roof (then the keys roll it back over). With no
+   * key the car tumbles on as it was thrown. A key already held when the wheels leave the ground does
    * nothing until it is let go and pressed again (flat out over a jump must not tip the car over).
    */
   /** Keys held when the wheels left the ground (ignored in the air until let go). */
   private readonly heldAtTakeoff = { pitch: false, roll: false };
+  /** How long each air key has been held, 0..1 of the ramp, with the direction it was held in. */
+  private readonly airHold = { pitch: 0, roll: 0, pitchDir: 0, rollDir: 0 };
   private airControl(dt: number, input: DriveInput): void {
     let pitch = input.throttle - input.brake;
     let roll = input.steer;
+    const hold = this.airHold;
     if (this.wheels.some((w) => w.hit)) {
       this.heldAtTakeoff.pitch = Math.abs(pitch) >= 0.05;
       this.heldAtTakeoff.roll = Math.abs(roll) >= 0.05;
+      hold.pitch = hold.roll = 0;
       return;
     }
     if (Math.abs(pitch) < 0.05) this.heldAtTakeoff.pitch = false;
     if (Math.abs(roll) < 0.05) this.heldAtTakeoff.roll = false;
     if (this.heldAtTakeoff.pitch) pitch = 0;
     if (this.heldAtTakeoff.roll) roll = 0;
-    if (Math.abs(pitch) < 0.05 && Math.abs(roll) < 0.05) return;
+    // Build up while a key stays down the same way; start again from nothing otherwise.
+    const ramp = (key: 'pitch' | 'roll', dirKey: 'pitchDir' | 'rollDir', v: number): number => {
+      const dir = Math.abs(v) < 0.05 ? 0 : Math.sign(v);
+      if (dir === 0 || dir !== hold[dirKey]) hold[key] = 0;
+      hold[dirKey] = dir;
+      if (dir === 0) return 0;
+      hold[key] = Math.min(1, hold[key] + dt / AIR_RAMP);
+      // Slow at first, then faster and faster.
+      const h = hold[key];
+      return dir * Math.abs(v) * (0.12 + 0.88 * h * h);
+    };
+    pitch = ramp('pitch', 'pitchDir', pitch);
+    roll = ramp('roll', 'rollDir', roll);
+    if (pitch === 0 && roll === 0) return;
+    // Resting on something (a ledge under the belly, a wall): the keys do nothing, unless the car is
+    // on its side or upside down.
     const r = this.body.rotation();
+    const upY = 1 - 2 * (r.x * r.x + r.z * r.z);
+    if (upY > 0.5 && this.bodyTouching()) return;
     _qa.set(r.x, r.y, r.z, r.w);
     const av = this.body.angvel();
     // Body rates: x (left axis) + = nose down, z (forward axis) + = right side down.
     _va.set(av.x, av.y, av.z).applyQuaternion(_qa.clone().invert());
     const I = this.body.principalInertia();
-    const k = 8;
-    const tx = Math.abs(pitch) >= 0.05 ? I.x * k * 1.4 * (pitch * 4.5 - _va.x) : 0;
-    const tz = Math.abs(roll) >= 0.05 ? I.z * k * (-roll * 3.2 - _va.z) : 0;
+    const k = 5;
+    const tx = pitch !== 0 ? I.x * k * 1.4 * (pitch * AIR_PITCH_RATE - _va.x) : 0;
+    const tz = roll !== 0 ? I.z * k * (-roll * AIR_ROLL_RATE - _va.z) : 0;
     _vb.set(tx * dt, 0, tz * dt).applyQuaternion(_qa);
     this.body.applyTorqueImpulse({ x: _vb.x, y: _vb.y, z: _vb.z }, true);
+  }
+
+  /** Is the body (not the wheels) actually touching anything? */
+  private bodyTouching(): boolean {
+    const world = this.physics.world;
+    let touching = false;
+    for (const c of [...this.core, ...this.outline]) {
+      if (touching) break;
+      world.contactPairsWith(c, (other) => {
+        if (touching) return;
+        world.contactPair(c, other, (m) => {
+          for (let i = 0; i < m.numContacts(); i++) if (m.contactDist(i) < 0.05) touching = true;
+        });
+      });
+    }
+    return touching;
   }
 
   /** Set the full orientation right after `placeAt` (switching vehicles keeps an upside-down car upside down), and a spin (rad/s, world frame). */
