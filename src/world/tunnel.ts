@@ -130,7 +130,7 @@ function section(hw: number): [number, number, number][] {
 }
 
 /** Meshes and colliders of every tunnel: the tube, its lights, and the two portals. */
-export function buildTunnels(physics: Physics, tunnels: Tunnel[], mats: TunnelMaterials): THREE.Group {
+export function buildTunnels(physics: Physics, tunnels: Tunnel[], mats: TunnelMaterials, roads: RoadLine[] = []): THREE.Group {
   const { RAPIER, world } = physics;
   const group = new THREE.Group();
   group.name = 'tunnels';
@@ -222,28 +222,63 @@ export function buildTunnels(physics: Physics, tunnels: Tunnel[], mats: TunnelMa
       [a, -1],
       [b, 1],
     ] as const) {
-      group.add(portal(physics, body, road, p, dir, mats.portal));
+      group.add(portal(physics, body, road, p, dir, mats.portal, roads));
     }
   }
   return group;
 }
 
+/**
+ * How far the facade at sample p may reach out on its left and right (m from the centre line) and
+ * up (m above the road): short of any other road that passes by it lower than its top (a road
+ * running along the hillside above the portal), never in from the opening's piers.
+ */
+function portalReach(road: RoadLine, p: number, dir: number, others: RoadLine[], w: number, depth: number): { left: number; right: number; top: number } {
+  const out = { left: w + 6, right: w + 6, top: CROWN + 3.2 };
+  const mid = (dir * depth) / 2;
+  for (const o of others) {
+    if (o === road) continue;
+    // Its asphalt and verges, and a little room.
+    const ohw = o.def.width / 2 + 1.6;
+    for (let i = 0; i < o.n; i++) {
+      const dx = o.x[i]! - road.x[p]!;
+      const dz = o.z[i]! - road.z[p]!;
+      // Where it crosses the facade's plane (any sample whose width reaches it).
+      if (Math.abs(dx * road.tx[p]! + dz * road.tz[p]! - mid) > ohw + depth) continue;
+      const dy = o.y[i]! - road.y[p]!;
+      if (dy < -2 || dy > out.top + 1) continue;
+      const lat = dx * road.leftX(p) + dz * road.leftZ(p);
+      const room = Math.abs(lat) - ohw;
+      if (room < w + 0.6) {
+        // Over the opening: the facade stops just under its asphalt (a road on the hillside right
+        // above the portal leaves only a thin lintel over the vault).
+        out.top = Math.min(out.top, Math.max(CROWN + 0.05, dy - 0.15));
+        continue;
+      }
+      if (lat > 0) out.left = Math.min(out.left, room);
+      else out.right = Math.min(out.right, room);
+    }
+  }
+  return out;
+}
+
 /** Facade at sample p, facing out of the tunnel (dir = -1 at its start, +1 at its end). */
-function portal(physics: Physics, body: ReturnType<Physics['world']['createRigidBody']>, road: RoadLine, p: number, dir: number, mat: THREE.Material): THREE.Mesh {
+function portal(physics: Physics, body: ReturnType<Physics['world']['createRigidBody']>, road: RoadLine, p: number, dir: number, mat: THREE.Material, others: RoadLine[]): THREE.Mesh {
   const { RAPIER, world } = physics;
   const hw = road.def.width / 2;
   const w = hw + WALL;
-  const outer = w + 6;
-  const top = CROWN + 3.2;
   const depth = 1.2;
-  // Outline of the face, with the opening as a hole (the same vault as the tube).
+  // Out to 6 m beyond the opening either side, less beside another road that passes close by.
+  const { left, right, top } = portalReach(road, p, dir, others, w, depth);
+  // Outline of the face, with the opening as a hole (the same vault as the tube). Shape x is
+  // across, + to the road's left.
   const shape = new THREE.Shape();
-  shape.moveTo(-outer, -2);
-  shape.lineTo(outer, -2);
-  shape.lineTo(outer, top - 1.2);
-  shape.lineTo(outer - 1, top);
-  shape.lineTo(-outer + 1, top);
-  shape.lineTo(-outer, top - 1.2);
+  shape.moveTo(-right, -2);
+  shape.lineTo(left, -2);
+  shape.lineTo(left, top - 1.2);
+  shape.lineTo(left - 1, top);
+  shape.lineTo(-right + 1, top);
+  shape.lineTo(-right, top - 1.2);
   shape.closePath();
   const hole = new THREE.Path();
   hole.moveTo(-w, 0);
@@ -278,8 +313,8 @@ function portal(physics: Physics, body: ReturnType<Physics['world']['createRigid
   const along = (dir > 0 ? depth : -depth) / 2;
   const cx = base.x + road.tx[p]! * along;
   const cz = base.z + road.tz[p]! * along;
-  const pier = (outer - w) / 2;
   for (const side of [-1, 1]) {
+    const pier = ((side > 0 ? left : right) - w) / 2;
     const off = (w + pier) * side;
     world.createCollider(
       RAPIER.ColliderDesc.cuboid(pier, (top + 2) / 2, depth / 2)

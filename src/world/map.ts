@@ -128,7 +128,7 @@ export function createMap(physics: Physics, data: WorldData): GameMap {
 
   const roads = buildRoads(physics, world.roads, hm, surface, roadMaterials());
   group.add(roads.group);
-  group.add(buildTunnels(physics, tunnels, tunnelMaterials()));
+  group.add(buildTunnels(physics, tunnels, tunnelMaterials(), world.roads));
   const placeMats = placeMaterials(asphalt);
   const places = buildPlaces(physics, hm, world.roads, surface, placeMats);
   group.add(places.group);
