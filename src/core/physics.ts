@@ -7,8 +7,8 @@ export type Surface = 'asphalt' | 'dirt' | 'grass';
 /** Friction multiplier per surface. */
 export const SURFACE_GRIP: Record<Surface, number> = {
   asphalt: 1.0,
-  dirt: 0.84,
-  grass: 0.74,
+  dirt: 0.7,
+  grass: 0.64,
 };
 /** Share of its grip each surface loses when soaked (wet asphalt about 0.7 of dry, mud a little less). */
 export const WET_LOSS: Record<Surface, number> = {

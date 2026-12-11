@@ -41,6 +41,8 @@ export interface SteerContext {
   rearPeak: number;
   /** First step after a reset (no history yet). */
   first: boolean;
+  /** 0..1 standing donut: plain full lock, no stability unwinding. */
+  donut?: number;
 }
 
 /**
@@ -81,14 +83,15 @@ export class SteeringController {
     this.slipRate += (slipRate - this.slipRate) * damp(20, dt);
     // Assisted: aim the wheels along the front axle's path plus up to the tyre's peak slip angle.
     // Plain: the input is a fraction of a speed-sensitive lock.
-    const w = clamp(st.assist, 0, 1) * smoothstep(2, 7, c.vLong);
+    const donut = c.donut ?? 0;
+    const w = clamp(st.assist, 0, 1) * smoothstep(2, 7, c.vLong) * (1 - donut);
     const peakAngle = Math.atan(c.frontPeak) * 1.15;
     this.assistWeight = w;
     this.plainMax = maxSteerAngle(st.lock, st.speedRef, c.speed);
     // Stability: when the rear axle slides past its peak, stop asking the front for more rotation
     // in the same direction (what a driver does by unwinding the wheel).
     let ask = this.input;
-    const stab = clamp(st.stability ?? 0, 0, 1);
+    const stab = clamp(st.stability ?? 0, 0, 1) * (1 - donut);
     if (stab > 0 && c.vLong > 3 && ask * c.yawRate > 0) {
       const rearTravel = Math.atan2(c.vLat + c.yawRate * (c.lf - c.wheelbase), c.vLong);
       const rearPeak = Math.atan(c.rearPeak);

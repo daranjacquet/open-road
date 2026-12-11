@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { clamp, damp, G, lerp, RADS_TO_RPM, smoothstep } from '../core/math';
+import { clamp, damp, G, lerp, moveToward, RADS_TO_RPM, smoothstep } from '../core/math';
 import { GROUP, groups, SURFACE_GRIP, WET_LOSS, type Physics, type Surface } from '../core/physics';
 import { CrushSystem } from '../damage/CrushSystem';
 import type { CrushRay } from '../damage/rays';
@@ -67,6 +67,8 @@ function accumulate(dt: number, px: number, py: number, pz: number, fx: number, 
 }
 const _o2 = { x: 0, y: 0, z: 0 };
 const _ack: [number, number] = [0, 0];
+/** Yaw rate a standing donut settles at (rad/s, about 2.6 turns every 6 seconds). */
+const DONUT_YAW_RATE = 2.7;
 const _steerCtx: SteerContext = { dt: 0, input: 0, vLong: 0, vLat: 0, speed: 0, yawRate: 0, lf: 0, wheelbase: 0, frontPeak: 0, rearPeak: 0, first: false };
 
 export class Vehicle {
@@ -75,6 +77,8 @@ export class Vehicle {
   wheelbase = 0;
   trackFront = 0;
   readonly assists: Assists = { tc: true, abs: true, esp: true };
+  /** Standing donut latched (see runAssists). */
+  private donutOn = false;
   /** Manual gearbox: the driver shifts with shiftUp / shiftDown. */
   manual = false;
 
@@ -123,7 +127,7 @@ export class Vehicle {
   private first = true;
   private readonly invG = 1 / G;
   /** Values shared by phases of one step; reused without allocation. */
-  private readonly s = { vLong: 0, speed: 0, yawRate: 0, throttleCmd: 0, brakeCmd: 0, throttleScale: 1, assistW: 0, plainMax: 0, reflected: 0, driftHold: 0, driveForce: 0 };
+  private readonly s = { vLong: 0, speed: 0, yawRate: 0, throttleCmd: 0, brakeCmd: 0, throttleScale: 1, assistW: 0, plainMax: 0, reflected: 0, driftHold: 0, driveForce: 0, donut: 0 };
 
   constructor(
     private readonly physics: Physics,
@@ -258,11 +262,10 @@ export class Vehicle {
     g.shiftTimer = this.cfg.gearbox.shiftTime;
   }
 
-  /** Manual gearbox: next gear down; reverse only when (almost) stopped. */
+  /** Manual gearbox: next gear down, reverse included even while rolling forward (it brakes, then backs up). */
   shiftDown(): void {
     const g = this.gearState;
     if (g.gear <= -1) return;
-    if (g.gear === 0 && Math.abs(this.vLong) > 1.5) return;
     g.gear -= 1;
     g.shiftTimer = this.cfg.gearbox.shiftTime * 0.7;
   }
@@ -370,7 +373,7 @@ export class Vehicle {
     this.readChassis();
     this.driverIntent(input);
     this.updateSteering(dt, input);
-    this.runAssists();
+    this.runAssists(dt);
     this.updateDrivetrain(dt, input);
     this.updateBrakes(input);
     this.castSuspension(dt);
@@ -379,6 +382,7 @@ export class Vehicle {
     this.applyWheelForces(dt);
     this.applySlideControl(dt);
     this.applyDriftDrive(dt);
+    this.applyDonut(dt);
     this.applyAero(dt);
     if (this.crush) this.crush.step(dt, this.currPos, this.currQuat);
     this.flushImpulse();
@@ -509,6 +513,7 @@ export class Vehicle {
     _steerCtx.frontPeak = this.frontTire.peakSlipAngle;
     _steerCtx.rearPeak = this.rearTire.peakSlipAngle;
     _steerCtx.first = this.first;
+    _steerCtx.donut = this.s.donut;
     sc.update(cfg.steering, _steerCtx);
     this.s.assistW = sc.assistWeight;
     this.s.plainMax = sc.plainMax;
@@ -521,7 +526,7 @@ export class Vehicle {
   }
 
   /** Apply traction, stability and ABS assist state. */
-  private runAssists(): void {
+  private runAssists(dt: number): void {
     const cfg = this.cfg;
     const wheels = this.wheels;
     const gs = this.gearState;
@@ -539,10 +544,17 @@ export class Vehicle {
     const slipAbs = Math.abs(sc.slip);
     const held = drift * smoothstep(0.05, 0.15, slipAbs) * (1 - smoothstep(0.55, 0.7, slipAbs)) * smoothstep(0.15, 0.4, this.s.throttleCmd);
     this.s.driftHold = held;
+    // Standing donut: floored at full lock from (almost) a standstill, the aids stand back, the
+    // torque goes to the rear and the car pivots on its front wheels. It starts only when slow, and
+    // lasts while the throttle and the lock are held and the car stays slow.
+    const wantDonut = gs.gear >= 1 && this.s.throttleCmd > 0.8 && Math.abs(sc.input) > 0.8 && Math.abs(vLong) < 9;
+    if (!wantDonut) this.donutOn = false;
+    else if (this.s.speed < 3) this.donutOn = true;
+    this.s.donut = moveToward(this.s.donut, this.donutOn ? 1 : 0, (this.donutOn ? 2 : 4) * dt);
     if (this.assists.tc && this.s.throttleCmd > 0.05) {
       let maxK = 0;
       for (let i = 0; i < 4; i++) if (this.drivenShare[i]! > 0) maxK = Math.max(maxK, wheels[i]!.slipAssist * Math.sign(totalRatio(cfg.gearbox, gs.gear) || 1));
-      const s = tcScale(maxK, 0.15 + 0.85 * held);
+      const s = lerp(tcScale(maxK, 0.15 + 0.85 * held), 1, this.s.donut);
       if (s < 1) this.tcActive = true;
       throttleScale *= s;
     }
@@ -556,7 +568,7 @@ export class Vehicle {
       const desired = clamp(lerp(plain, sc.input * cap, this.s.assistW), -cap, cap);
       espControl(vLong, yawRate, desired, _esp);
       // In a held slide, ESP only steps in gently.
-      const keep = 1 - 0.85 * held;
+      const keep = (1 - 0.85 * held) * (1 - this.s.donut);
       for (let i = 0; i < 4; i++) _esp.brake[i] = _esp.brake[i]! * keep;
       _esp.throttleScale = 1 - (1 - _esp.throttleScale) * keep;
       _esp.activity *= keep;
@@ -627,6 +639,9 @@ export class Vehicle {
     let crank = engineTorque(eng, this.rpm, throttleEff) * this.powerScale;
     if (this.limiter && crank > 0) crank = 0;
     if (crank < 0) crank *= 1 - cs;
+    // Reverse selected while still rolling forward (or a forward gear while rolling back): the
+    // wheels drag the engine the wrong way, so no engine braking pushes the car on.
+    if (crank < 0 && ratio * vLong < 0) crank = 0;
     const shifting = gs.shiftTimer > 0;
     const wheelTorqueTotal = shifting || ratio === 0 || declutch ? 0 : crank * ratio * gb.efficiency;
     this.s.driveForce = wheelTorqueTotal / R;
@@ -635,7 +650,7 @@ export class Vehicle {
     // Four-wheel drive in a slide held on the throttle: most of the torque goes to the rear, as in
     // the drift modes of modern AWD cars, so the throttle keeps the rear stepping out.
     let rearShift = 1;
-    if (cfg.drive === 'AWD' && this.s.driftHold > 0) rearShift = 1 - 0.8 * this.s.driftHold;
+    if (cfg.drive === 'AWD') rearShift = 1 - Math.max(0.8 * this.s.driftHold, 0.95 * this.s.donut);
     const front = (this.drivenShare[0]! + this.drivenShare[1]!) * rearShift;
     const rear = 1 - front;
     for (let i = 0; i < 4; i++) {
@@ -844,7 +859,8 @@ export class Vehicle {
 
       // Arcade turn-in: a little more front grip (below about 100 km/h, so the car stays steady at
       // top speed). On dirt and grass the tyre keeps its grip once sliding.
-      const latScale = w.isFront ? 1 + 0.12 * arcade * (1 - smoothstep(25, 45, this.s.speed)) : 1;
+      // In a standing donut the rear lets go, as spinning tyres do, so even a heavy 4x4 pivots.
+      const latScale = w.isFront ? 1 + 0.12 * arcade * (1 - smoothstep(25, 45, this.s.speed)) : 1 - 0.5 * this.s.donut;
       const loose = surface === 'asphalt' ? 0 : 0.35 + 0.65 * arcade;
       tireForces(w.isFront ? this.frontTire : this.rearTire, kappa, tanA, F, grip, _tire, latScale, loose);
       let fx = _tire.fx;
@@ -914,8 +930,8 @@ export class Vehicle {
     // A yaw damper on the rate of change of the slip angle: it does not change how much the car
     // can slide, only how violently the angle swings, so slides and drifts can be held on a keyboard.
     const slideK = clamp(cfg.steering.slideControl ?? 0, 0, 1);
-    if (slideK > 0 && vLong > 3 && speed > 5) {
-      const tz = clamp(slideK * 3 * this.yawInertia * this.steering.slipRate, -this.yawInertia * 4, this.yawInertia * 4) * dt;
+    if (slideK > 0 && vLong > 3 && speed > 5 && this.s.donut < 1) {
+      const tz = (1 - this.s.donut) * clamp(slideK * 3 * this.yawInertia * this.steering.slipRate, -this.yawInertia * 4, this.yawInertia * 4) * dt;
       _tTot.addScaledVector(_up, tz);
     }
 
@@ -930,18 +946,30 @@ export class Vehicle {
   private applyDriftDrive(dt: number): void {
     const assist = this.cfg.driftAssist ?? DEFAULT_DRIFT_ASSIST;
     const thr = this.s.throttleCmd * this.s.throttleScale;
-    if (assist <= 0 || thr < 0.05 || this.gearState.gear < 1 || this.s.vLong < 3) return;
+    if (assist <= 0 || thr < 0.05 || this.gearState.gear < 1 || this.s.vLong < 3 || this.s.donut >= 1) return;
     const slip = Math.abs(this.steering.slip);
     const f = smoothstep(0.07, 0.2, slip) * (1 - smoothstep(1.0, 1.4, slip));
     if (f <= 0) return;
     const m = this.cfg.mass;
-    const k = assist * f;
+    const k = assist * f * (1 - this.s.donut);
     // The engine's drive at the wheels right now (it already includes the throttle).
     const drive = Math.max(0, this.s.driveForce);
     const push = Math.min(k * (0.1 * G * m * thr + 0.3 * drive), 0.55 * G * m);
     const vLat = _vel.dot(_left);
     const align = clamp(-vLat * k * thr * 0.8 * m, -0.35 * G * m, 0.35 * G * m);
     accumulate(dt, _com.x, _com.y, _com.z, _fwd.x * push + _left.x * align, _fwd.y * push + _left.y * align, _fwd.z * push + _left.z * align);
+  }
+
+  /**
+   * Standing donut: pull the yaw rate towards a brisk spin in the steered direction (a yaw torque
+   * about the car's own up axis, so it cannot roll the car), whatever the engine's power.
+   */
+  private applyDonut(dt: number): void {
+    const d = this.s.donut;
+    if (d <= 0) return;
+    const target = Math.sign(this.steering.input) * DONUT_YAW_RATE;
+    const tz = clamp((target - this.s.yawRate) * this.yawInertia * 5, -this.yawInertia * 7, this.yawInertia * 7) * d * dt;
+    _tTot.addScaledVector(_up, tz);
   }
 
   /** Apply drag and aerodynamic downforce impulses. */

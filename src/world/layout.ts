@@ -140,7 +140,11 @@ export const RACE: TrackDef = {
   ),
 };
 
-/** Drift circuit (south coast, by the port): wide and twisty. */
+/**
+ * Drift circuit (south coast, by the port): wide, with tight corners close together (fourteen
+ * bends of 22 to 55 m radius on 2 km). World coordinates: it sits inside the old layout's
+ * footprint, so the roads round it keep their way.
+ */
 export const DRIFT: TrackDef = {
   id: 'drift',
   name: 'Drift circuit',
@@ -148,15 +152,13 @@ export const DRIFT: TrackDef = {
   runoff: 7,
   wall: 'blocks',
   y: 32,
-  points: movedLoop(
-    (
-    [
-      [-300, -420], [-300, -600], [-340, -700], [-430, -720], [-480, -660], [-560, -640], [-620, -700], [-600, -800],
-      [-680, -880], [-800, -870], [-860, -780], [-800, -700], [-840, -600], [-820, -470], [-720, -420], [-640, -480],
-      [-560, -440], [-470, -380], [-380, -360],
-    ] as [number, number][]
-  ).map(([x, z]) => [x + 680, z + 2070] as [number, number]),
-  ),
+  points: [
+    [405, 2110], [405, 1990], [390, 1910], [340, 1875], [285, 1890], [235, 1930], [180, 1915], [150, 1860],
+    [155, 1790], [120, 1735], [60, 1720], [30, 1770], [40, 1830], [0, 1880], [-55, 1870], [-85, 1840],
+    [-120, 1833], [-145, 1865], [-135, 1910], [-100, 1945], [-110, 2005], [-110, 2060], [-70, 2100], [-15, 2095],
+    [10, 2045], [60, 2020], [110, 2050], [120, 2100], [170, 2130], [230, 2140], [290, 2120], [340, 2160],
+    [385, 2160],
+  ],
 };
 
 // ---- roads ------------------------------------------------------------------------------------------
