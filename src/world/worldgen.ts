@@ -401,8 +401,12 @@ function interchange(
       // The taper: from wholly on the highway's outer lane (its ribbon cut away there, roads.ts
       // mergeClip) out to the full lane beside it, then the 80 m lane, then away to the roundabout.
       const onLane = hw - rw / 2 - 0.5;
-      const head: [number, number][] = tp > 0 ? [p(dir * (u + tp) + along, lat(onLane))] : [];
-      return { grade, points: [...head, p(dir * u + along, lat(beside)), p(dir * (u - 80) + along, lat(beside)), p(dir * c + along, lat(hw + 26)), p(dir * (c + R + 24) * 0.5 + along, lat(out - 4)), angle(t, R + 24), angle(t)] };
+      // Where the room beyond runs short, the rest of the taper is taken out of the lane itself
+      // (all of it next to another interchange: the lane then narrows from where it leaves).
+      const full = u + tp - taper;
+      const lane: [number, number][] = [p(dir * (u + tp) + along, lat(onLane)), p(dir * full + along, lat(beside))];
+      if (full - (u - 80) > 20) lane.push(p(dir * (u - 80) + along, lat(beside)));
+      return { grade, points: [...lane, p(dir * c + along, lat(hw + 26)), p(dir * (c + R + 24) * 0.5 + along, lat(out - 4)), angle(t, R + 24), angle(t)] };
     };
     const exit = ramp(-d);
     const entry = ramp(d);
