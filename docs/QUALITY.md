@@ -84,7 +84,17 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
   - Shopfronts: glazing set back between stone pilasters, frames, stallrisers, signs (generic
     trades), lit shelves inside; striped awnings with a scalloped valance in geometry.
   - Houses: plaster with louvred shutters, framed windows and stone sills, a stone plinth, a
-    chimney. Warehouses: profiled steel sheet in relief, roller doors, personnel doors, roof lights.
+    chimney; gabled or hipped roofs with painted fascias and barge boards; a panelled front door
+    (six colours in one texture) with stone steps down to the ground and, over two storeys, a
+    canopy. The storeys count from the highest ground, so the windows sit level with the door.
+    Warehouses: profiled steel sheet in relief, roller doors, personnel doors, roof lights, a
+    profiled sheet roof.
+  - Mid-rise blocks: balconies on some brick (wrought-iron railings) and concrete (solid
+    parapets) blocks, in front of the windows, on the faces with room in front (`clear` looks
+    for other lots); blocks without shops get a glazed entrance (the lobby lit at night) with a
+    canopy and steps. Roofs: gravel ballast, a stair and lift housing with a service door,
+    air-conditioning units (louvred sides, fans on top), cedar water tanks with hoops on steel
+    stands, all kept clear of the housing. About 250 000 more triangles in the city (75 000 before).
   - Villages and Montalto (`villageMaps`): old lime plaster worn to the stone in patches, windows
     in stone surrounds with glazing bars, louvred shutters (open or half closed), sills with rain
     streaks; stone footings, framed doors, chimneys, wrought-iron balconies, shops on Montalto's

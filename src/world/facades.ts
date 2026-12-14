@@ -892,3 +892,216 @@ export function letteringTexture(text: string, colour: string, w = 1024, h = 128
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
 }
+
+/** A plain canvas of `w` x `h` px. */
+function sized(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext('2d')!];
+}
+
+/**
+ * A block's entrance, 2.4 m x 3 m at 64 px a metre: a glazed double door with a transom in a dark
+ * aluminium frame, push bars, the lobby behind (a lit ceiling, a floor); `glow` lights the glass
+ * at night. Roughness (G) and metalness (B) like the facades.
+ */
+export function entranceMaps(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; glow: THREE.CanvasTexture } {
+  const w = 154;
+  const h = 192;
+  const [cc, g] = sized(w, h);
+  const [rc, q] = sized(w, h);
+  const [ec, e] = sized(w, h);
+  // Frame.
+  g.fillStyle = '#34383d';
+  g.fillRect(0, 0, w, h);
+  q.fillStyle = 'rgb(0,90,200)';
+  q.fillRect(0, 0, w, h);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, w, h);
+  const pane = (x: number, y: number, pw: number, ph: number): void => {
+    // The lobby: a warm ceiling, pale walls, a darker floor.
+    const grad = g.createLinearGradient(0, y, 0, y + ph);
+    grad.addColorStop(0, '#d8ccb0');
+    grad.addColorStop(0.45, '#a49a88');
+    grad.addColorStop(1, '#5c574f');
+    g.fillStyle = grad;
+    g.fillRect(x, y, pw, ph);
+    // The sky's reflection across the top.
+    g.fillStyle = 'rgba(190,205,220,0.22)';
+    g.fillRect(x, y, pw, ph * 0.3);
+    q.fillStyle = 'rgb(0,25,40)';
+    q.fillRect(x, y, pw, ph);
+    const eg = e.createLinearGradient(0, y, 0, y + ph);
+    eg.addColorStop(0, '#ffe2b0');
+    eg.addColorStop(1, '#6b5638');
+    e.fillStyle = eg;
+    e.fillRect(x, y, pw, ph);
+  };
+  // Transom over the doors, then the two leaves (a stile between them).
+  pane(7, 7, w - 14, 30);
+  pane(7, 45, (w - 14) / 2 - 4, h - 52);
+  pane(w / 2 + 4, 45, (w - 14) / 2 - 4, h - 52);
+  // Push bars in brushed steel.
+  g.fillStyle = '#b8bcc0';
+  g.fillRect(18, 118, (w - 14) / 2 - 26, 4);
+  g.fillRect(w / 2 + 12, 118, (w - 14) / 2 - 26, 4);
+  q.fillStyle = 'rgb(0,60,255)';
+  q.fillRect(18, 118, w - 36, 4);
+  // Kick plates.
+  g.fillStyle = '#5a5f65';
+  g.fillRect(7, h - 22, w - 14, 15);
+  e.fillStyle = '#000';
+  e.fillRect(7, h - 22, w - 14, 15);
+  return { map: texture(cc, true), roughnessMap: texture(rc, false), glow: texture(ec, true) };
+}
+
+/**
+ * Front doors, 1 m x 2.2 m each at 96 px a metre, side by side, one per colour: painted, six
+ * raised panels (the top two glazed), a brass knob and letter plate, the frame in white.
+ */
+export function houseDoorTexture(colours: string[]): THREE.CanvasTexture {
+  const [c, g] = sized(96 * colours.length, 212);
+  colours.forEach((colour, k) => {
+    g.save();
+    g.translate(k * 96, 0);
+    houseDoor(g, colour);
+    g.restore();
+  });
+  return texture(c, true);
+}
+
+function houseDoor(g: CanvasRenderingContext2D, colour: string): void {
+  const w = 96;
+  const h = 212;
+  g.fillStyle = '#eeeae0';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = colour;
+  g.fillRect(8, 8, w - 16, h - 8);
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 2; col++) {
+      const x = 16 + col * 36;
+      const y = 18 + row * 62;
+      const ph = row === 0 ? 44 : 54;
+      if (row === 0) {
+        g.fillStyle = '#2a333b';
+        g.fillRect(x, y, 28, ph);
+        g.fillStyle = 'rgba(200,210,220,0.25)';
+        g.fillRect(x, y, 28, ph * 0.4);
+        continue;
+      }
+      // A raised panel: light from above, shade below.
+      g.fillStyle = 'rgba(255,255,255,0.16)';
+      g.fillRect(x, y, 28, 3);
+      g.fillRect(x, y, 3, ph);
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.fillRect(x, y + ph - 3, 28, 3);
+      g.fillRect(x + 25, y, 3, ph);
+    }
+  }
+  // Knob and letter plate.
+  g.fillStyle = '#c9a24a';
+  g.beginPath();
+  g.arc(w - 20, 118, 4, 0, Math.PI * 2);
+  g.fill();
+  g.fillRect(w / 2 - 12, 136, 24, 6);
+}
+
+/** A steel service door, 1 m x 2.2 m: grey paint, a vision panel, a lever, scuffs at the foot. */
+export function serviceDoorTexture(): THREE.CanvasTexture {
+  const w = 96;
+  const h = 212;
+  const [c, g] = sized(w, h);
+  g.fillStyle = '#5c6166';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#7d8388';
+  g.fillRect(7, 7, w - 14, h - 7);
+  g.fillStyle = '#2b3136';
+  g.fillRect(30, 30, 36, 50);
+  g.fillStyle = '#c3c6c8';
+  g.fillRect(w - 26, 112, 14, 5);
+  g.fillStyle = 'rgba(40,35,30,0.35)';
+  g.fillRect(7, h - 26, w - 14, 19);
+  return texture(c, true);
+}
+
+/**
+ * A rooftop air-conditioning unit: `side` (louvred panels in a galvanised casing, a maker's plate)
+ * and `top` (two fans under round grilles). One texture per face of the box.
+ */
+export function acUnitTextures(): { side: THREE.CanvasTexture; top: THREE.CanvasTexture } {
+  const [sc, s] = sized(128, 64);
+  s.fillStyle = '#a9adb0';
+  s.fillRect(0, 0, 128, 64);
+  for (let k = 0; k < 2; k++) {
+    const x0 = 8 + k * 60;
+    s.fillStyle = '#5d6266';
+    s.fillRect(x0, 8, 52, 44);
+    s.fillStyle = '#c4c8ca';
+    for (let y = 10; y < 52; y += 5) s.fillRect(x0 + 2, y, 48, 2);
+  }
+  s.fillStyle = '#e8e8e2';
+  s.fillRect(10, 55, 14, 5);
+  s.fillStyle = 'rgba(90,70,50,0.25)';
+  s.fillRect(0, 58, 128, 6);
+  const [tc, t] = sized(128, 128);
+  t.fillStyle = '#b3b7ba';
+  t.fillRect(0, 0, 128, 128);
+  for (const cy of [32, 96]) {
+    t.fillStyle = '#26292c';
+    t.beginPath();
+    t.arc(64, cy, 27, 0, Math.PI * 2);
+    t.fill();
+    // Blades, then the grille's rings and spokes over them.
+    t.fillStyle = '#3d4246';
+    for (let k = 0; k < 4; k++) {
+      t.save();
+      t.translate(64, cy);
+      t.rotate((k * Math.PI) / 2 + 0.3);
+      t.beginPath();
+      t.ellipse(12, 0, 12, 5, 0.4, 0, Math.PI * 2);
+      t.fill();
+      t.restore();
+    }
+    t.strokeStyle = '#9aa0a4';
+    t.lineWidth = 1.5;
+    for (const r of [8, 15, 22, 27]) {
+      t.beginPath();
+      t.arc(64, cy, r, 0, Math.PI * 2);
+      t.stroke();
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      t.beginPath();
+      t.moveTo(64, cy);
+      t.lineTo(64 + Math.cos(a) * 27, cy + Math.sin(a) * 27);
+      t.stroke();
+    }
+  }
+  return { side: texture(sc, true), top: texture(tc, true) };
+}
+
+/** A wooden water tank's staves (weathered cedar, one stave every 6 px), with steel hoops. */
+export function tankStavesTexture(seed: number): THREE.CanvasTexture {
+  const r = rng(seed);
+  const [c, g] = sized(256, 128);
+  for (let x = 0; x < 256; x += 6) {
+    const v = 95 + r() * 40;
+    g.fillStyle = `rgb(${v},${v * 0.78},${v * 0.6})`;
+    g.fillRect(x, 0, 6, 128);
+    g.fillStyle = 'rgba(0,0,0,0.3)';
+    g.fillRect(x, 0, 1, 128);
+  }
+  // Grey weathering running down.
+  for (let k = 0; k < 40; k++) {
+    g.fillStyle = `rgba(150,150,145,${0.1 + r() * 0.15})`;
+    g.fillRect(r() * 256, 0, 2 + r() * 6, 30 + r() * 98);
+  }
+  for (const y of [12, 40, 66, 90, 112]) {
+    g.fillStyle = '#2e2b29';
+    g.fillRect(0, y, 256, 3);
+    g.fillStyle = 'rgba(140,70,30,0.4)';
+    g.fillRect(0, y + 3, 256, 2);
+  }
+  return texture(c, true);
+}

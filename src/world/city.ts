@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { glowAtNight, windowGlow } from '../render/glow';
 import { photo, tintedPhoto } from '../render/photo';
 import { GROUP, groups, type Physics } from '../core/physics';
@@ -11,7 +12,7 @@ import type { RoadLine } from './roadline';
 import { cellTop, lampHead } from './roads';
 import { rect, Skyscrapers, twinTower, type Band, type Poly, type TowerSpec } from './skyscrapers';
 import { ASPHALT, type SurfaceMap } from './surface';
-import { awningTexture, facadeMaps, houseMaps, shedMaps, shopMaps } from './facades';
+import { acUnitTextures, awningTexture, entranceMaps, facadeMaps, houseDoorTexture, houseMaps, railingTexture, ribbedSheet, serviceDoorTexture, shedMaps, shopMaps, tankStavesTexture } from './facades';
 
 /** Deterministic random numbers (the city is the same on every load). */
 function rng(seed: number): () => number {
@@ -81,7 +82,7 @@ class Mesher {
   readonly uv: number[] = [];
   readonly idx: number[] = [];
 
-  private quad(p: number[][], n: number[], uv: number[]): void {
+  quad(p: number[][], n: number[], uv: number[]): void {
     const base = this.pos.length / 3;
     for (const v of p) this.pos.push(v[0]!, v[1]!, v[2]!);
     for (let k = 0; k < 4; k++) this.nor.push(n[0]!, n[1]!, n[2]!);
@@ -90,7 +91,7 @@ class Mesher {
   }
 
   /** Four walls from `y0` to `y1`, UVs in texture tiles (`tw` x `th` m) so windows keep their size. */
-  walls(f: Foot, y0: number, y1: number, tw: number, th: number, v0 = 0, inset = 0): void {
+  walls(f: Foot, y0: number, y1: number, tw: number, th: number, v0 = 0, inset = 0, u0 = 0): void {
     const vx = -f.uz;
     const vz = f.ux;
     const hx = f.hx - inset;
@@ -116,7 +117,7 @@ class Mesher {
           [cx - ex * half, y1, cz - ez * half],
         ],
         [nx, 0, nz],
-        [0, v0, u, v0, u, v1, 0, v1],
+        [u0, v0, u0 + u, v0, u0 + u, v1, u0, v1],
       );
     }
   }
@@ -188,18 +189,31 @@ class Mesher {
     }
   }
 
-  /** A flat roof at `y`. */
-  top(f: Foot, y: number, tile: number, inset = 0): void {
+  /** A flat roof at `y` (or, `down`, a soffit facing the ground). */
+  top(f: Foot, y: number, tile: number, inset = 0, down = false): void {
     const vx = -f.uz;
     const vz = f.ux;
     const hx = f.hx - inset;
     const hz = f.hz - inset;
     const c = (a: number, b: number): number[] => [f.x + f.ux * a * hx + vx * b * hz, y, f.z + f.uz * a * hx + vz * b * hz];
-    this.quad([c(-1, 1), c(1, 1), c(1, -1), c(-1, -1)], [0, 1, 0], [0, 0, (2 * hx) / tile, 0, (2 * hx) / tile, (2 * hz) / tile, 0, (2 * hz) / tile]);
+    const q = [c(-1, 1), c(1, 1), c(1, -1), c(-1, -1)];
+    const uv = [0, 0, (2 * hx) / tile, 0, (2 * hx) / tile, (2 * hz) / tile, 0, (2 * hz) / tile];
+    if (down) this.quad(q.reverse(), [0, -1, 0], [uv[6]!, uv[7]!, uv[4]!, uv[5]!, uv[2]!, uv[3]!, uv[0]!, uv[1]!]);
+    else this.quad(q, [0, 1, 0], uv);
   }
 
-  /** A pitched roof from the eaves at `y` (ridge along the longer side), with an overhang. */
-  pitched(f: Foot, y: number, rise: number, gables: Mesher): void {
+  /** A closed box from `y0` to `y1` (walls in `tw` x `th` m tiles, top and soffit in `tw`). */
+  box(f: Foot, y0: number, y1: number, tw: number, th: number): void {
+    this.walls(f, y0, y1, tw, th);
+    this.top(f, y1, tw);
+    this.top(f, y0, tw, 0, true);
+  }
+
+  /**
+   * A pitched roof from the eaves at `y` (ridge along the longer side), with an overhang; fascia
+   * boards along the eaves and barge boards up the gables on `trim` (a double-sided material).
+   */
+  pitched(f: Foot, y: number, rise: number, gables: Mesher, trim?: Mesher): void {
     // Ridge along u: turn the footprint if it is deeper than wide.
     const g = f.hx >= f.hz ? f : { x: f.x, z: f.z, ux: -f.uz, uz: f.ux, hx: f.hz, hz: f.hx };
     const vx = -g.uz;
@@ -216,6 +230,47 @@ class Mesher {
     for (const s of [1, -1]) {
       const v = rise / 3;
       gables.quad([p(s * g.hx, -s * g.hz, 0), p(s * g.hx, s * g.hz, 0), p(s * g.hx, 0, rise), p(s * g.hx, 0, rise)], [g.ux * s, 0, g.uz * s], [0, 0, (2 * g.hz) / 8, 0, g.hz / 8, v, g.hz / 8, v]);
+    }
+    if (!trim) return;
+    const drop = -o * (rise / g.hz);
+    const ex = g.hx + o;
+    const ez = g.hz + o;
+    const B = 0.2;
+    for (const s of [1, -1]) {
+      // Fascia along the eaves.
+      trim.quad([p(-ex, s * ez, drop - B), p(ex, s * ez, drop - B), p(ex, s * ez, drop), p(-ex, s * ez, drop)], [vx * s, 0, vz * s], [0, 0, 1, 0, 1, 0.05, 0, 0.05]);
+      // Barge boards up both slopes of each gable.
+      for (const t of [1, -1]) {
+        trim.quad([p(s * ex, t * ez, drop - B), p(s * ex, 0, rise - B), p(s * ex, 0, rise), p(s * ex, t * ez, drop)], [g.ux * s, 0, g.uz * s], [0, 0, 1, 0, 1, 0.05, 0, 0.05]);
+      }
+    }
+  }
+
+  /**
+   * A hipped roof from the eaves at `y`: two slopes up to a ridge along the longer side and a
+   * triangular hip at each end, all at the same pitch, with an overhang and fascia on `trim`.
+   */
+  hipped(f: Foot, y: number, rise: number, trim: Mesher): void {
+    const g = f.hx >= f.hz ? f : { x: f.x, z: f.z, ux: -f.uz, uz: f.ux, hx: f.hz, hz: f.hx };
+    const vx = -g.uz;
+    const vz = g.ux;
+    const o = 0.5;
+    const p = (a: number, b: number, up: number): number[] => [g.x + g.ux * a + vx * b, y + up, g.z + g.uz * a + vz * b];
+    const drop = -o * (rise / g.hz);
+    const ex = g.hx + o;
+    const ez = g.hz + o;
+    const ridge = g.hx - g.hz;
+    const D = Math.hypot(ez, rise - drop) / 4;
+    for (const s of [1, -1]) {
+      const n = new THREE.Vector3(vx * s * rise, g.hz, vz * s * rise).normalize();
+      this.quad([p(-ridge, 0, rise), p(ridge, 0, rise), p(ex, s * ez, drop), p(-ex, s * ez, drop)], [n.x, n.y, n.z], [(ex - ridge) / 4, D, (ex + ridge) / 4, D, (2 * ex) / 4, 0, 0, 0]);
+      const m = new THREE.Vector3(g.ux * s * rise, g.hz, g.uz * s * rise).normalize();
+      this.quad([p(s * ex, -ez, drop), p(s * ex, ez, drop), p(s * ridge, 0, rise), p(s * ridge, 0, rise)], [m.x, m.y, m.z], [0, 0, (2 * ez) / 4, 0, ez / 4, D, ez / 4, D]);
+    }
+    const B = 0.2;
+    for (const s of [1, -1]) {
+      trim.quad([p(-ex, s * ez, drop - B), p(ex, s * ez, drop - B), p(ex, s * ez, drop), p(-ex, s * ez, drop)], [vx * s, 0, vz * s], [0, 0, 1, 0, 1, 0.05, 0, 0.05]);
+      trim.quad([p(s * ex, -ez, drop - B), p(s * ex, ez, drop - B), p(s * ex, ez, drop), p(s * ex, -ez, drop)], [g.ux * s, 0, g.uz * s], [0, 0, 1, 0, 1, 0.05, 0, 0.05]);
     }
   }
 
@@ -315,6 +370,25 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   // Cornices, string courses and parapet caps in pale stone; the plinths in a darker one.
   const trimMat = new THREE.MeshStandardMaterial({ map: tintedPhoto('white_plaster_rough_01', '#ddd8cc'), normalMap: photo('white_plaster_rough_01', 'nor'), roughness: 0.8 });
   const plinthMat = new THREE.MeshStandardMaterial({ map: photo('rustic_stone_wall', 'diff'), normalMap: photo('rustic_stone_wall', 'nor'), color: 0xb0aaa0, roughness: 0.9 });
+  // Flat roofs: a membrane under grey gravel ballast; warehouse roofs in profiled sheet.
+  const flatRoof = new THREE.MeshStandardMaterial({ map: tintedPhoto('gravel_road', '#8f8d88'), normalMap: photo('gravel_road', 'nor'), roughness: 0.95 });
+  const sheet = ribbedSheet('#a3a9ad', 5);
+  const shedRoof = new THREE.MeshStandardMaterial({ map: sheet.map, normalMap: sheet.normalMap, roughness: 0.55, metalness: 0.45 });
+  // Balconies: wrought iron on the brick, solid parapets on the concrete.
+  const railMat = new THREE.MeshStandardMaterial({ map: railingTexture(), alphaTest: 0.5, roughness: 0.6, metalness: 0.6 });
+  // Doors: the blocks' glazed entrances (the lobby lit at night), front doors, service doors.
+  const ent = entranceMaps();
+  const entranceMat = glowAtNight(
+    new THREE.MeshStandardMaterial({ map: ent.map, roughnessMap: ent.roughnessMap, metalnessMap: ent.roughnessMap, roughness: 1, metalness: 1, emissive: 0xffffff, emissiveMap: ent.glow }),
+    0.35,
+    1.2,
+  );
+  // (The front doors' colours side by side in one texture: one material for all of them.)
+  const DOORS = 6;
+  const houseDoorMat = new THREE.MeshStandardMaterial({ map: houseDoorTexture(['#2f4f3a', '#7a2a22', '#24405e', '#ece6d6', '#3b3936', '#8a5a2b']), roughness: 0.55 });
+  const serviceDoorMat = new THREE.MeshStandardMaterial({ map: serviceDoorTexture(), roughness: 0.5, metalness: 0.4 });
+  // Painted timber: fascias, barge boards, porch canopies.
+  const fasciaMat = new THREE.MeshStandardMaterial({ color: 0xefebe2, roughness: 0.7, side: THREE.DoubleSide });
   /**
    * A building's crown at `y`: a cornice standing out 0.3 m (its soffit, face and cap), the
    * parapet's inner face above the roof; `inset` for a setback storey.
@@ -333,6 +407,72 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     t.walls(l, y, y + h, 4, 1.5, 0, -out);
     t.ring(l, y + h, -out, 0);
     t.ring(l, y, -out, 0, true);
+  };
+
+  /** A footprint's four faces: outward normal, along (left to right seen from outside), centre, half width. */
+  const faces = (f: Foot): { nx: number; nz: number; ex: number; ez: number; cx: number; cz: number; half: number }[] => {
+    const vx = -f.uz;
+    const vz = f.ux;
+    return (
+      [
+        [vx, vz, f.hz, f.hx],
+        [-vx, -vz, f.hz, f.hx],
+        [f.ux, f.uz, f.hx, f.hz],
+        [-f.ux, -f.uz, f.hx, f.hz],
+      ] as const
+    ).map(([nx, nz, d, half]) => ({ nx, nz, ex: nz, ez: -nx, cx: f.x + nx * d, cz: f.z + nz * d, half }));
+  };
+  type Face = ReturnType<typeof faces>[number];
+  /** A footprint on face `fc`: `s` m along from its centre, `out` m out, `w` wide, `dep` deep. */
+  const onFace = (fc: Face, s: number, out: number, w: number, dep: number): Foot => ({
+    x: fc.cx + fc.ex * s + fc.nx * (out + dep / 2),
+    z: fc.cz + fc.ez * s + fc.nz * (out + dep / 2),
+    ux: fc.ex,
+    uz: fc.ez,
+    hx: w / 2,
+    hz: dep / 2,
+  });
+  // The lots in 40 m cells, to see what stands in front of a face.
+  const cells = new Map<string, Lot[]>();
+  for (const l of plan.lots) {
+    const r = Math.hypot(l.hx, l.hz);
+    for (let cx = Math.floor((l.x - r) / 40); cx <= Math.floor((l.x + r) / 40); cx++) {
+      for (let cz = Math.floor((l.z - r) / 40); cz <= Math.floor((l.z + r) / 40); cz++) {
+        const k = `${cx},${cz}`;
+        let c = cells.get(k);
+        if (!c) cells.set(k, (c = []));
+        c.push(l);
+      }
+    }
+  }
+  /** Is there nothing built within `reach` m in front of the face (at its middle and both ends)? */
+  const clear = (fc: Face, reach: number): boolean => {
+    for (const s of [-fc.half + 0.5, 0, fc.half - 0.5]) {
+      for (const o of [0.6, reach]) {
+        const x = fc.cx + fc.ex * s + fc.nx * o;
+        const z = fc.cz + fc.ez * s + fc.nz * o;
+        for (const l of cells.get(`${Math.floor(x / 40)},${Math.floor(z / 40)}`) ?? []) {
+          const a = (x - l.x) * l.ux + (z - l.z) * l.uz;
+          const b = -(x - l.x) * l.uz + (z - l.z) * l.ux;
+          if (Math.abs(a) < l.hx + 0.3 && Math.abs(b) < l.hz + 0.3) return false;
+        }
+      }
+    }
+    return true;
+  };
+  /**
+   * Stone steps up to a door sill at `y` on face `fc` (`s` along it, `w` wide): 17 cm risers and
+   * 30 cm treads down to the ground in front, at most nine of them (one block on level ground).
+   */
+  const stairs = (m: Mesher, fc: Face, s: number, w: number, y: number): void => {
+    const at = (o: number): number => hm.heightAt(fc.cx + fc.nx * o + fc.ex * s, fc.cz + fc.nz * o + fc.ez * s);
+    const n = Math.max(1, Math.min(9, Math.round((y - at(1.5)) / 0.17)));
+    const rise = (y - Math.min(at(0.3 * n + 0.3), y - 0.17)) / n;
+    for (let k = 0; k < n; k++) m.box(onFace(fc, s, 0, w, 0.3 * (k + 1) + 0.1), Math.min(at(0.3 * (k + 1)), y - rise * (k + 1)) - 0.4, y - rise * k, 3, 3);
+  };
+  /** A thin box (a door leaf) on face `fc`, its texture once across the front (or door `k` of `of`). */
+  const leaf = (m: Mesher, fc: Face, s: number, out: number, w: number, y0: number, y1: number, k = 0, of = 1): void => {
+    m.walls(onFace(fc, s, out, w, 0.08), y0, y1, w * of, y1 - y0, 0, 0, k / of);
   };
 
   // Buildings are merged per 300 m square and per material: each square is culled on its own, in
@@ -361,10 +501,12 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   const towers: TowerSpec[] = [];
   const trees: [number, number, number, number][] = [];
   const rooftop = { ac: [] as THREE.Matrix4[], tank: [] as THREE.Matrix4[], mast: [] as THREE.Matrix4[] };
-  const clutterAt = (l: Foot, y: number, tall: boolean): void => {
+  /** Roof plant on `l` at `y`, clear of the stair housing at `avoid` (x, z) if there is one. */
+  const clutterAt = (l: Foot, y: number, tall: boolean, avoid?: [number, number]): void => {
     const vx = -l.uz;
     const vz = l.ux;
     const at = (a: number, b: number): THREE.Vector3 => new THREE.Vector3(l.x + l.ux * a + vx * b, y, l.z + l.uz * a + vz * b);
+    const free = (p: THREE.Vector3, r: number): boolean => !avoid || Math.hypot(p.x - avoid[0], p.z - avoid[1]) > r;
     const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-l.uz, l.ux));
     if (tall) {
       const p = at((rand() - 0.5) * l.hx, (rand() - 0.5) * l.hz);
@@ -376,12 +518,11 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     for (let k = 0; k < n; k++) {
       const p = at((rand() * 2 - 1) * (l.hx - 2), (rand() * 2 - 1) * (l.hz - 2));
       p.y += 0.6;
-      rooftop.ac.push(new THREE.Matrix4().compose(p, yaw, new THREE.Vector3(2 + rand(), 1.2, 1.4 + rand())));
+      if (free(p, 3.8)) rooftop.ac.push(new THREE.Matrix4().compose(p, yaw, new THREE.Vector3(2 + rand(), 1.2, 1.4 + rand())));
     }
     if (rand() < 0.35) {
       const p = at((rand() * 2 - 1) * (l.hx - 3), (rand() * 2 - 1) * (l.hz - 3));
-      p.y += 2.2;
-      rooftop.tank.push(new THREE.Matrix4().compose(p, yaw, new THREE.Vector3(1, 1, 1)));
+      if (free(p, 4.6)) rooftop.tank.push(new THREE.Matrix4().compose(p, yaw, new THREE.Vector3(1, 1, 1)));
     }
   };
 
@@ -390,13 +531,32 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     const top = l.ground + l.h;
     if (l.kind === 'house') {
       const wall = houseMats[l.facade % houseMats.length]!;
-      mesher(l.x, l.z, wall).walls(l, l.base, top, 8, 3, 0);
+      // (Storeys counted from the highest ground, where the door is: on a slope the plinth shows
+      // below.)
+      mesher(l.x, l.z, wall).walls(l, l.base, top, 8, 3, (l.base - l.ground) / 3);
       const rise = Math.min(l.hx, l.hz) * 0.7;
-      mesher(l.x, l.z, tileRoofs[l.facade % tileRoofs.length]!).pitched(l, top, rise, mesher(l.x, l.z, wall));
+      // Gabled or hipped, painted fascias along the eaves.
+      const hip = rand() < 0.4;
+      const roof = mesher(l.x, l.z, tileRoofs[l.facade % tileRoofs.length]!);
+      if (hip) roof.hipped(l, top, rise, mesher(l.x, l.z, fasciaMat));
+      else roof.pitched(l, top, rise, mesher(l.x, l.z, wall), mesher(l.x, l.z, fasciaMat));
       mesher(l.x, l.z, plinthMat).walls(l, l.base, l.ground + 0.5, 3, 3, 0, -0.05);
-      // A chimney through the roof, off the ridge.
+      // The front door between the ground floor's windows (they are 2 m in from each 8 m tile's
+      // ends), a step up to it, a little canopy over it. On the street side, or any open side.
+      const fs = faces(l);
+      const front = [fs[1]!, fs[0]!, fs[2]!, fs[3]!].find((fc) => fc.half >= 3 && clear(fc, 2.5));
+      if (front) {
+        const sd = 2 * front.half >= 7 ? -front.half + 4 : 0;
+        const y0 = l.ground + 0.2;
+        leaf(mesher(l.x, l.z, houseDoorMat), front, sd, 0.02, 1.0, y0, y0 + 2.2, (l.facade + Math.round(l.z)) % DOORS, DOORS);
+        stairs(mesher(l.x, l.z, plinthMat), front, sd, 1.6, y0);
+        // (Under the eaves of a single storey, the roof shelters the door.)
+        if (l.h > 3) mesher(l.x, l.z, fasciaMat).box(onFace(front, sd, 0, 1.8, 0.95), y0 + 2.4, y0 + 2.52, 2, 2);
+      }
+      // A chimney through the roof, off the ridge (not out over a hip's slope).
       if (rand() < 0.8) {
-        const along = (rand() - 0.5) * 1.2 * Math.max(l.hx, l.hz);
+        const reach = hip ? Math.abs(l.hx - l.hz) + 0.5 * Math.min(l.hx, l.hz) : 0.6 * Math.max(l.hx, l.hz);
+        const along = (rand() * 2 - 1) * reach;
         const deep = l.hx >= l.hz;
         const cx = l.x + (deep ? l.ux : -l.uz) * along + (deep ? -l.uz : l.ux) * 0.8;
         const cz = l.z + (deep ? l.uz : l.ux) * along + (deep ? l.ux : l.uz) * 0.8;
@@ -413,7 +573,7 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
       const shed = shedMats[(l.facade + Math.round(l.x)) % shedMats.length]!;
       if (l.ground - l.base > 0.2) mesher(l.x, l.z, plinthMat).walls(l, l.base, l.ground, 3, 3, 0, -0.05);
       mesher(l.x, l.z, shed).walls(l, l.ground, top, 16, 12);
-      mesher(l.x, l.z, roofMat).top(l, top, 8);
+      mesher(l.x, l.z, shedRoof).top(l, top, 4);
       crown(l, top, 0, true);
       solid(l, l.base, top);
       continue;
@@ -442,16 +602,73 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
     }
     const from = l.ground + (shopH || 0.9);
     mesher(l.x, l.z, mat).walls(l, from, top, TILE_W, TILE_H, (from - l.ground) / TILE_H);
-    mesher(l.x, l.z, roofMat).top(l, top, 8);
+    mesher(l.x, l.z, flatRoof).top(l, top, 4);
     crown(l, top, 0, l.facade === 0);
-    clutterAt(l, top, l.h > 60);
     solid(l, l.base, top);
+    const fs = faces(l);
+    // Without shops, a glazed entrance in the middle bay of the street side (in place of that
+    // bay's ground-floor window), a canopy over it, steps up to it on a slope.
+    if (!shopH) {
+      const fc = [fs[1]!, fs[0]!, fs[2]!, fs[3]!].find((q) => q.half >= 2.5 && clear(q, 3));
+      if (fc) {
+        const bays = Math.floor((2 * fc.half) / 4);
+        const sd = -fc.half + 4 * Math.floor(bays / 2) + (bays ? 2 : fc.half);
+        leaf(mesher(l.x, l.z, entranceMat), fc, sd, 0.07, 2.4, l.ground, l.ground + 3);
+        mesher(l.x, l.z, trimMat).box(onFace(fc, sd, 0.06, 3.6, 1.7), l.ground + 3.05, l.ground + 3.3, 4, 1.5);
+        stairs(mesher(l.x, l.z, plinthMat), fc, sd, 3.2, l.ground);
+      }
+    }
+    // Balconies on some brick and concrete blocks: in front of the windows (centred in each 4 m
+    // bay, from each face's left edge), from the first floor over the shops to the last full
+    // storey, on the faces with room in front. Iron railings on the brick, parapets on the concrete.
+    if ((l.facade === 2 || l.facade === 3) && rand() < 0.6) {
+      const brick = l.facade === 2;
+      const every = rand() < 0.5 ? 1 : 2;
+      const w = brick ? 2.8 : 3.3;
+      const dep = brick ? 1.0 : 1.3;
+      for (const fc of fs) {
+        if (!clear(fc, dep + 2)) continue;
+        for (let j = 0; 4 * j + 4 <= 2 * fc.half - 0.3; j += every) {
+          const sd = -fc.half + 4 * j + 2;
+          for (let k = shopH ? 2 : 1; k * 3.5 + 3.5 <= l.h; k++) {
+            const y = l.ground + k * 3.5;
+            mesher(l.x, l.z, trimMat).box(onFace(fc, sd, 0, w, dep), y - 0.18, y, 4, 1.5);
+            if (brick) {
+              // Front and both ends, 1 m tall, thin (the bars drawn by the texture).
+              const rail = mesher(l.x, l.z, railMat);
+              rail.walls(onFace(fc, sd, dep - 0.04, w, 0.02), y, y + 1, 1, 1);
+              for (const e of [-1, 1]) rail.walls({ x: fc.cx + fc.ex * (sd + e * (w / 2 - 0.02)) + fc.nx * (dep / 2), z: fc.cz + fc.ez * (sd + e * (w / 2 - 0.02)) + fc.nz * (dep / 2), ux: fc.nx, uz: fc.nz, hx: dep / 2, hz: 0.01 }, y, y + 1, 1, 1);
+            } else {
+              const t = mesher(l.x, l.z, trimMat);
+              t.box(onFace(fc, sd, dep - 0.12, w, 0.12), y, y + 1.05, 4, 1.5);
+              for (const e of [-1, 1]) t.box({ x: fc.cx + fc.ex * (sd + e * (w / 2 - 0.06)) + fc.nx * ((dep - 0.12) / 2), z: fc.cz + fc.ez * (sd + e * (w / 2 - 0.06)) + fc.nz * ((dep - 0.12) / 2), ux: fc.nx, uz: fc.nz, hx: (dep - 0.12) / 2, hz: 0.06 }, y, y + 1.05, 4, 1.5);
+            }
+          }
+        }
+      }
+    }
+    // The roof: the stair and lift housing (a door onto the roof), plant, a water tank.
+    const roofY = l.setback ? top + l.setback.h : top;
+    const roofF: Foot = l.setback ? { ...l, hx: l.hx - l.setback.inset, hz: l.hz - l.setback.inset } : l;
+    let housing: [number, number] | undefined;
+    if (Math.min(roofF.hx, roofF.hz) >= 5) {
+      const a = (rand() * 2 - 1) * (roofF.hx - 3.5);
+      const b = (rand() * 2 - 1) * (roofF.hz - 3.5);
+      const st: Foot = { x: l.x + l.ux * a - l.uz * b, z: l.z + l.uz * a + l.ux * b, ux: l.ux, uz: l.uz, hx: 2, hz: 1.5 };
+      housing = [st.x, st.z];
+      const sh = l.h > 30 ? 4.2 : 3;
+      mesher(l.x, l.z, trimMat).walls(st, roofY, roofY + sh, 4, 1.5);
+      mesher(l.x, l.z, flatRoof).top(st, roofY + sh, 4);
+      mesher(l.x, l.z, trimMat).walls(st, roofY + sh, roofY + sh + 0.25, 4, 1.5, 0, -0.08);
+      mesher(l.x, l.z, trimMat).top(st, roofY + sh + 0.25, 4, -0.08);
+      leaf(mesher(l.x, l.z, serviceDoorMat), faces(st)[1]!, 0, 0.0, 1, roofY, roofY + 2.2);
+    }
+    clutterAt(roofF, roofY, l.h > 60, housing);
     if (l.setback) {
       const st = top + l.setback.h;
       mesher(l.x, l.z, mat).walls(l, top, st, TILE_W, TILE_H, l.h / TILE_H, l.setback.inset);
-      mesher(l.x, l.z, roofMat).top(l, st, 8, l.setback.inset);
+      mesher(l.x, l.z, flatRoof).top(l, st, 4, l.setback.inset);
       crown(l, st, l.setback.inset, l.facade === 0);
-      clutterAt({ ...l, hx: l.hx - l.setback.inset, hz: l.hz - l.setback.inset }, st, true);
     }
   }
 
@@ -512,13 +729,29 @@ export function createCity(physics: Physics, surface: SurfaceMap, plan: CityPlan
   const details = new THREE.Group();
   details.name = 'city-details';
   group.add(details);
-  for (const [list, geo] of [
-    [rooftop.ac, new THREE.BoxGeometry(1, 1, 1)],
-    [rooftop.tank, new THREE.CylinderGeometry(1.6, 1.6, 3.2, 12)],
-    [rooftop.mast, new THREE.CylinderGeometry(0.08, 0.25, 1, 6)],
+  // Air-conditioning units (louvred sides, fans on top); water tanks in cedar staves with steel
+  // hoops and a conical lid, on a steel stand.
+  const ac = acUnitTextures();
+  const acSide = new THREE.MeshStandardMaterial({ map: ac.side, roughness: 0.55, metalness: 0.35 });
+  const acTop = new THREE.MeshStandardMaterial({ map: ac.top, roughness: 0.55, metalness: 0.35 });
+  const staves = new THREE.MeshStandardMaterial({ map: tankStavesTexture(9), roughness: 0.9 });
+  const lid = new THREE.MeshStandardMaterial({ color: 0x3e4440, roughness: 0.7, metalness: 0.3 });
+  const legs = mergeGeometries([
+    ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.BoxGeometry(0.16, 1.2, 0.16).translate(a! * 1.05, 0.6, b! * 1.05)),
+    new THREE.BoxGeometry(2.4, 0.14, 0.14).translate(0, 1.13, -1.05),
+    new THREE.BoxGeometry(2.4, 0.14, 0.14).translate(0, 1.13, 1.05),
+    new THREE.BoxGeometry(0.14, 0.14, 2.4).translate(-1.05, 1.13, 0),
+    new THREE.BoxGeometry(0.14, 0.14, 2.4).translate(1.05, 1.13, 0),
+  ])!;
+  for (const [list, geo, mat] of [
+    [rooftop.ac, new THREE.BoxGeometry(1, 1, 1), [acSide, acSide, acTop, acSide, acSide, acSide]],
+    [rooftop.tank, new THREE.CylinderGeometry(1.45, 1.5, 3, 16).translate(0, 2.7, 0), staves],
+    [rooftop.tank, new THREE.ConeGeometry(1.62, 0.9, 16).translate(0, 4.65, 0), lid],
+    [rooftop.tank, legs, clutterMat],
+    [rooftop.mast, new THREE.CylinderGeometry(0.08, 0.25, 1, 6), clutterMat],
   ] as const) {
     if (!list.length) continue;
-    const im = new THREE.InstancedMesh(geo, clutterMat, list.length);
+    const im = new THREE.InstancedMesh(geo, mat as THREE.Material | THREE.Material[], list.length);
     list.forEach((m, k) => im.setMatrixAt(k, m));
     im.computeBoundingSphere();
     im.castShadow = true;
