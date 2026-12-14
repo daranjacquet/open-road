@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type Physics } from '../core/physics';
-import { WATER_LEVEL } from './layout';
+import { glowAtNight } from '../render/glow';
+import { photo, tintedPhoto } from '../render/photo';
+import { tiledBox } from './batch';
+import { entranceMaps, letteringTexture, ribbedSheet } from './facades';
+import { PLACES, WATER_LEVEL } from './layout';
 import type { RoadLine } from './roadline';
 
 /** The elevated metro: a viaduct along the sea side of the waterfront, three stations, a train. */
@@ -42,8 +46,120 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   draw(c.getContext('2d')!);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 4;
   return t;
+}
+
+/** A car's side, 14 m x 3.3 m: white body, a band of windows (seats and grab poles behind), two
+ * pairs of sliding doors, the line's blue stripe, the car's number, grime along the skirt. */
+function carSide(): THREE.CanvasTexture {
+  return canvasTex(1024, 256, (g) => {
+    g.fillStyle = '#eef1f3';
+    g.fillRect(0, 0, 1024, 256);
+    // Windows: dark glass, seat backs and poles inside, a sky reflection across the top.
+    const win = (x: number, w: number): void => {
+      g.fillStyle = '#1e2832';
+      g.fillRect(x, 62, w, 92);
+      g.fillStyle = '#3d5160';
+      for (let k = x + 8; k < x + w - 14; k += 26) g.fillRect(k, 118, 18, 30);
+      g.fillStyle = 'rgba(200,215,230,0.22)';
+      g.fillRect(x, 62, w, 26);
+      g.strokeStyle = '#9aa4ad';
+      g.lineWidth = 3;
+      g.strokeRect(x, 62, w, 92);
+    };
+    const doors = [210, 740];
+    for (const x of [24, 330, 860]) win(x, x === 330 ? 340 : 140);
+    for (const d of doors) {
+      // A pair of doors, a window in each, the opening's dark seal round them.
+      g.fillStyle = '#1b1f23';
+      g.fillRect(d - 4, 40, 128, 210);
+      for (const k of [0, 1]) {
+        g.fillStyle = '#c9cfd4';
+        g.fillRect(d + k * 61, 44, 59, 206);
+        g.fillStyle = '#26323d';
+        g.fillRect(d + k * 61 + 10, 62, 39, 100);
+      }
+      g.fillStyle = '#ff8a1a';
+      g.fillRect(d + 54, 30, 16, 6);
+    }
+    // The stripe under the windows and a thin one over them.
+    g.fillStyle = '#1f5fa8';
+    g.fillRect(0, 166, 1024, 20);
+    g.fillRect(0, 50, 1024, 5);
+    for (const d of doors) {
+      g.fillStyle = '#c9cfd4';
+      g.fillRect(d, 166, 120, 20);
+    }
+    g.fillStyle = '#1f5fa8';
+    g.font = 'bold 22px Helvetica, Arial, sans-serif';
+    g.fillText('M  2 0 4', 380, 222);
+    const grime = g.createLinearGradient(0, 200, 0, 256);
+    grime.addColorStop(0, 'rgba(60,55,50,0)');
+    grime.addColorStop(1, 'rgba(60,55,50,0.45)');
+    g.fillStyle = grime;
+    g.fillRect(0, 200, 1024, 56);
+  });
+}
+
+/** A stair tower's glazing, 4 m a tile: mullions every metre, transoms every 2, the flights'
+ * stringers rising behind the glass, the glass dark with a reflection. */
+function stairGlazing(): THREE.CanvasTexture {
+  return canvasTex(256, 256, (g) => {
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#5f7787');
+    grad.addColorStop(1, '#2a3640');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 256, 256);
+    g.strokeStyle = 'rgba(30,35,40,0.8)';
+    g.lineWidth = 7;
+    for (const y0 of [128, 256]) {
+      g.beginPath();
+      g.moveTo(0, y0);
+      g.lineTo(256, y0 - 128);
+      g.stroke();
+    }
+    g.fillStyle = '#8d949b';
+    for (let x = 0; x < 256; x += 64) g.fillRect(x, 0, 5, 256);
+    for (let y = 0; y < 256; y += 128) g.fillRect(0, y, 256, 6);
+  });
+}
+
+/** The driving cab's end, 2.9 m x 3.3 m: a wide windscreen, the destination in orange LEDs, head
+ * and tail lights, the blue stripe; `gangway`: the inner end, a door through to the next car. */
+function carEnd(gangway: boolean): THREE.CanvasTexture {
+  return canvasTex(256, 288, (g) => {
+    g.fillStyle = '#e8ecef';
+    g.fillRect(0, 0, 256, 288);
+    if (gangway) {
+      g.fillStyle = '#2a2f34';
+      g.fillRect(64, 20, 128, 268);
+      g.fillStyle = '#9aa1a8';
+      g.fillRect(80, 30, 96, 250);
+      g.fillStyle = '#26323d';
+      g.fillRect(96, 50, 64, 90);
+      return;
+    }
+    g.fillStyle = '#121a22';
+    g.fillRect(18, 40, 220, 120);
+    g.fillStyle = 'rgba(190,210,230,0.2)';
+    g.fillRect(18, 40, 220, 40);
+    g.fillStyle = '#05070a';
+    g.fillRect(48, 12, 160, 24);
+    g.fillStyle = '#ffa63a';
+    g.font = 'bold 18px Helvetica, Arial, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('LUNGOMARE', 128, 30);
+    g.fillStyle = '#1f5fa8';
+    g.fillRect(0, 188, 256, 22);
+    for (const x of [30, 196]) {
+      g.fillStyle = '#fff7e0';
+      g.fillRect(x, 222, 30, 18);
+      g.fillStyle = '#c4271c';
+      g.fillRect(x + (x < 128 ? 34 : -16), 222, 12, 18);
+    }
+  });
 }
 
 /** The line: the waterfront's samples moved out to its sea side, smoothed, the deck lifted. */
@@ -134,9 +250,10 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
     world.createCollider(desc.setCollisionGroups(groups(GROUP.WORLD, 0xffff)), body);
   };
 
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xb4b0a8, roughness: 0.9, side: THREE.DoubleSide });
+  // Board-marked concrete (a photo, 4 m a tile: the sweeps' and boxes' UVs are in 4 m units).
+  const concrete = new THREE.MeshStandardMaterial({ map: tintedPhoto('concrete_wall_003', '#c3bfb7'), normalMap: photo('concrete_wall_003', 'nor'), roughness: 0.9, side: THREE.DoubleSide });
   const steel = new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: 0.35, metalness: 0.8 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2c2f33, roughness: 0.8 });
+  const dark = new THREE.MeshStandardMaterial({ map: tintedPhoto('gravel_road', '#5b5650'), roughness: 0.95 });
 
   // ---- the deck: a trough (slab and parapets), the rails on it ----
   const hw = WIDTH / 2;
@@ -179,9 +296,7 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
   }
 
   // ---- piers: a column and a cap under the deck, where they stand clear of the roads ----
-  const piers: THREE.Matrix4[] = [];
   const pierAt: [number, number][] = [];
-  const caps: THREE.Matrix4[] = [];
   const clear = (x: number, z: number): boolean => roads.every((r) => r.nearest(x, z).dist > r.def.width / 2 + 3);
   let last = -1e9;
   for (const f of line) {
@@ -190,22 +305,14 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
     const foot = Math.min(ground(f.x, f.z), WATER_LEVEL + 0.5) - 2;
     const top = f.y - 1.1;
     const yaw = Math.atan2(f.tx, f.tz);
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-    piers.push(new THREE.Matrix4().compose(new THREE.Vector3(f.x, (foot + top) / 2, f.z), q, new THREE.Vector3(1, top - foot, 1)));
     pierAt.push([f.x, f.z]);
-    caps.push(new THREE.Matrix4().compose(new THREE.Vector3(f.x, top - 0.6, f.z), q, new THREE.Vector3(1, 1, 1)));
+    // The column (its concrete at 4 m a tile round and up), the cap the deck sits on.
+    const col = new THREE.CylinderGeometry(1, 1.1, top - foot, 14);
+    const uv = col.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * 6.6) / 4, (uv.getY(i) * (top - foot)) / 4);
+    keep(col.translate(f.x, (foot + top) / 2, f.z), concrete);
+    keep(tiledBox(WIDTH - 1, 1.2, 2.4, 4).rotateY(yaw).translate(f.x, top - 0.6, f.z), concrete);
     solid(RAPIER.ColliderDesc.cylinder((top - foot) / 2, 1).setTranslation(f.x, (foot + top) / 2, f.z));
-  }
-  for (const [list, geo] of [
-    [piers, new THREE.CylinderGeometry(1, 1.1, 1, 14)],
-    [caps, new THREE.BoxGeometry(WIDTH - 1, 1.2, 2.4)],
-  ] as const) {
-    const im = new THREE.InstancedMesh(geo, concrete, list.length);
-    list.forEach((m, k) => im.setMatrixAt(k, m));
-    im.castShadow = true;
-    im.receiveShadow = true;
-    im.computeBoundingSphere();
-    group.add(im);
   }
 
   // ---- stations: side platforms and a canopy at both ends and in the middle ----
@@ -220,16 +327,38 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
     const l = Math.hypot(tx, tz) || 1;
     return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u, tx: tx / l, tz: tz / l, s };
   };
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2f5d8a, roughness: 0.5, metalness: 0.3 });
+  // Station materials: paving slabs, the tactile strip, a ribbed blue roof, glass windscreens,
+  // lights under the canopies (lit at night), the stair towers' glazing, signs.
+  const paving = new THREE.MeshStandardMaterial({ map: tintedPhoto('stone_tiles_02', '#b9b6af'), normalMap: photo('stone_tiles_02', 'nor'), roughness: 0.8 });
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xe8b820, roughness: 0.7 });
+  const sheet = ribbedSheet('#2f5d8a', 21);
+  const roofMat = new THREE.MeshStandardMaterial({ map: sheet.map, normalMap: sheet.normalMap, roughness: 0.5, metalness: 0.35, side: THREE.DoubleSide });
+  const screen = new THREE.MeshStandardMaterial({ color: 0xa8c0cc, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.28, depthWrite: false });
+  const light = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xf4f1e8, emissive: 0xfff1d0, roughness: 0.4 }), 0.2, 2.2);
+  const blue = new THREE.MeshStandardMaterial({ color: 0x1f5fa8, roughness: 0.5 });
+  const towerGlass = new THREE.MeshStandardMaterial({ map: stairGlazing(), roughness: 0.15, metalness: 0.4 });
+  const ent = entranceMaps();
+  const door = glowAtNight(new THREE.MeshStandardMaterial({ map: ent.map, roughnessMap: ent.roughnessMap, emissive: 0xffffff, emissiveMap: ent.glow, roughness: 1 }), 0.3, 1.2);
+  const logo = new THREE.MeshStandardMaterial({ map: letteringTexture('M', '#ffffff', 128, 128), transparent: true, alphaTest: 0.4, roughness: 0.5 });
+  // Each station named after what is nearest (the port, downtown, the beach, the marina).
+  const names: [string, number, number][] = [
+    ['PORTO', PLACES.port.x, PLACES.port.z],
+    ['CENTRO', PLACES.downtown.x, PLACES.downtown.z],
+    ['SPIAGGIA', PLACES.beach.x, PLACES.beach.z],
+    ['MARINA', PLACES.marina.x, PLACES.marina.z],
+  ];
+  const signs = new Map<string, THREE.Material>();
   const platformLen = CARS * (CAR + GAP) + 6;
   const stops = [platformLen / 2 + 4, length / 2, length - platformLen / 2 - 4];
+  const taken = new Set<string>();
   for (const s0 of stops) {
     const f = frameAt(s0);
     const yaw = Math.atan2(f.tx, f.tz);
     const at = (across: number, up: number, along: number): THREE.Vector3 =>
       new THREE.Vector3(f.x + f.tz * across + f.tx * along, f.y + up, f.z - f.tx * across + f.tz * along);
-    const box = (w: number, h: number, d: number, p: THREE.Vector3, mat: THREE.Material, collide = true): void => {
-      keep(new THREE.BoxGeometry(w, h, d).rotateY(yaw).translate(p.x, p.y, p.z), mat);
+    /** A box (UVs at `tile` m), tilted `roll` across the line; a collider unless `collide` is off. */
+    const box = (w: number, h: number, d: number, p: THREE.Vector3, mat: THREE.Material, collide = true, roll = 0, tile = 4): void => {
+      keep(tiledBox(w, h, d, tile).rotateZ(roll).rotateY(yaw).translate(p.x, p.y, p.z), mat);
       if (collide) {
         solid(
           RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2)
@@ -238,46 +367,92 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
         );
       }
     };
+    const name = names.filter(([n]) => !taken.has(n)).sort((a, b) => Math.hypot(a[1] - f.x, a[2] - f.z) - Math.hypot(b[1] - f.x, b[2] - f.z))[0]![0];
+    taken.add(name);
+    let sign = signs.get(name);
+    if (!sign) signs.set(name, (sign = new THREE.MeshStandardMaterial({ map: letteringTexture(name, '#ffffff', 512, 96), transparent: true, alphaTest: 0.4, roughness: 0.5 })));
+    const L = platformLen;
     for (const side of [-1, 1]) {
-      // Platform beside the deck, its edge by the train.
-      box(3.6, 1.3, platformLen, at(side * (hw + 1.8), 0.45, 0), concrete);
-      // Canopy on posts over the platform and the track.
-      box(5.6, 0.25, platformLen, at(side * (hw + 0.2), 4.6, 0), roofMat, false);
-      for (let k = -platformLen / 2 + 3; k <= platformLen / 2 - 3; k += 9) box(0.25, 3.5, 0.25, at(side * (hw + 3.2), 2.85, k), steel, false);
-      // A stair tower down to the ground at one end of each platform.
-      const st = at(side * (hw + 5.6), 0, (platformLen / 2 - 4) * side);
+      // The platform beside the deck: concrete, paved on top, the yellow strip and a white line
+      // along the edge by the train.
+      box(3.6, 1.3, L, at(side * (hw + 1.8), 0.45, 0), concrete);
+      box(3.5, 0.04, L, at(side * (hw + 1.85), 1.12, 0), paving, false, 0, 2);
+      box(0.5, 0.05, L, at(side * (hw + 0.6), 1.125, 0), yellow, false);
+      box(0.1, 0.05, L, at(side * (hw + 0.08), 1.125, 0), light, false);
+      // The canopy: steel columns at the back of the platform, a beam reaching out over it, a
+      // ribbed roof falling towards the track, lights along its underside.
+      const back = hw + 3.25;
+      const beams: number[] = [];
+      for (let k = -L / 2 + 3; k <= L / 2 - 3 + 1e-6; k += (L - 6) / Math.round((L - 6) / 8)) beams.push(k);
+      for (const k of beams) {
+        box(0.3, 3.9, 0.3, at(side * back, 3.05, k), steel, false);
+        box(5.4, 0.28, 0.2, at(side * (back - 2.5), 4.95, k), steel, false, side * 0.12);
+      }
+      box(5.8, 0.12, L, at(side * (back - 2.5), 5.18, 0), roofMat, false, side * 0.12);
+      box(0.25, 0.25, L, at(side * back, 5.05, 0), steel, false);
+      box(0.3, 0.06, L - 4, at(side * (hw + 1.6), 4.72, 0), light, false, side * 0.12);
+      // The windscreen along the back (glass in a steel frame), short of the stair tower's end.
+      const t0 = side > 0 ? -L / 2 + 1 : -L / 2 + 8;
+      const t1 = side > 0 ? L / 2 - 8 : L / 2 - 1;
+      box(0.04, 2, t1 - t0, at(side * (back + 0.1), 2.15, (t0 + t1) / 2), screen, false);
+      for (const y0 of [1.15, 3.15]) box(0.08, 0.08, t1 - t0, at(side * (back + 0.1), y0, (t0 + t1) / 2), steel, false);
+      // Benches between the columns, the station's name hanging under the roof at both ends.
+      for (const k of [-L / 4, 0, L / 4]) {
+        box(0.45, 0.06, 1.8, at(side * (back - 0.5), 1.55, k + 3), steel, false);
+        box(0.06, 0.45, 1.8, at(side * (back - 0.25), 1.85, k + 3), steel, false);
+        for (const e of [-0.8, 0.8]) box(0.4, 0.45, 0.06, at(side * (back - 0.45), 1.32, k + 3 + e), steel, false);
+      }
+      for (const k of [-L / 2 + 10, L / 2 - 10]) {
+        box(0.06, 0.55, 2.8, at(side * (hw + 1.6), 4.15, k), blue, false);
+        for (const face of [-1, 1]) {
+          const p = at(side * (hw + 1.6) + face * 0.035, 4.15, k);
+          keep(new THREE.PlaneGeometry(2.6, 0.48).rotateY(yaw + (face * Math.PI) / 2).translate(p.x, p.y, p.z), sign);
+        }
+      }
+      // A stair tower down to the ground at one end of each platform: glazed in a steel frame
+      // (the flights behind the glass), a concrete roof, the line's M on it, a door at the foot.
+      const along = (L / 2 - 4) * side;
+      const st = at(side * (hw + 5.6), 0, along);
       const gy = ground(st.x, st.z);
-      const h = f.y + 1.1 - gy + 1;
-      box(4, h, 6, new THREE.Vector3(st.x, gy + h / 2 - 1, st.z), concrete);
+      const h = f.y + 1.1 - gy + 3.4;
+      box(4, h, 6, new THREE.Vector3(st.x, gy + h / 2 - 1, st.z), towerGlass, true, 0, 4);
+      box(4.6, 0.35, 6.6, new THREE.Vector3(st.x, gy + h - 0.8, st.z), concrete, false);
+      const top = at(side * (hw + 7.65), 0, along);
+      box(0.08, 1.2, 1.2, new THREE.Vector3(top.x, gy + h - 1.8, top.z), blue, false);
+      const lp = at(side * (hw + 7.7), 0, along);
+      keep(new THREE.PlaneGeometry(1, 1).rotateY(yaw + (side * Math.PI) / 2).translate(lp.x, gy + h - 1.8, lp.z), logo);
+      const dp = at(side * (hw + 7.64), 0, along);
+      keep(new THREE.BoxGeometry(0.06, 2.6, 2.2).rotateY(yaw).translate(dp.x, gy + 1.3, dp.z), door);
     }
   }
 
   for (const [mat, list] of parts) {
-    const m = new THREE.Mesh(mergeGeometries(list.map((g) => { g.deleteAttribute('uv'); return g; }))!, mat);
+    const m = new THREE.Mesh(mergeGeometries(list)!, mat);
     m.castShadow = true;
     m.receiveShadow = true;
     group.add(m);
   }
 
   // ---- the train: three cars shuttling from end to end, stopping at every station ----
-  const body0 = canvasTex(512, 128, (g) => {
-    g.fillStyle = '#eef1f3';
-    g.fillRect(0, 0, 512, 128);
-    g.fillStyle = '#1f5fa8';
-    g.fillRect(0, 92, 512, 12);
-    g.fillStyle = '#26323d';
-    for (let k = 0; k < 8; k++) g.fillRect(14 + k * 62, 30, 46, 44);
-    g.fillStyle = '#9aa4ad';
-    for (const x of [120, 370]) g.fillRect(x, 26, 30, 84);
-  });
-  const carMat = new THREE.MeshStandardMaterial({ map: body0, roughness: 0.4, metalness: 0.2 });
-  const capMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.4, metalness: 0.2 });
+  const side = new THREE.MeshStandardMaterial({ map: carSide(), roughness: 0.35, metalness: 0.25 });
+  const cab = new THREE.MeshStandardMaterial({ map: carEnd(false), roughness: 0.35, metalness: 0.25 });
+  const gangway = new THREE.MeshStandardMaterial({ map: carEnd(true), roughness: 0.4, metalness: 0.25 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xcfd4d8, roughness: 0.5, metalness: 0.3 });
+  const chassis = new THREE.MeshStandardMaterial({ color: 0x26292c, roughness: 0.7, metalness: 0.4 });
   const carGeo = new THREE.BoxGeometry(2.9, 3.3, CAR);
-  // Sides carry the livery (+x, -x faces); ends and roof plain.
+  // Under each car: the underframe and two bogies with their wheels.
+  const under = mergeGeometries([
+    new THREE.BoxGeometry(2.5, 0.5, CAR - 4).translate(0, -1.85, 0),
+    ...[-1, 1].map((e) => new THREE.BoxGeometry(2.3, 0.55, 2.8).translate(0, -1.95, e * (CAR / 2 - 2.6))),
+    ...[-1, 1].flatMap((e) => [-0.9, 0.9].map((w) => new THREE.CylinderGeometry(0.42, 0.42, 1.6, 12).rotateZ(Math.PI / 2).translate(0, -1.98, e * (CAR / 2 - 2.6) + w))),
+  ])!;
+  // Faces: +x, -x (the sides), +y, -y, +z, -z (the ends). Car 0 is always at the +s end, car 2
+  // at the -s end: their outer ends are the cabs.
   const cars: THREE.Mesh[] = [];
   for (let k = 0; k < CARS; k++) {
-    const m = new THREE.Mesh(carGeo, [carMat, carMat, capMat, capMat, capMat, capMat]);
+    const m = new THREE.Mesh(carGeo, [side, side, capMat, chassis, k === 0 ? cab : gangway, k === CARS - 1 ? cab : gangway]);
     m.castShadow = true;
+    m.add(new THREE.Mesh(under, chassis));
     cars.push(m);
     group.add(m);
   }
@@ -312,10 +487,9 @@ export function buildMetro(physics: Physics, roads: readonly RoadLine[], ground:
   const _q = new THREE.Vector3();
   const update = (t: number): void => {
     const { s, track } = where(t);
-    const dir = track < 0 ? 1 : -1;
     for (let k = 0; k < CARS; k++) {
-      // Car k's middle, from the train's front backwards.
-      const sc = THREE.MathUtils.clamp(s + dir * (trainLen / 2 - (k + 0.5) * (CAR + GAP)), CAR / 2, length - CAR / 2);
+      // Car k's middle, from the +s end back (the same order both ways: cabs at both ends).
+      const sc = THREE.MathUtils.clamp(s + (trainLen / 2 - (k + 0.5) * (CAR + GAP)), CAR / 2, length - CAR / 2);
       const f = frameAt(sc);
       const g = frameAt(Math.min(length, sc + 1));
       _p.set(f.x + f.tz * track, f.y + 1.95 + 0.22, f.z - f.tx * track);

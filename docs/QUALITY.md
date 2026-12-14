@@ -112,7 +112,19 @@ Realistic style, CC0 assets only (Poly Haven, ambientCG), for recent computers.
     take `tintedPhoto` (the photo's grain in the wanted hue), as the canvas facades always did.
   - Sun: the sky is scaled down above 1.6 (the disc 30) keeping its hue; mie 0.001, g 0.9. The
     glow round the sun was a white blot a third of the screen wide.
-  - Still plain: the metro's concrete, the stunt park.
+  - Metro: board-marked concrete photo on the deck, piers and caps (UVs kept through the merge).
+    Stations: paved platforms with the yellow strip and a white edge line, a ribbed blue roof on
+    steel cantilevers falling towards the track with lights under it (lit at night), glass
+    windscreens, benches, the station's name hanging at both ends (after the nearest place: the
+    port, downtown, the beach or the marina), glazed stair towers with the M and a lit door at the foot. The train: a
+    livery with windows, seats behind them, double doors and the blue stripe; cab ends
+    (windscreen, LED destination, lights) at both ends of the train, gangways between the cars;
+    an underframe and bogies.
+  - Stunt park (`stunt.ts`): the pad in the asphalt photo with the park's logo painted in the
+    middle and tyre marks; ramps in painted tread plate with chevrons on the kickers' lips; the
+    mega ramp's deck on a braced steel scaffold with its banner; two real buses (livery, front,
+    back, wheels) for the bus jump, its run-up marked and lined with tyre stacks, a tyre wall
+    past the landing; floodlight heads with lamps lit at night; two covered grandstands.
 - Performance (pane at pixel ratio 2, 951 x 1081): about 5.5 ms per frame without effects, 8 to 12 ms
   with them; about 5.5 million triangles in view, mostly tree impostors.
 

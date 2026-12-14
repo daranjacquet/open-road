@@ -126,4 +126,4 @@ export function tintedPhoto(id: string, tint: string, size = 512): THREE.Texture
 }
 
 /** The photos the buildings are drawn with. */
-export const BUILDING_PHOTOS = ['white_plaster_rough_01', 'plastered_wall_02', 'brick_wall_02', 'concrete_wall_003', 'castle_wall_varriation', 'rustic_stone_wall', 'clay_roof_tiles_02', 'roof_slates_02'];
+export const BUILDING_PHOTOS = ['white_plaster_rough_01', 'plastered_wall_02', 'brick_wall_02', 'concrete_wall_003', 'castle_wall_varriation', 'rustic_stone_wall', 'clay_roof_tiles_02', 'roof_slates_02', 'gravel_road', 'stone_tiles_02'];

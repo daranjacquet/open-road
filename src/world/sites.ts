@@ -14,6 +14,7 @@ import type { Heightmap } from './heightmap';
 import { inRunwayApproach, PADS, padDistance, PLACES, RESERVOIR, reservoirDistance, WATER_LEVEL, type Pad } from './layout';
 import { house, type PlaceMaterials } from './places';
 import type { RoadLine } from './roadline';
+import { busMesh, grandstand, stuntMaterials, tyreGeometry } from './stunt';
 import { ASPHALT, type SurfaceMap } from './surface';
 import type { Physics } from '../core/physics';
 import { photo, tintedPhoto } from '../render/photo';
@@ -792,6 +793,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
   // ---- stunt park: the asphalt pad, a mega ramp, a bus jump, kickers, a banked turn, floodlights ----
   {
     const b = new StaticBatch(physics);
+    const st = stuntMaterials();
     const p = pad('stunt park');
     const [cx, cz, rad] = p.disc!;
     const y = p.y;
@@ -800,8 +802,24 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       const pos = disc.getAttribute('position') as THREE.BufferAttribute;
       const uv = disc.getAttribute('uv') as THREE.BufferAttribute;
       for (let k = 0; k < uv.count; k++) uv.setXY(k, pos.getX(k), pos.getZ(k));
-      b.add(disc, m.asphalt, cx, y + 0.025, cz, 0, 0, 0, false);
+      b.add(disc, st.pad, cx, y + 0.025, cz, 0, 0, 0, false);
+      // Paint: the park's logo in the middle, tyre marks here and there (the pad is flat: no
+      // terrain shows through).
+      b.add(new THREE.PlaneGeometry(56, 56).rotateX(-Math.PI / 2), st.logo, cx, y + 0.04, cz, 0, 0, 0, false);
+      for (let k = 0; k < 9; k++) {
+        const a = rand() * Math.PI * 2;
+        const d = 40 + rand() * 70;
+        b.add(new THREE.PlaneGeometry(26, 26).rotateX(-Math.PI / 2), st.skids, cx + Math.cos(a) * d, y + 0.035, cz + Math.sin(a) * d, rand() * 6, 0, 0, false);
+      }
     }
+    /** A painted line on the pad from (x, z0) to (x, z1). */
+    const line = (x: number, z0: number, z1: number): void => b.add(new THREE.PlaneGeometry(0.25, Math.abs(z1 - z0)).rotateX(-Math.PI / 2), st.line, x, y + 0.04, (z0 + z1) / 2, 0, 0, 0, false);
+    // Tyre stacks (instanced), each a collider.
+    const tyres: THREE.Matrix4[] = [];
+    const stack = (x: number, z: number, n: number): void => {
+      for (let k = 0; k < n; k++) tyres.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y + 0.13 + k * 0.25, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * 6), new THREE.Vector3(1, 1, 1)));
+      b.collideCylinder(x, y + (n * 0.25) / 2, z, (n * 0.25) / 2, 0.36);
+    };
     surface.fillRect(cx - rad * 0.7, cz - rad * 0.7, cx + rad * 0.7, cz + rad * 0.7, ASPHALT);
     paved.push([cx - rad * 0.7, cz - rad * 0.7, cx + rad * 0.7, cz + rad * 0.7]);
     /**
@@ -815,11 +833,11 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       const lo = Math.min(h0, h1);
       const up = h1 > h0;
       // The body: a block up to the lower end, a wedge over it.
-      if (lo > 0.05) b.box(ox + sn * (s0 + L / 2), y + lo / 2, oz + c * (s0 + L / 2), w, lo, L, s.ramp, yaw, 0, false);
+      if (lo > 0.05) b.box(ox + sn * (s0 + L / 2), y + lo / 2, oz + c * (s0 + L / 2), w, lo, L, st.ramp, yaw, 1, false);
       if (Math.abs(h1 - h0) > 0.02) {
         const geo = wedge(w, L, Math.abs(h1 - h0));
         if (!up) geo.rotateY(Math.PI).translate(0, 0, L);
-        b.add(geo, s.ramp, ox + sn * s0, y + lo, oz + c * s0, yaw);
+        b.add(geo, st.ramp, ox + sn * s0, y + lo, oz + c * s0, yaw);
       }
       // Colliders: the top surface (a slab under it), the faces at either end.
       const th = Math.atan2(h1 - h0, L);
@@ -849,6 +867,9 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       const L = h / Math.tan(angle / 2);
       const R = L / Math.sin(angle);
       profile(ox, oz, yaw, s0, s0 + L, (q) => R - Math.sqrt(Math.max(0, R * R - (q - s0) ** 2)), w, 1.5);
+      // Chevrons on the lip's face.
+      const e = s0 + L + 0.03;
+      b.add(tiledBox(w, h, 0.04, 1), st.hazard, ox + Math.sin(yaw) * e, y + h / 2, oz + Math.cos(yaw) * e, yaw, 0, 0, false);
       return L;
     };
     // The mega ramp, west side, heading north (-z): a deck 22 m up, an S-curve down, a kicker.
@@ -859,8 +880,28 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       const D = 22;
       const W = 9;
       // Deck: s from -14 to 0 at height D (towers under it).
-      b.box(ox, y + D / 2, oz + 7, W + 2, D, 14, s.ramp, yaw, 0, true);
+      // The deck on a steel scaffold: columns, ledgers every 4.4 m, diagonal braces in the side
+      // bays (a solid collider all the same).
+      b.collideBox(ox, y + D / 2, oz + 7, (W + 2) / 2, D / 2, 7, yaw);
+      b.box(ox, y + D - 0.3, oz + 7, W + 2, 0.6, 14, st.ramp, yaw, 1, false);
+      const cols = [-(W / 2 + 0.8), 0, W / 2 + 0.8];
+      const rows = [0.2, 3.6, 7, 10.4, 13.8];
+      for (const x of cols) for (const z of rows) b.box(ox + x, y + (D - 0.6) / 2, oz + z, 0.3, D - 0.6, 0.3, st.scaffold, 0, 0, false);
+      for (let ly = 4.4; ly < D - 1; ly += 4.4) {
+        for (const x of [cols[0]!, cols[2]!]) b.box(ox + x, y + ly, oz + 7, 0.2, 0.2, 13.6, st.scaffold, 0, 0, false);
+        b.box(ox, y + ly, oz + 13.8, W + 1.6, 0.2, 0.2, st.scaffold, 0, 0, false);
+        for (const x of [cols[0]!, cols[2]!]) {
+          for (let k = 0; k < rows.length - 1; k++) {
+            const z0 = rows[k]!;
+            const dz = rows[k + 1]! - z0;
+            const len = Math.hypot(dz, 4.4);
+            b.box(ox + x, y + ly - 2.2, oz + z0 + dz / 2, 0.12, 0.12, len, st.scaffold, 0, 0, false, (k % 2 ? 1 : -1) * Math.atan2(4.4, dz));
+          }
+        }
+      }
       b.box(ox, y + D + 0.5, oz + 14, W + 2, 1, 0.4, m.accent, 0, 0, false);
+      // Its name down both sides of the drop.
+      for (const side of [-1, 1]) b.add(new THREE.PlaneGeometry(18, 2.4).rotateY((side * Math.PI) / 2), st.banner, ox + side * (W / 2 + 0.03), y + 7.5, oz - 14, 0, 0, 0, false);
       for (const side of [-1, 1]) b.box(ox + side * (W / 2 + 0.6), y + D + 0.6, oz + 7, 0.3, 1.2, 14, m.metal, 0, 0, true);
       profile(ox, oz, yaw, 0, 60, (q) => (D * (1 + Math.cos((Math.PI * q) / 60))) / 2, W, 2);
       // The kicker, then the flat pad to land on (a table or a landing slope after it tipped cars
@@ -880,9 +921,18 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       const W = 10;
       kicker(ox, oz, yaw, 16 - 4 / Math.tan(0.125), 4, 0.25, W);
       for (const bz of [21, 25]) {
-        b.box(ox, y + 1.6, oz + bz, 12, 3.2, 2.6, s.containers[bz === 21 ? 2 : 1]!, 0, 0, true);
-        b.box(ox, y + 2.2, oz + bz, 12.05, 0.9, 2.65, m.glass, 0, 0, false);
+        const bus = busMesh(st);
+        bus.position.set(ox, y, oz + bz);
+        bus.rotation.y = bz === 21 ? 0 : Math.PI;
+        group.add(bus);
+        b.collideBox(ox, y + 1.6, oz + bz, 6, 1.6, 1.3);
       }
+      // The run-up marked out, tyre stacks along it, a tyre wall well after the landing.
+      for (const e of [-1, 1]) {
+        line(ox + e * (W / 2 + 0.3), oz - 80, oz - 16);
+        for (let z = oz - 76; z <= oz - 20; z += 4) stack(ox + e * (W / 2 + 2.6), z, 4);
+      }
+      for (let x = -9; x <= 9; x += 0.8) stack(ox + x, oz + 96 + (Math.round(x / 0.8) % 2) * 0.7, 5);
       ramp(ox, oz, yaw, 32, 38, 4, 4, W);
       ramp(ox, oz, yaw, 38, 60, 4, 0, W);
       foot(ox, oz + 30, W, 60);
@@ -894,6 +944,7 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       for (const [dx, h, angle] of [[-75, 1, 0.17], [-60, 2, 0.22], [-45, 3.2, 0.26]] as const) {
         const L = kicker(cx + dx, oz, 0, 0, h, angle, 6);
         foot(cx + dx, oz + L / 2, 6, L);
+        for (const e of [-1, 1]) line(cx + dx + e * 3.3, oz - 40, oz);
       }
     }
     // A banked turn, south of the props: a half circle, its outside edge raised.
@@ -920,13 +971,12 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
         const sgn = Math.sign(lx * Math.cos(fm) + lz * Math.sin(fm)) || 1;
         const roll = bank * sgn;
         const rise = (W / 2) * Math.sin(bank);
-        const geo = new THREE.BoxGeometry(W, 0.6, len);
-        b.add(geo, s.ramp, px, y + rise - 0.3 * Math.cos(bank), pz, yaw, 0, roll);
+        b.add(tiledBox(W, 0.6, len, 1), st.ramp, px, y + rise - 0.3 * Math.cos(bank), pz, yaw, 0, roll);
         b.collideBox(px, y + rise - 0.3 * Math.cos(bank), pz, W / 2, 0.3, len / 2, yaw, 0, roll);
         // The wall under its outer edge.
         const ox = px + Math.cos(fm) * (W / 2) * Math.cos(bank);
         const oz = pz + Math.sin(fm) * (W / 2) * Math.cos(bank);
-        b.box(ox, y + rise, oz, 0.6, rise * 2, len, s.ramp, yaw, 0, false);
+        b.box(ox, y + rise, oz, 0.6, rise * 2, len, st.ramp, yaw, 1, false);
       }
       foot(bx, bz + R / 2, 2 * R + W, R + W);
     }
@@ -938,7 +988,36 @@ export function buildSites(physics: Physics, hm: Heightmap, roads: RoadLine[], s
       if (!clearOfRoads(fx, fz, 1, 1) || !clearOfFeet(fx, fz, 4)) continue;
       b.add(new THREE.CylinderGeometry(0.25, 0.4, 22, 8), m.metal, fx, y + 11, fz);
       b.collideCylinder(fx, y + 11, fz, 11, 0.4);
-      b.box(fx, y + 22.5, fz, 4, 1.6, 0.6, m.white, Math.atan2(cx - fx, cz - fz), 0, false);
+      b.box(fx, y + 22.5, fz, 4, 1.6, 0.6, st.flood, Math.atan2(cx - fx, cz - fz), 0, false);
+      b.box(fx, y + 21.5, fz, 4.4, 0.12, 1.4, m.metal, Math.atan2(cx - fx, cz - fz), 0, false);
+    }
+    // Grandstands at the edge, facing the middle, where nothing else stands.
+    {
+      let placed = 0;
+      for (let k = 0; k < 36 && placed < 2; k++) {
+        const a = (k / 36) * Math.PI * 2 + 0.15;
+        const gx = cx + Math.cos(a) * (rad - 22);
+        const gz = cz + Math.sin(a) * (rad - 22);
+        if (!clearOfFeet(gx, gz, 26) || !clearOfRoads(gx, gz, 22)) continue;
+        const yaw = Math.atan2(gx - cx, gz - cz);
+        const stand = grandstand(30, 8);
+        b.add(stand.concrete, m.white, gx, y, gz, yaw);
+        b.add(stand.seats, st.seats, gx, y, gz, yaw);
+        b.add(stand.steel, st.scaffold, gx, y, gz, yaw);
+        const mx = gx + Math.sin(yaw) * (stand.depth / 2);
+        const mz = gz + Math.cos(yaw) * (stand.depth / 2);
+        b.collideBox(mx, y + stand.height / 2, mz, 15, stand.height / 2, stand.depth / 2 + 0.3, yaw);
+        foot(mx, mz, 32, stand.depth + 4, yaw);
+        placed++;
+      }
+    }
+    if (tyres.length) {
+      const im = new THREE.InstancedMesh(tyreGeometry(), st.tyre, tyres.length);
+      tyres.forEach((t, k) => im.setMatrixAt(k, t));
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.computeBoundingSphere();
+      group.add(im);
     }
     b.build(group);
   }
