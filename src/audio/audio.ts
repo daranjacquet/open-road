@@ -71,7 +71,8 @@ interface TrafficVoice {
 /**
  * Procedural audio (Web Audio). Each engine is synthesised cylinder by cylinder on the audio thread
  * (`engineSynth.ts`): a turbo flat-four, a cross-plane V8, a V12. Over it: tyres by surface
- * (asphalt roar, gravel crunch, grass swish), squeal from slip, wind, metal scraping, layered crash
+ * (asphalt roar; on dirt a low rumble, the gravel's crunch, stones knocking the floor and, when
+ * the wheels slide, gravel thrown into the arches; grass swish), squeal from slip, wind, metal scraping, layered crash
  * sounds (thump, crumpling metal, debris, glass), landings and the suspension bottoming out, gear
  * changes, the nearest traffic in 3D with the Doppler shift, and the echo under a tunnel. No audio
  * files. M toggles mute.
@@ -88,10 +89,12 @@ export class GameAudio {
   private trafficBus!: GainNode;
   private echoSend!: GainNode;
   private noiseBuf!: AudioBuffer;
-  private gravelBuf!: AudioBuffer;
+  private crunchBuf!: AudioBuffer;
   private debrisBuf!: AudioBuffer;
   private glassBuf!: AudioBuffer;
   muted = false;
+  /** When the last pane's glass was heard (s, audio clock): a crash breaking four is one sound. */
+  private lastGlass = -10;
   private pendingImpact = 0;
   private lastImpact = 0;
   private started = false;
@@ -112,8 +115,14 @@ export class GameAudio {
   // Tyres and the air.
   private roadLp!: BiquadFilterNode;
   private roadGain!: GainNode;
-  private gravelSrc!: AudioBufferSourceNode;
-  private gravelGain!: GainNode;
+  private dirtLp!: BiquadFilterNode;
+  private dirtGain!: GainNode;
+  private crunchSrc!: AudioBufferSourceNode;
+  private crunchLp!: BiquadFilterNode;
+  private crunchGain!: GainNode;
+  private sprayGain!: GainNode;
+  /** When the tyres were last updated (s, audio clock): stones knock at a rate, not per frame. */
+  private lastTyres = 0;
   private grassGain!: GainNode;
   private squealBp!: BiquadFilterNode;
   private squealBp2!: BiquadFilterNode;
@@ -169,7 +178,7 @@ export class GameAudio {
       this.master.connect(limiter).connect(ctx.destination);
 
       this.noiseBuf = this.makeNoise(2);
-      this.gravelBuf = this.makeGrains(2, 0.0045, 1500, 6000, 30, 160, 0.25, 0);
+      this.crunchBuf = this.makeCrunch(3, 1100);
       this.debrisBuf = this.makeGrains(1.3, 0.0016, 700, 5200, 200, 1800, 0, 2.6);
       this.glassBuf = this.makeGlass();
 
@@ -208,14 +217,39 @@ export class GameAudio {
       this.roadGain = ctx.createGain();
       this.roadGain.gain.value = 0;
       this.loop(this.noiseBuf).connect(this.roadLp).connect(this.roadGain).connect(this.cats.tyres!);
-      // Gravel: grains of stone popping under the tread, faster with speed.
-      const gravelLp = ctx.createBiquadFilter();
-      gravelLp.type = 'lowpass';
-      gravelLp.frequency.value = 5000;
-      this.gravelGain = ctx.createGain();
-      this.gravelGain.gain.value = 0;
-      this.gravelSrc = this.loop(this.gravelBuf);
-      this.gravelSrc.connect(gravelLp).connect(this.gravelGain).connect(this.cats.tyres!);
+      // Dirt, in three layers. The tyres rumbling over loose ground (low, lumpy)...
+      this.dirtLp = ctx.createBiquadFilter();
+      this.dirtLp.type = 'lowpass';
+      this.dirtLp.Q.value = 0.7;
+      const dirtLp2 = ctx.createBiquadFilter();
+      dirtLp2.type = 'lowpass';
+      dirtLp2.frequency.value = 420;
+      this.dirtGain = ctx.createGain();
+      this.dirtGain.gain.value = 0;
+      this.loop(this.noiseBuf).connect(this.dirtLp).connect(dirtLp2).connect(this.dirtGain).connect(this.cats.tyres!);
+      // ...the gravel crunching under the tread (dull grains of noise, no ringing; speed changes
+      // how loud and how dense, hardly the pitch)...
+      const crunchHp = ctx.createBiquadFilter();
+      crunchHp.type = 'highpass';
+      crunchHp.frequency.value = 220;
+      this.crunchLp = ctx.createBiquadFilter();
+      this.crunchLp.type = 'lowpass';
+      this.crunchLp.Q.value = 0.5;
+      this.crunchGain = ctx.createGain();
+      this.crunchGain.gain.value = 0;
+      this.crunchSrc = this.loop(this.crunchBuf);
+      this.crunchSrc.connect(crunchHp).connect(this.crunchLp).connect(this.crunchGain).connect(this.cats.tyres!);
+      // ...and, when the wheels slide or spin, gravel thrown into the wheel arches (a hiss).
+      const sprayBp = ctx.createBiquadFilter();
+      sprayBp.type = 'bandpass';
+      sprayBp.frequency.value = 2200;
+      sprayBp.Q.value = 0.7;
+      this.sprayGain = ctx.createGain();
+      this.sprayGain.gain.value = 0;
+      const spray = this.loop(this.crunchBuf);
+      spray.playbackRate.value = 1.3;
+      spray.connect(sprayBp).connect(this.sprayGain).connect(this.cats.tyres!);
+      // (Stones knocking the floor pan are one-shots, from `tyres`.)
       // Grass: a soft swish.
       const grassBp = ctx.createBiquadFilter();
       grassBp.type = 'bandpass';
@@ -392,6 +426,29 @@ export class GameAudio {
       const w = (2 * Math.PI * f) / sr;
       for (let k = 0; k < len * 4 && i + k < d.length; k++) d[i + k]! += a * Math.exp(-k / len) * Math.sin(w * k);
     }
+    this.normalise(d, 0.9);
+    return b;
+  }
+
+  /**
+   * Gravel crunching: `perSecond` grains of noise, each a stone giving way under the tread, 1 to
+   * 6 ms long (dull clicks, no ringing tone), mostly soft with a few harder ones, wrapping round
+   * so the buffer loops seamlessly, softened at the top.
+   */
+  private makeCrunch(seconds: number, perSecond: number): AudioBuffer {
+    const ctx = this.ctx!;
+    const sr = ctx.sampleRate;
+    const b = ctx.createBuffer(1, Math.floor(sr * seconds), sr);
+    const d = b.getChannelData(0);
+    const n = d.length;
+    for (let g = Math.floor(perSecond * seconds); g > 0; g--) {
+      const at = Math.floor(Math.random() * n);
+      const len = sr * (0.001 + Math.pow(Math.random(), 2) * 0.005);
+      const a = 0.08 + Math.pow(Math.random(), 2.5) * 0.92;
+      for (let k = 0; k < len * 3; k++) d[(at + k) % n]! += a * (Math.random() * 2 - 1) * Math.exp(-k / len);
+    }
+    let lp = 0;
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) d[i] = lp += (d[i]! - lp) * 0.35;
     this.normalise(d, 0.9);
     return b;
   }
@@ -652,10 +709,20 @@ export class GameAudio {
     const inside = view.inside === 'hood';
     this.roadGain.gain.setTargetAtTime((asphalt / n) * (0.015 + 0.11 * Math.pow(roll, 1.3)) * (inside ? 1.2 : 1), t, 0.08);
     this.roadLp.frequency.setTargetAtTime(160 + s * 11, t, 0.1);
-    // Gravel: louder still when the wheels slide or spin in it (the spray).
+    // Dirt: the rumble and the crunch grow with speed; sliding or spinning in it adds the spray.
     const spray = clamp(slide / 8, 0, 1);
-    this.gravelGain.gain.setTargetAtTime((dirt / n) * (Math.min(1, s / 22) * 0.32 + spray * 0.25), t, 0.06);
-    this.gravelSrc.playbackRate.setTargetAtTime(0.55 + Math.min(1.8, s / 20) + spray * 0.4, t, 0.1);
+    const onDirt = dirt / n;
+    const pace = Math.min(1, s / 25);
+    this.dirtGain.gain.setTargetAtTime(onDirt * (0.05 + 0.3 * pace + 0.12 * spray) * (inside ? 1.25 : 1), t, 0.08);
+    this.dirtLp.frequency.setTargetAtTime(110 + Math.min(s, 40) * 5, t, 0.1);
+    this.crunchGain.gain.setTargetAtTime(onDirt * (s > 0.5 ? 0.04 + 0.2 * Math.sqrt(pace) + 0.1 * spray : 0) * (inside ? 0.7 : 1), t, 0.06);
+    this.crunchSrc.playbackRate.setTargetAtTime(0.8 + 0.4 * pace, t, 0.15);
+    this.crunchLp.frequency.setTargetAtTime((inside ? 1100 : 1500) + 1000 * pace, t, 0.1);
+    this.sprayGain.gain.setTargetAtTime(onDirt * spray * spray * 0.14, t, 0.05);
+    // A stone flicked up against the floor pan now and then, more often the faster you go.
+    const dt = clamp(t - this.lastTyres, 0, 0.1);
+    this.lastTyres = t;
+    if (onDirt > 0 && s > 3 && Math.random() < dt * onDirt * (1 + 7 * pace)) this.stone(0.35 + Math.random() * 0.65);
     this.grassGain.gain.setTargetAtTime((grass / n) * (Math.min(1, s / 25) * 0.16 + spray * 0.1), t, 0.08);
     // Squeal (asphalt only): knobbly off-road tyres moan lower and softer.
     const knobbly = car.def.id === 'offroad';
@@ -830,7 +897,7 @@ export class GameAudio {
     const dt = this.frameDt(now);
     // The car is parked: its engine, tyres and scraping fall silent.
     this.engine?.gain.gain.setTargetAtTime(0, t, 0.1);
-    for (const g of [this.gravelGain, this.grassGain, this.squealGain, this.scrapeGain]) g.gain.setTargetAtTime(0, t, 0.05);
+    for (const g of [this.dirtGain, this.crunchGain, this.sprayGain, this.grassGain, this.squealGain, this.scrapeGain]) g.gain.setTargetAtTime(0, t, 0.05);
     const e = ac.cfg.engine;
     const jet = e.kind === 'jet';
     const running = !ac.propBroken && ac.engineHealth > 0;
@@ -923,18 +990,28 @@ export class GameAudio {
     this.burst(this.noiseBuf, bp, clamp(strength, 0.05, 1) * 0.35, 0.25, t, this.master);
   }
 
-  /** Glass shattering (a window giving way). */
+  /**
+   * Glass shattering (a window giving way): one sound for a crash however many panes go (within
+   * half a second), under the metal, dulled, a beat after the hit.
+   */
   glass(): void {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
-    if (this.play(GLASS, 0.55, 0.9 + Math.random() * 0.25)) return;
+    const t = ctx.currentTime;
+    if (t - this.lastGlass < 0.5) return;
+    this.lastGlass = t;
+    const delay = 0.04 + Math.random() * 0.05;
+    if (this.play(GLASS, 0.2, 0.85 + Math.random() * 0.15, delay, 4500)) return;
     const src = ctx.createBufferSource();
     src.buffer = this.glassBuf;
-    src.playbackRate.value = 0.85 + Math.random() * 0.3;
+    src.playbackRate.value = 0.8 + Math.random() * 0.2;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 4500;
     const g = ctx.createGain();
-    g.gain.value = 0.45;
-    src.connect(g).connect(this.cats.impacts!);
-    src.start();
+    g.gain.value = 0.16;
+    src.connect(lp).connect(g).connect(this.cats.impacts!);
+    src.start(t + delay);
   }
 
   /** A part torn off: a clank and bits falling. */
@@ -959,6 +1036,19 @@ export class GameAudio {
     src.connect(filter).connect(g).connect(out);
     src.start(t, Math.random() * (buf.duration - decay - 0.05 > 0 ? buf.duration - decay - 0.05 : 0));
     src.stop(t + decay + 0.05);
+  }
+
+  /**
+   * The car's body taking the hit: a deep boom of low noise (heard even on small speakers, where
+   * the thud's sine is not), longer and lower the harder the hit.
+   */
+  private boom(loud: number, t: number): void {
+    const ctx = this.ctx!;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 380 - loud * 160;
+    lp.Q.value = 1.2;
+    this.burst(this.noiseBuf, lp, 0.9 * loud, 0.18 + loud * 0.35, t, this.cats.impacts!);
   }
 
   /** A falling-pitch sine (a body's thud). */
@@ -1005,6 +1095,17 @@ export class GameAudio {
     this.thud(190, 120, 0.1 * level, 0.06, t);
   }
 
+  /** A stone knocking the underside: a short, hollow tok, never loud. */
+  private stone(level: number): void {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 700 + Math.random() * 1300;
+    bp.Q.value = 2.5;
+    this.burst(this.noiseBuf, bp, 0.16 * level, 0.03 + Math.random() * 0.04, t, this.cats.tyres!);
+  }
+
   private debris(level: number, t: number): void {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
@@ -1018,8 +1119,9 @@ export class GameAudio {
 
   /**
    * A crash, by the energy the crumple zones took (J), from recordings: a knock of metal for a
-   * light one; sheet metal crunching for a harder one; for a big one a whole crash (metal, glass,
-   * bits) over a slam of heavy metal and debris raining down. Slower playback for harder hits
+   * light one; sheet metal crunching for a harder one; for a big one a whole crash over a slam of
+   * heavy metal and debris raining down, dulled so the metal and the weight lead (the windows'
+   * glass is its own, quieter sound). Slower playback for harder hits
    * (bigger, deeper), a random take each time, never the same twice in a row. Under it all, the
    * body's thud (synthesised). Until the recordings are in, the synthesised crash.
    */
@@ -1032,7 +1134,8 @@ export class GameAudio {
       this.synthCrash(loud, t);
       return;
     }
-    this.thud(55 + loud * 45, 28, 0.6 * loud, 0.3 + loud * 0.15, t);
+    this.thud(85 + loud * 50, 34, 0.75 * loud, 0.3 + loud * 0.25, t);
+    this.boom(loud, t);
     const vary = (): number => 0.92 + Math.random() * 0.16;
     // A pile-up (a rollover crushing on and on) sounds as one long crash, not a heavy one every frame.
     let tier = loud > 0.55 ? 2 : loud > 0.22 ? 1 : 0;
@@ -1040,24 +1143,28 @@ export class GameAudio {
     if (tier === 1 && t - this.lastMedium < 0.16) tier = 0;
     if (tier === 2) {
       this.lastHeavy = this.lastMedium = t;
-      this.play(CRASH, 0.75 + 0.25 * loud, (1.02 - 0.12 * loud) * vary());
-      this.play(CRUNCH, 0.5 * loud, 0.85 * vary(), 0.02);
-      this.play(SLAM, 0.45 * loud, (0.9 - 0.1 * loud) * vary(), 0.01, 4000);
-      this.play(DEBRIS, 0.45 * loud, vary(), 0.12 + Math.random() * 0.15);
+      // Metal first: the crash recording dulled, the crunching sheet metal and the slam over it,
+      // bits falling after.
+      this.play(CRASH, 0.6 + 0.2 * loud, (0.98 - 0.14 * loud) * vary(), 0, 6500);
+      this.play(CRUNCH, 0.75 * loud, 0.82 * vary(), 0.02, 7000);
+      this.play(SLAM, 0.6 * loud, (0.88 - 0.12 * loud) * vary(), 0.01, 3000);
+      this.play(DEBRIS, 0.35 * loud, vary(), 0.14 + Math.random() * 0.15, 5000);
     } else if (tier === 1) {
       this.lastMedium = t;
-      this.play(CRUNCH, 0.45 + 0.5 * loud, (1.05 - 0.2 * loud) * vary());
-      this.play(HIT, 0.35 + 0.4 * loud, vary(), 0, 3000 + 12000 * loud);
-      if (loud > 0.4) this.play(DEBRIS, 0.25 * loud, vary(), 0.08 + Math.random() * 0.1);
+      this.play(CRUNCH, 0.5 + 0.5 * loud, (1 - 0.2 * loud) * vary(), 0, 6000);
+      this.play(HIT, 0.3 + 0.35 * loud, 0.9 * vary(), 0, 1800 + 4000 * loud);
+      if (loud > 0.4) this.play(DEBRIS, 0.2 * loud, vary(), 0.08 + Math.random() * 0.1, 4500);
     } else {
-      this.play(HIT, 0.15 + 1.4 * loud, (1.1 - 0.4 * loud) * vary(), 0, 1500 + 30000 * loud);
+      // A knock: a dull bonk of the panel, not a bright clang.
+      this.play(HIT, 0.15 + 1.1 * loud, (1 - 0.3 * loud) * vary(), 0, 900 + 3500 * loud);
     }
   }
 
   /** The synthesised crash: thump, a crack of noise, struck plate modes, debris. */
   private synthCrash(loud: number, t: number): void {
     const ctx = this.ctx!;
-    this.thud(55 + loud * 45, 28, 0.8 * loud, 0.3 + loud * 0.15, t);
+    this.thud(85 + loud * 50, 34, 0.8 * loud, 0.3 + loud * 0.25, t);
+    this.boom(loud, t);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 500 + loud * 1500;
@@ -1065,7 +1172,7 @@ export class GameAudio {
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = 2500;
-    this.burst(this.noiseBuf, hp, 0.35 * loud, 0.06 + loud * 0.05, t, this.cats.impacts!);
+    this.burst(this.noiseBuf, hp, 0.15 * loud, 0.06 + loud * 0.05, t, this.cats.impacts!);
     const f0 = 260 + Math.random() * 420;
     for (const [ratio, q, decay] of [
       [1, 9, 0.55],
@@ -1084,7 +1191,7 @@ export class GameAudio {
 }
 
 /** The recordings, by role (files in public/assets/audio). */
-const CRASH = ['crash-heavy-1', 'crash-heavy-2', 'crash-medium-1'] as const;
+const CRASH = ['crash-heavy-1', 'crash-heavy-2'] as const;
 const CRUNCH = ['crunch-1', 'crunch-2', 'crunch-3', 'crunch-4', 'crunch-5'] as const;
 const HIT = ['hit-1', 'hit-2', 'hit-door'] as const;
 const SLAM = ['slam-barrier'] as const;

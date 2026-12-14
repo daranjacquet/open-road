@@ -7,7 +7,6 @@ All recordings are CC0 1.0 (public domain): no attribution required. Built by
 | --- | --- |
 | crash-heavy-1 | "Car Crash", squareal, https://freesound.org/people/squareal/sounds/237375/ |
 | crash-heavy-2 | "Crash.wav", CogFireStudios, https://freesound.org/people/CogFireStudios/sounds/420356/ |
-| crash-medium-1 | "Car Crash (with Glass)", magnuswaker, https://freesound.org/people/magnuswaker/sounds/592388/ |
 | crunch-1..5 | "S36-09 Metal foley for car crash; much crunching", craigsmith, https://freesound.org/people/craigsmith/sounds/675475/ |
 | hit-1 | "Clank Car Crash Collision", qubodup, https://freesound.org/people/qubodup/sounds/151624/ |
 | hit-2 | "Impact on metal", JoMungus, https://freesound.org/people/JoMungus/sounds/726486/ |
